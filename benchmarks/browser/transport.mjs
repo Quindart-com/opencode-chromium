@@ -57,7 +57,7 @@ export function openStdio({ entry, args = [], cwd, env, deadlineMs, meter }) {
     pending.get(reply.id)?.resolve({ reply, bytes: Buffer.byteLength(line) + 1 });
   });
 
-  async function request(calls, phase, method, params, { mutating = false, expectedRejection = false, allowApproval = false, grantedApproval = false } = {}) {
+  async function request(calls, phase, method, params, { mutating = false, expectedRejection = false, allowApproval = false, grantedApproval = false, returnToolErrors = false } = {}) {
     const requestId = ++id;
     const payload = `${JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params })}\n`;
     const row = { phase, method, tool: params?.name ?? null, startedAt: new Date().toISOString(), deadlineMs,
@@ -104,6 +104,11 @@ export function openStdio({ entry, args = [], cwd, env, deadlineMs, meter }) {
       if (result.isError || value?.ok === false || approval) {
         const code = detail?.code ?? (approval ? "APPROVAL_REQUIRED" : "TOOL_ERROR");
         const failurePhase = observeError && !stepError ? phase === "navigate" ? "lookup" : "confirmation" : phase;
+        if (returnToolErrors) {
+          row.code = code;
+          row.failurePhase = failurePhase;
+          return { result, text: resultText };
+        }
         throw failure(code, detail?.message ?? (resultText || "Tool call failed"), { approval, phase: failurePhase });
       }
       row.outcome = "ok";
@@ -121,16 +126,17 @@ export function openStdio({ entry, args = [], cwd, env, deadlineMs, meter }) {
     }
   }
 
-  async function initialize(calls) {
+  async function initialize(calls, { includeCatalog = false } = {}) {
     const { result } = await request(calls, "initialize", "initialize", { protocolVersion: "2025-06-18", capabilities: {},
       clientInfo: { name: "verified-browser-benchmark", version: "1" } });
     child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
     const { result: list } = await request(calls, "schema", "tools/list", {});
-    return { server: result.serverInfo, protocol: result.protocolVersion, tools: list.tools.length };
+    return { server: result.serverInfo, protocol: result.protocolVersion, tools: list.tools.length,
+      ...(includeCatalog ? { instructions: result.instructions, catalog: list.tools } : {}) };
   }
 
   return {
-    request, initialize,
+    request, initialize, pid: child.pid,
     async close() {
       child.stdin.end();
       const clean = await Promise.race([closed.then(() => true), delay(1000, false, { ref: false })]);

@@ -6,6 +6,27 @@ import { test } from "bun:test";
 import { ArtifactStore } from "../../src/core/artifacts.ts";
 import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
 import { layoutScale, projectSnapshot, renderDelta, renderView } from "../../src/browser/native-view.ts";
+import { createInputOperations } from "../../src/browser/operations/operation-groups/input.ts";
+import { failureHint } from "../../src/core/failure-context.ts";
+
+test("a background read uses its layout viewport and a genuinely unrendered tab explains how to recover", async () => {
+  const document = snapshot(["body", {}, [0, 0, 800, 600], [["p", {}, [8, 8, 100, 20], ["Delivery ready"]]]]);
+  const visual = { clientWidth: 0, clientHeight: 0 }, layout = { clientWidth: 800, clientHeight: 600 };
+  const operations = createInputOperations({
+    sessionKey: () => "background-read",
+    cdp: async (_context, _tab, method) => method === "DOMSnapshot.captureSnapshot" ? document : { cssVisualViewport: visual, cssLayoutViewport: layout },
+  });
+  const read = async () => JSON.parse(await operations.browser_read_view.execute({ tabId: 1, delta: true }, {}));
+  assert.match((await read()).view, /Delivery ready/);
+  assert.equal((await read()).delta, true);
+  layout.clientWidth = 0;
+  await assert.rejects(read, { code: "VIEWPORT_UNAVAILABLE", message: /no rendered viewport \(0×600\)/ });
+  assert.match(failureHint("VIEWPORT_UNAVAILABLE"), /Show the tab.*inspect with a selector/);
+  layout.clientWidth = 800;
+  const recovered = await read();
+  assert.match(recovered.view, /Delivery ready/);
+  assert.equal(recovered.delta, undefined);
+});
 
 // Builds a DOMSnapshot-shaped document from a small tree. Elements: [tag, attrs, box, children, extra];
 // text: string, or { text, box, lines: [[text, box], ...] } for line fragments.

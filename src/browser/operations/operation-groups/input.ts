@@ -269,9 +269,14 @@ export function createInputOperations(dependencies: Dependencies) {
             cdp(context, args.tabId, "DOMSnapshot.captureSnapshot", { computedStyles: VIEW_STYLES, includeDOMRects: false }),
             cdp(context, args.tabId, "Page.getLayoutMetrics", {}),
           ]);
-          const visual = metrics.cssVisualViewport ?? metrics.cssLayoutViewport;
+          const visual = metrics.cssVisualViewport;
+          const viewport = visual?.clientWidth > 0 && visual.clientHeight > 0 ? visual : metrics.cssLayoutViewport ?? visual;
+          if (args.scope === "viewport" && (viewport?.clientWidth === 0 || viewport?.clientHeight === 0)) {
+            views.delete(key);
+            throw Object.assign(new Error(`This tab has no rendered viewport (${viewport.clientWidth}×${viewport.clientHeight}).`), { code: "VIEWPORT_UNAVAILABLE", retryable: false });
+          }
           const scale = layoutScale((snapshot as unknown as Snapshot).documents[0], metrics.cssContentSize);
-          const view = projectSnapshot(snapshot as unknown as Snapshot, { x: visual?.pageX ?? 0, y: visual?.pageY ?? 0, width: visual?.clientWidth ?? 1280, height: visual?.clientHeight ?? 800, scale }, args);
+          const view = projectSnapshot(snapshot as unknown as Snapshot, { x: viewport?.pageX ?? 0, y: viewport?.pageY ?? 0, width: viewport?.clientWidth ?? 1280, height: viewport?.clientHeight ?? 800, scale }, args);
           const comparable = !args.query && args.scope === "viewport";
           const delta = args.delta && comparable ? renderDelta(views.get(key), view) : null;
           if (comparable) { views.delete(key); views.set(key, view); if (views.size > 64) views.delete(views.keys().next().value!); }

@@ -30,3 +30,7 @@ The summary records independent operators, parent-relayed decisions, fixed workf
 Frozen summary metrics are in `baseline-v1.json`. The per-attempt evidence archive is kept outside the repository. The measured product revision is `893a911`. The rebuilt runtime's bundle digest matched its earlier build.
 
 Before enabling an automatic route, compare verified actions, correct answers, wrong resource/source and wrong/extra effects first. Then compare text tokens, calls, and latency on matched tasks. The ten-read agent trial used the fixture-author session. Independent operators, a new site, and a contribution received on a fresh installation are separate tests for generalization and cross-install value.
+
+## Independent operator comparison
+
+The [neutral operator protocol](neutral-protocol.md) describes fresh CLI and local-model sessions, matched production catalogs on stock Firefox and Chromium, source receipts, mutation journals, cost attribution and separate process-tree measurements. [Recorded measurements](neutral-evidence-2026-11-30.json) include the observed platform failures.

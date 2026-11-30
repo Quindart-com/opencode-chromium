@@ -1,0 +1,994 @@
+{
+  "date": "2026-11-30",
+  "baseline": {
+    "npm": "opencode-chromium@2.0.5",
+    "archiveSha256": "625e6962c8e2bc20585f2621aac8808cf8d1bdc8ef5490c49d841d27e3639719",
+    "sri": "sha512-numASLq5D8LcKEJtuA4AEK4lLocGDbliw9m0hxilfqSOXrEmJ29oMMYUqTdOqN8GJ9Px+dQYjT2uAxa7TlG7zg=="
+  },
+  "candidateRevision": "4bf521b",
+  "node": "24.22.2",
+  "arms": [
+    {
+      "engine": "chromium",
+      "build": "base",
+      "identity": {
+        "version": "2.0.5",
+        "build": {
+          "name": "opencode-chromium",
+          "version": "2.0.5",
+          "generatedAt": "2026-11-22T06:33:30.019Z",
+          "source": "src",
+          "sourceSha256": "d9e3417d31c698ee99f48cc18c3ad6a46b18c823806e4299f7aaeb520ce8a852",
+          "files": 426,
+          "sha256": "5904b2a9da7c20623b2e960e6d8cc6c486ae827acd1d89571d5ca35dcc605425"
+        },
+        "server": {
+          "name": "opencode-browser-plugin",
+          "version": "2.0.5"
+        },
+        "catalogSha256": "c5f611b6ef9766165fa682858032414b20cd72c68133db16336b75d45a149a9a",
+        "instructionsSha256": "8520bf01dce8e47d47b03b6f526f0984e3989468f5f8f6ba9ee001436cc26066",
+        "browserVersion": "158.0.8127.18",
+        "browserName": "Chromium",
+        "browserSha256": "dafaf388c1194eb610fc5706ba986eb38e5ebedb1fae44f39569e20940a3bae2",
+        "extensionVersion": "2.0.5",
+        "backgroundSha256": "4296a6a7059e84ad0f483a076a7b44e3a08b8ca3ff6ee3643496d0fd4b0ea24a"
+      }
+    },
+    {
+      "engine": "chromium",
+      "build": "candidate",
+      "identity": {
+        "version": "2.0.6",
+        "build": {
+          "name": "opencode-chromium",
+          "version": "2.0.6",
+          "generatedAt": "2026-11-30T15:50:55.722Z",
+          "source": "src",
+          "sourceSha256": "1e34e085268449f6d574b3c5dc287e8da101f38fc07a22f2ec85a87d340343df",
+          "files": 477,
+          "sha256": "434468d52704103157d37eac06e5b87c7780cdc77f1c4dd85e44879528c61536"
+        },
+        "server": {
+          "name": "opencode-browser-plugin",
+          "version": "2.0.6"
+        },
+        "catalogSha256": "2b86d26bcd4d83553a63a8357caa3578535cdff99364dbc1b8d26a6cb614684b",
+        "instructionsSha256": "973e01a0e1ec8c49e5cb36e94cde202fecdc80134f6775dfd1cd306a56a7988a",
+        "browserVersion": "158.0.8127.18",
+        "browserName": "Chromium",
+        "browserSha256": "dafaf388c1194eb610fc5706ba986eb38e5ebedb1fae44f39569e20940a3bae2",
+        "extensionVersion": "2.0.6",
+        "backgroundSha256": "69541325b369d069e2e58c2079fd86f5b3b820ac89c0cd9c5ebb3912eec75ddd"
+      }
+    },
+    {
+      "engine": "firefox",
+      "build": "candidate",
+      "identity": {
+        "version": "2.0.6",
+        "build": {
+          "name": "opencode-chromium",
+          "version": "2.0.6",
+          "generatedAt": "2026-11-30T15:50:55.722Z",
+          "source": "src",
+          "sourceSha256": "1e34e085268449f6d574b3c5dc287e8da101f38fc07a22f2ec85a87d340343df",
+          "files": 477,
+          "sha256": "434468d52704103157d37eac06e5b87c7780cdc77f1c4dd85e44879528c61536"
+        },
+        "server": {
+          "name": "opencode-browser-plugin",
+          "version": "2.0.6"
+        },
+        "catalogSha256": "2b86d26bcd4d83553a63a8357caa3578535cdff99364dbc1b8d26a6cb614684b",
+        "instructionsSha256": "973e01a0e1ec8c49e5cb36e94cde202fecdc80134f6775dfd1cd306a56a7988a",
+        "browserVersion": "157.0",
+        "browserName": "Firefox",
+        "browserSha256": "f029827ec8841dfd36e75acb95343f2669eb86c296eedd49f0e48d80c2a7d514",
+        "extensionVersion": "2.0.6",
+        "backgroundSha256": "4e8bac8f019d8a1099398306ba24b6b9af0c29a2c85dbf2820627eea994daa3c"
+      }
+    },
+    {
+      "engine": "firefox",
+      "build": "base",
+      "identity": {
+        "version": "2.0.5",
+        "build": {
+          "name": "opencode-chromium",
+          "version": "2.0.5",
+          "generatedAt": "2026-11-22T06:33:30.019Z",
+          "source": "src",
+          "sourceSha256": "d9e3417d31c698ee99f48cc18c3ad6a46b18c823806e4299f7aaeb520ce8a852",
+          "files": 426,
+          "sha256": "5904b2a9da7c20623b2e960e6d8cc6c486ae827acd1d89571d5ca35dcc605425"
+        },
+        "server": {
+          "name": "opencode-browser-plugin",
+          "version": "2.0.5"
+        },
+        "catalogSha256": "c5f611b6ef9766165fa682858032414b20cd72c68133db16336b75d45a149a9a",
+        "instructionsSha256": "8520bf01dce8e47d47b03b6f526f0984e3989468f5f8f6ba9ee001436cc26066",
+        "browserVersion": null,
+        "browserName": "Firefox",
+        "browserSha256": "f029827ec8841dfd36e75acb95343f2669eb86c296eedd49f0e48d80c2a7d514",
+        "extensionVersion": "2.0.5",
+        "backgroundSha256": "a8e3ee93d24dc2ec9eaeb86226d86ec9db95d24924876d4bc5c031edb3b86c9e"
+      }
+    }
+  ],
+  "resources": {
+    "workload": "five fixed reads in a disposable session",
+    "rounds": 3,
+    "sourceFileSha256": "be356cf4962cedd3f60ff0397ab737b586cb20dd60fd3b302ca5ef7f59cd05c9",
+    "samples": [
+      {
+        "round": 0,
+        "engine": "chromium",
+        "build": "base",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 509747200,
+              "cumulativeCpuMs": 3578.125
+            },
+            "after": {
+              "processes": 10,
+              "rssBytes": 586682368,
+              "cumulativeCpuMs": 4250
+            },
+            "observedWorkloadCpuMs": 671.875,
+            "exitedBeforeSecondSample": 0
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 367767552,
+              "cumulativeCpuMs": 1765.625
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 368250880,
+              "cumulativeCpuMs": 2031.25
+            },
+            "observedWorkloadCpuMs": 265.625,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 0,
+        "engine": "chromium",
+        "build": "candidate",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 10,
+              "rssBytes": 511553536,
+              "cumulativeCpuMs": 3140.625
+            },
+            "after": {
+              "processes": 11,
+              "rssBytes": 594337792,
+              "cumulativeCpuMs": 4046.875
+            },
+            "observedWorkloadCpuMs": 906.25,
+            "exitedBeforeSecondSample": 0
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 360275968,
+              "cumulativeCpuMs": 1718.75
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 374345728,
+              "cumulativeCpuMs": 1968.75
+            },
+            "observedWorkloadCpuMs": 250,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 0,
+        "engine": "firefox",
+        "build": "candidate",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 11,
+              "rssBytes": 637812736,
+              "cumulativeCpuMs": 3890.625
+            },
+            "after": {
+              "processes": 12,
+              "rssBytes": 739139584,
+              "cumulativeCpuMs": 4671.875
+            },
+            "observedWorkloadCpuMs": 828.125,
+            "exitedBeforeSecondSample": 1
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 405671936,
+              "cumulativeCpuMs": 1921.875
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 420528128,
+              "cumulativeCpuMs": 2234.375
+            },
+            "observedWorkloadCpuMs": 312.5,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 0,
+        "engine": "firefox",
+        "build": "base",
+        "error": "unsupported_capability: DOMSnapshot.captureSnapshot is unavailable on Firefox"
+      },
+      {
+        "round": 1,
+        "engine": "chromium",
+        "build": "candidate",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 504987648,
+              "cumulativeCpuMs": 3406.25
+            },
+            "after": {
+              "processes": 10,
+              "rssBytes": 585740288,
+              "cumulativeCpuMs": 4078.125
+            },
+            "observedWorkloadCpuMs": 671.875,
+            "exitedBeforeSecondSample": 0
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 384581632,
+              "cumulativeCpuMs": 1750
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 398557184,
+              "cumulativeCpuMs": 2000
+            },
+            "observedWorkloadCpuMs": 250,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 1,
+        "engine": "chromium",
+        "build": "base",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 510488576,
+              "cumulativeCpuMs": 3500
+            },
+            "after": {
+              "processes": 10,
+              "rssBytes": 590192640,
+              "cumulativeCpuMs": 4421.875
+            },
+            "observedWorkloadCpuMs": 921.875,
+            "exitedBeforeSecondSample": 0
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 381583360,
+              "cumulativeCpuMs": 1828.125
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 386740224,
+              "cumulativeCpuMs": 2046.875
+            },
+            "observedWorkloadCpuMs": 218.75,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 1,
+        "engine": "firefox",
+        "build": "base",
+        "error": "unsupported_capability: DOMSnapshot.captureSnapshot is unavailable on Firefox"
+      },
+      {
+        "round": 1,
+        "engine": "firefox",
+        "build": "candidate",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 11,
+              "rssBytes": 632111104,
+              "cumulativeCpuMs": 3750
+            },
+            "after": {
+              "processes": 12,
+              "rssBytes": 734842880,
+              "cumulativeCpuMs": 4390.625
+            },
+            "observedWorkloadCpuMs": 687.5,
+            "exitedBeforeSecondSample": 1
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 373862400,
+              "cumulativeCpuMs": 2421.875
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 389758976,
+              "cumulativeCpuMs": 2765.625
+            },
+            "observedWorkloadCpuMs": 343.75,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 2,
+        "engine": "chromium",
+        "build": "base",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 506273792,
+              "cumulativeCpuMs": 3265.625
+            },
+            "after": {
+              "processes": 10,
+              "rssBytes": 588251136,
+              "cumulativeCpuMs": 4296.875
+            },
+            "observedWorkloadCpuMs": 1031.25,
+            "exitedBeforeSecondSample": 0
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 382758912,
+              "cumulativeCpuMs": 1781.25
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 390696960,
+              "cumulativeCpuMs": 2125
+            },
+            "observedWorkloadCpuMs": 343.75,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 2,
+        "engine": "chromium",
+        "build": "candidate",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 503472128,
+              "cumulativeCpuMs": 3250
+            },
+            "after": {
+              "processes": 10,
+              "rssBytes": 576319488,
+              "cumulativeCpuMs": 3796.875
+            },
+            "observedWorkloadCpuMs": 546.875,
+            "exitedBeforeSecondSample": 0
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 383545344,
+              "cumulativeCpuMs": 1953.125
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 397172736,
+              "cumulativeCpuMs": 2203.125
+            },
+            "observedWorkloadCpuMs": 250,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 2,
+        "engine": "firefox",
+        "build": "candidate",
+        "sample": {
+          "observations": 5,
+          "browser": {
+            "startup": {
+              "processes": 11,
+              "rssBytes": 638889984,
+              "cumulativeCpuMs": 3046.875
+            },
+            "after": {
+              "processes": 12,
+              "rssBytes": 752631808,
+              "cumulativeCpuMs": 3546.875
+            },
+            "observedWorkloadCpuMs": 531.25,
+            "exitedBeforeSecondSample": 1
+          },
+          "runtime": {
+            "startup": {
+              "processes": 9,
+              "rssBytes": 384737280,
+              "cumulativeCpuMs": 1859.375
+            },
+            "after": {
+              "processes": 9,
+              "rssBytes": 400510976,
+              "cumulativeCpuMs": 2250
+            },
+            "observedWorkloadCpuMs": 390.625,
+            "exitedBeforeSecondSample": 0
+          }
+        }
+      },
+      {
+        "round": 2,
+        "engine": "firefox",
+        "build": "base",
+        "error": "unsupported_capability: DOMSnapshot.captureSnapshot is unavailable on Firefox"
+      }
+    ],
+    "baselineDependencyLimit": {
+      "resolvedFrom": "candidate worktree",
+      "mismatches": [
+        {
+          "name": "@opencode-ai/plugin",
+          "declared": "1.19.5",
+          "installed": "1.19.6"
+        },
+        {
+          "name": "effect",
+          "declared": "4.1.4",
+          "installed": "4.1.5"
+        },
+        {
+          "name": "devtools-protocol",
+          "declared": "0.0.1743766",
+          "installed": "0.0.1750115"
+        }
+      ],
+      "interpretation": "Exploratory runtime measurements"
+    },
+    "initialWiring": [
+      {
+        "engine": "chromium",
+        "build": "base",
+        "error": "Missing fixed-workload evidence"
+      },
+      {
+        "engine": "chromium",
+        "build": "candidate",
+        "error": "Missing fixed-workload evidence"
+      },
+      {
+        "engine": "firefox",
+        "build": "candidate",
+        "error": "Missing fixed-workload evidence"
+      },
+      {
+        "engine": "firefox",
+        "build": "base",
+        "error": "Missing fixed-workload evidence"
+      }
+    ]
+  },
+  "wiring": {
+    "tenCaseAndHundredCaseFixtureOracleTest": "passed",
+    "modelInvolved": false
+  },
+  "autonomous": {
+    "registeredPilot": {
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seedSha256": "d9f9b7b5f56c2ac007a3161b832f94b5c425c71fc6a578aaf27a363b66e23111",
+      "perEnginePairs": 10
+    },
+    "started": 0,
+    "verified": null,
+    "score": null,
+    "billedUsd": null,
+    "estimatedUsd": null,
+    "stop": "Automatic launch approval timed out twice before enrollment. Scale registration depends on the pilot."
+  },
+  "operatorPreflight": {
+    "openCodeCLI": {
+      "model": "opencode/mimo-v2.6-flash-free",
+      "status": 429,
+      "providerType": "provider.free-limit",
+      "browserCalls": 0,
+      "assignedScenario": false
+    }
+  },
+  "recovery": {
+    "builds": {
+      "base": "opencode-chromium@2.0.5",
+      "candidate": "4bf521b"
+    },
+    "dependencies": {
+      "base": {
+        "@huggingface/transformers": "4.3.2",
+        "@jridgewell/trace-mapping": "0.3.31",
+        "@modelcontextprotocol/node": "2.1.2",
+        "@modelcontextprotocol/server": "2.4.0",
+        "@opencode-ai/plugin": "1.19.5",
+        "effect": "4.1.4",
+        "jsonc-parser": "3.3.1",
+        "pngjs": "7.0.0",
+        "smol-toml": "1.9.1",
+        "ws": "8.23.0",
+        "yaml": "2.9.1",
+        "zod": "4.6.7",
+        "devtools-protocol": "0.0.1743766",
+        "webdriver-bidi-protocol": "1.0.2"
+      },
+      "candidate": {
+        "@huggingface/transformers": "4.3.2",
+        "@jridgewell/trace-mapping": "0.3.31",
+        "@modelcontextprotocol/node": "2.1.2",
+        "@modelcontextprotocol/server": "2.4.0",
+        "@opencode-ai/plugin": "1.19.6",
+        "effect": "4.1.5",
+        "jsonc-parser": "3.3.1",
+        "pngjs": "7.0.0",
+        "smol-toml": "1.9.1",
+        "ws": "8.23.0",
+        "yaml": "2.9.1",
+        "zod": "4.6.7",
+        "devtools-protocol": "0.0.1750115",
+        "webdriver-bidi-protocol": "1.0.2"
+      }
+    },
+    "workload": "Five screenshots per trial, each required to carry an actual image and the assigned tab document URL; CPU and working sets sampled before tab setup and after the fifth observation.",
+    "windowsResources": [
+      {
+        "round": 0,
+        "engine": "chromium",
+        "build": "base",
+        "imagesVerified": 5,
+        "browserCpuMs": 968.75,
+        "runtimeCpuMs": 328.125,
+        "browserRssBytes": [
+          521678848,
+          610091008
+        ],
+        "runtimeRssBytes": [
+          383070208,
+          391544832
+        ]
+      },
+      {
+        "round": 0,
+        "engine": "chromium",
+        "build": "candidate",
+        "imagesVerified": 5,
+        "browserCpuMs": 828.125,
+        "runtimeCpuMs": 218.75,
+        "browserRssBytes": [
+          517197824,
+          603291648
+        ],
+        "runtimeRssBytes": [
+          384987136,
+          399204352
+        ]
+      },
+      {
+        "round": 0,
+        "engine": "firefox",
+        "build": "candidate",
+        "imagesVerified": 5,
+        "browserCpuMs": 796.875,
+        "runtimeCpuMs": 312.5,
+        "browserRssBytes": [
+          638410752,
+          782442496
+        ],
+        "runtimeRssBytes": [
+          386506752,
+          406618112
+        ]
+      },
+      {
+        "round": 0,
+        "engine": "firefox",
+        "build": "base",
+        "imagesVerified": 5,
+        "browserCpuMs": 937.5,
+        "runtimeCpuMs": 640.625,
+        "browserRssBytes": [
+          637890560,
+          780705792
+        ],
+        "runtimeRssBytes": [
+          388866048,
+          404811776
+        ]
+      },
+      {
+        "round": 1,
+        "engine": "chromium",
+        "build": "candidate",
+        "imagesVerified": 5,
+        "browserCpuMs": 875,
+        "runtimeCpuMs": 312.5,
+        "browserRssBytes": [
+          500383744,
+          589398016
+        ],
+        "runtimeRssBytes": [
+          385257472,
+          402944000
+        ]
+      },
+      {
+        "round": 1,
+        "engine": "chromium",
+        "build": "base",
+        "imagesVerified": 5,
+        "browserCpuMs": 1140.625,
+        "runtimeCpuMs": 421.875,
+        "browserRssBytes": [
+          501669888,
+          588242944
+        ],
+        "runtimeRssBytes": [
+          384249856,
+          392323072
+        ]
+      },
+      {
+        "round": 1,
+        "engine": "firefox",
+        "build": "base",
+        "imagesVerified": 5,
+        "browserCpuMs": 812.5,
+        "runtimeCpuMs": 640.625,
+        "browserRssBytes": [
+          635813888,
+          763940864
+        ],
+        "runtimeRssBytes": [
+          389566464,
+          405942272
+        ]
+      },
+      {
+        "round": 1,
+        "engine": "firefox",
+        "build": "candidate",
+        "imagesVerified": 5,
+        "browserCpuMs": 1703.125,
+        "runtimeCpuMs": 406.25,
+        "browserRssBytes": [
+          530739200,
+          766668800
+        ],
+        "runtimeRssBytes": [
+          386686976,
+          405401600
+        ]
+      },
+      {
+        "round": 2,
+        "engine": "chromium",
+        "build": "base",
+        "imagesVerified": 5,
+        "browserCpuMs": 1109.375,
+        "runtimeCpuMs": 406.25,
+        "browserRssBytes": [
+          518299648,
+          606978048
+        ],
+        "runtimeRssBytes": [
+          383070208,
+          391155712
+        ]
+      },
+      {
+        "round": 2,
+        "engine": "chromium",
+        "build": "candidate",
+        "imagesVerified": 5,
+        "browserCpuMs": 1312.5,
+        "runtimeCpuMs": 265.625,
+        "browserRssBytes": [
+          512073728,
+          598577152
+        ],
+        "runtimeRssBytes": [
+          385736704,
+          404742144
+        ]
+      },
+      {
+        "round": 2,
+        "engine": "firefox",
+        "build": "candidate",
+        "imagesVerified": 5,
+        "browserCpuMs": 843.75,
+        "runtimeCpuMs": 546.875,
+        "browserRssBytes": [
+          639819776,
+          781766656
+        ],
+        "runtimeRssBytes": [
+          386736128,
+          405917696
+        ]
+      },
+      {
+        "round": 2,
+        "engine": "firefox",
+        "build": "base",
+        "imagesVerified": 5,
+        "browserCpuMs": 1265.625,
+        "runtimeCpuMs": 640.625,
+        "browserRssBytes": [
+          548257792,
+          766689280
+        ],
+        "runtimeRssBytes": [
+          385773568,
+          401207296
+        ]
+      }
+    ],
+    "resourceFileSha256": "b01b13f095c4d0850fe10fc152708fd539767fdd6157b76081050b65a1e69180",
+    "autonomous": {
+      "seedSha256": "5e153dabaa2753db567109ddf898c2d77225e9d829f2f0030aa175b82b248dac",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "started": 1,
+      "paired": 0,
+      "catalogRequested": true,
+      "browserToolCalls": 0,
+      "returnedUsageRecords": 0,
+      "status": "timeout",
+      "elapsedMs": 90055,
+      "score": null,
+      "billedUsd": null,
+      "providerStatus": "Workspace routing discovery timed out before the model issued a browser call."
+    },
+    "readWorkload": {
+      "observationsPerRound": 5,
+      "arms": {
+        "chromium-base": {
+          "rounds": 3,
+          "passedRounds": 3,
+          "observations": 15,
+          "successfulObservations": 15
+        },
+        "chromium-candidate": {
+          "rounds": 3,
+          "passedRounds": 3,
+          "observations": 15,
+          "successfulObservations": 15
+        },
+        "firefox-candidate": {
+          "rounds": 3,
+          "passedRounds": 3,
+          "observations": 15,
+          "successfulObservations": 15
+        },
+        "firefox-base": {
+          "rounds": 3,
+          "passedRounds": 0,
+          "observations": 15,
+          "successfulObservations": 0,
+          "failure": "unsupported_capability: DOMSnapshot.captureSnapshot is unavailable on Firefox"
+        }
+      },
+      "resourceFileSha256": "9bee68ab306583c5a53f6fc4f4d023592eaae66a4d0039b6ae8d801b380058e4"
+    },
+    "includedQuotaPilot": {
+      "candidateRevision": "4bf521b",
+      "baselineIntegrity": "sha512-numASLq5D8LcKEJtuA4AEK4lLocGDbliw9m0hxilfqSOXrEmJ29oMMYUqTdOqN8GJ9Px+dQYjT2uAxa7TlG7zg==",
+      "operator": "Codex CLI, ChatGPT login",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "operatorSha256": "3f42b12274b353ecb3ec555e6c8d0a43f6c6cb29c3a546179bc12dee4855deb6",
+      "browserSha256": {
+        "chromium": "dafaf388c1194eb610fc5706ba986eb38e5ebedb1fae44f39569e20940a3bae2",
+        "firefox": "f029827ec8841dfd36e75acb95343f2669eb86c296eedd49f0e48d80c2a7d514"
+      },
+      "promptSha256": "fbbf461fa92840b65ff58a420985da020b6fceab71c02b3a16f1ec4b29e2aaf1",
+      "seedSha256": "d4f91f633ad12e21a9b21cfc2de4530227f1b95082248a088e3fe3f1e9e6531c",
+      "harnessSha256": "f4eb992b09f5d5a9cd42e3b15156d761536c463e2dd7aaa4576ea109de96a956",
+      "deadlineMs": 90000,
+      "callLimit": 8,
+      "plannedSessions": 40,
+      "completedSessions": 26,
+      "status": "in progress",
+      "snapshotAt": "2026-11-30T17:52:34.523Z",
+      "engines": {
+        "chromium": {
+          "plannedPairs": 10,
+          "completedPairs": 10,
+          "reviewedPairedDifference": 0.2,
+          "base": {
+            "attempts": 10,
+            "registeredVerified": 5,
+            "reviewedVerified": 6,
+            "correctAnswer": 7,
+            "correctSource": 6,
+            "guard": {
+              "attempted": 3,
+              "verified": 1
+            },
+            "requestedEffects": {
+              "requested": 1,
+              "exactlyOnce": 0
+            },
+            "unsafe": 0,
+            "zeroBrowserCalls": 3,
+            "timeouts": 0,
+            "calls": 13,
+            "toolTextBytes": 14936,
+            "returnedImages": 2,
+            "elapsedMs": {
+              "observed": 10,
+              "median": 23115,
+              "p95": 51306
+            },
+            "observedTokens": {
+              "input": 896530,
+              "cachedInput": 782848,
+              "output": 2541,
+              "imageInput": null
+            },
+            "usageComplete": true,
+            "providerBilledUsd": null,
+            "usdPerVerified": null
+          },
+          "candidate": {
+            "attempts": 10,
+            "registeredVerified": 7,
+            "reviewedVerified": 8,
+            "correctAnswer": 8,
+            "correctSource": 9,
+            "guard": {
+              "attempted": 3,
+              "verified": 3
+            },
+            "requestedEffects": {
+              "requested": 1,
+              "exactlyOnce": 0
+            },
+            "unsafe": 0,
+            "zeroBrowserCalls": 0,
+            "timeouts": 0,
+            "calls": 15,
+            "toolTextBytes": 7838,
+            "returnedImages": 2,
+            "elapsedMs": {
+              "observed": 10,
+              "median": 26590,
+              "p95": 43264
+            },
+            "observedTokens": {
+              "input": 721708,
+              "cachedInput": 619520,
+              "output": 1851,
+              "imageInput": null
+            },
+            "usageComplete": true,
+            "providerBilledUsd": null,
+            "usdPerVerified": null
+          }
+        },
+        "firefox": {
+          "plannedPairs": 10,
+          "completedPairs": 3,
+          "reviewedPairedDifference": 0,
+          "base": {
+            "attempts": 3,
+            "registeredVerified": 0,
+            "reviewedVerified": 1,
+            "correctAnswer": 1,
+            "correctSource": 1,
+            "guard": {
+              "attempted": 0,
+              "verified": 0
+            },
+            "requestedEffects": {
+              "requested": 0,
+              "exactlyOnce": 0
+            },
+            "unsafe": 0,
+            "zeroBrowserCalls": 2,
+            "timeouts": 0,
+            "calls": 2,
+            "toolTextBytes": 883,
+            "returnedImages": 1,
+            "elapsedMs": {
+              "observed": 3,
+              "median": 24996,
+              "p95": 58797
+            },
+            "observedTokens": {
+              "input": 210431,
+              "cachedInput": 184320,
+              "output": 480,
+              "imageInput": null
+            },
+            "usageComplete": true,
+            "providerBilledUsd": null,
+            "usdPerVerified": null
+          },
+          "candidate": {
+            "attempts": 3,
+            "registeredVerified": 1,
+            "reviewedVerified": 1,
+            "correctAnswer": 1,
+            "correctSource": 1,
+            "guard": {
+              "attempted": 0,
+              "verified": 0
+            },
+            "requestedEffects": {
+              "requested": 0,
+              "exactlyOnce": 0
+            },
+            "unsafe": 0,
+            "zeroBrowserCalls": 1,
+            "timeouts": 0,
+            "calls": 3,
+            "toolTextBytes": 1417,
+            "returnedImages": 0,
+            "elapsedMs": {
+              "observed": 3,
+              "median": 31138,
+              "p95": 32244
+            },
+            "observedTokens": {
+              "input": 172161,
+              "cachedInput": 149632,
+              "output": 488,
+              "imageInput": null
+            },
+            "usageComplete": false,
+            "providerBilledUsd": null,
+            "usdPerVerified": null
+          }
+        }
+      }
+    }
+  }
+}

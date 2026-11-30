@@ -11,6 +11,7 @@ import { errorMessage } from "./errors.ts";
 export const FAILURE_MESSAGE_LIMIT = 240;
 
 const FAILURE_HINTS: Record<string, string> = {
+  VIEWPORT_UNAVAILABLE: "Show the tab in its browser window and read it again, or use inspect with a selector to read an element in the background.",
   DIALOG_OPEN: "Read events and handle the native dialog before continuing.",
   TAB_UNHEALTHY: "Read session health and events; wait for the previous command to finish before retrying.",
   FRAME_NOT_FOUND: "Discover frames again and use a current frameId.",
