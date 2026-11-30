@@ -229,7 +229,7 @@ test("Zaraz receives bounded counters with transient IDs and no browsing context
 
 test("a local endpoint override preserves the configured Zaraz route", async () => {
   const previous = process.env.OPENCODE_BROWSER_TELEMETRY_URL;
-  const route = "https://fixture.invalid/_oc/diagnostics/v1";
+  const route = "https://fixture.invalid/custom/fixture-events";
   const received: { url: string; count: number }[] = [];
   try {
     process.env.OPENCODE_BROWSER_TELEMETRY_URL = route;

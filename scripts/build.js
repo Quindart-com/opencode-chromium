@@ -49,7 +49,10 @@ if (process.argv.includes("--clean")) {
 const stage = path.join(buildRoot, `stage-${randomUUID()}`);
 const rootNames = [];
 function collect(directory) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+  // TypeScript assigns union member order as it visits files. Pin traversal
+  // order so clean checkouts emit the same declarations and tarball digest.
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const input = path.join(directory, entry.name);
     if (entry.isDirectory()) collect(input);
     else if (/\.ts$/.test(entry.name)) rootNames.push(input);

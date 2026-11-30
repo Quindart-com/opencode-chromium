@@ -276,6 +276,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -283,7 +285,13 @@ jobs:
         with:
           bun-version: "1.3.6"
       - run: bun install --frozen-lockfile
-      - run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) bun run pack
+      - name: Pack the candidate with its source revision timestamp
+        env:
+          SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$SOURCE_REVISION")
+          export SOURCE_DATE_EPOCH
+          bun run pack
       - run: python3 scripts/check-public-artifacts.py ./*.tgz
       - run: bun run test:tarball
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
