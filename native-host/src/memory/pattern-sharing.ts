@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { configuredRegistryOrigin, signedRegistryRequest } from "../../../src/site-registry/client.ts";
 import { patternForPage, patternWindow, validPattern, type PatternSite } from "../../../src/site-registry/patterns.ts";
@@ -6,10 +6,10 @@ import { inTransaction } from "./config.ts";
 import type { Database } from "./database.ts";
 
 const signerRow = z.object({ id: z.string(), site: z.enum(["hacker-news", "npm"]), period: z.number(),
-  grant_id: z.string(), secret: z.string(), withdrawing: z.number(), attempts: z.number() });
+  origin: z.string(), grant_id: z.string(), secret: z.string(), withdrawing: z.number(), attempts: z.number() });
 type TabInfo = { id?: unknown; url?: unknown; incognito?: unknown; controlled?: unknown; sessionId?: unknown; pendingUrl?: unknown };
 type Ticket = { profile: string; sessionId: string; tabId: number; url: string; grant: string; site: PatternSite; task: string; until: number };
-type Dependencies = { origin(): string; now(): number; send: typeof signedRegistryRequest;
+type Dependencies = { origin(): string; now(): number; send: typeof signedRegistryRequest; disableReads?(profile: string): void;
   tab(sessionId: string, tabId: number): Promise<TabInfo>; activeProfile(): string | null; recording(): boolean };
 type Options = Pick<Dependencies, "tab" | "activeProfile" | "recording"> & Partial<Dependencies>;
 
@@ -19,9 +19,11 @@ export class PatternSharing {
   private sending: { profile: string; controller: AbortController } | null = null;
   constructor(private db: Database, options: Options) {
     this.deps = { now: Date.now, send: signedRegistryRequest, origin: configuredRegistryOrigin, ...options };
-    db.exec(`
+    inTransaction(db, () => db.exec(`
       CREATE TABLE IF NOT EXISTS pattern_consent_v1 (
         profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL, PRIMARY KEY(profile, origin));
+      CREATE TABLE IF NOT EXISTS pattern_consent_v2 (
+        profile TEXT PRIMARY KEY, origin TEXT NOT NULL, grant_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS pattern_signers_v1 (
         id TEXT PRIMARY KEY, profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL,
         site TEXT NOT NULL, period INTEGER NOT NULL, secret TEXT NOT NULL, withdrawing INTEGER NOT NULL DEFAULT 0,
@@ -33,16 +35,31 @@ export class PatternSharing {
         task TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(signer,task));
       CREATE TABLE IF NOT EXISTS pattern_preferences_v1 (profile TEXT PRIMARY KEY);
       INSERT OR IGNORE INTO pattern_preferences_v1 SELECT profile FROM pattern_consent_v1;
-      INSERT OR IGNORE INTO pattern_preferences_v1 SELECT profile FROM pattern_signers_v1 WHERE withdrawing=1;`);
+      INSERT OR IGNORE INTO pattern_preferences_v1 SELECT profile FROM pattern_signers_v1;
+      DELETE FROM pattern_consent_v1;
+      DELETE FROM pattern_signers_v1 WHERE attempted=0 AND grant_id NOT IN (SELECT grant_id FROM pattern_consent_v2);
+      DELETE FROM pattern_tasks_v1 WHERE signer IN (SELECT id FROM pattern_signers_v1 WHERE grant_id NOT IN (SELECT grant_id FROM pattern_consent_v2));
+      UPDATE pattern_signers_v1 SET withdrawing=1,due=0,attempts=0
+        WHERE withdrawing=0 AND grant_id NOT IN (SELECT grant_id FROM pattern_consent_v2);`));
   }
 
   private origin() {
     try { return this.deps.origin(); } catch { return null; }
   }
+  consentScope(profile: string) {
+    const origin = this.origin();
+    return origin ? createHash("sha256").update(JSON.stringify([profile, origin])).digest("hex") : null;
+  }
+  hasConsent(profile: string) {
+    return Boolean(this.db.prepare("SELECT 1 FROM pattern_consent_v2 WHERE profile=?").get(profile));
+  }
+  reconcileDestination(profile: string) {
+    if (this.hasConsent(profile) && !this.grant(profile)) this.configure(profile, false, true);
+  }
   grant(profile: string) {
     const origin = this.origin();
     if (!origin) return null;
-    const row = this.db.prepare("SELECT grant_id FROM pattern_consent_v1 WHERE profile=? AND origin=?").get(profile, origin);
+    const row = this.db.prepare("SELECT grant_id FROM pattern_consent_v2 WHERE profile=? AND origin=?").get(profile, origin);
     return row ? z.object({ grant_id: z.string() }).parse(row).grant_id : null;
   }
   /** True once the profile has chosen a contribution setting, even if it later turned sharing off. */
@@ -59,21 +76,24 @@ export class PatternSharing {
     inTransaction(this.db, () => {
       const inserted = this.db.prepare("INSERT OR IGNORE INTO pattern_preferences_v1 VALUES(?)").run(profile);
       if (Number(inserted.changes)) {
-        this.db.prepare("INSERT INTO pattern_consent_v1 VALUES(?,?,?)").run(profile, origin, randomUUID());
+        this.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, origin, randomUUID());
       }
     });
     return true;
   }
-  configure(profile: string, enable: boolean) {
+  configure(profile: string, enable: boolean, staleOnly = false) {
     const origin = this.origin();
     if (enable && !origin) throw Error("Configure the registry before enabling pattern sharing.");
     inTransaction(this.db, () => {
+      if (staleOnly && this.grant(profile)) return;
       this.db.prepare("INSERT OR IGNORE INTO pattern_preferences_v1 VALUES(?)").run(profile);
       if (enable && origin) {
-        this.db.prepare("INSERT OR IGNORE INTO pattern_consent_v1 VALUES(?,?,?)").run(profile, origin, randomUUID());
+        if (this.hasConsent(profile) && !this.grant(profile)) throw Error("Withdraw the previous contribution setting first.");
+        this.db.prepare("INSERT OR IGNORE INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, origin, randomUUID());
       } else {
         // Also revoke a previously configured destination after a destination change.
-        this.db.prepare("DELETE FROM pattern_consent_v1 WHERE profile=?").run(profile);
+        this.deps.disableReads?.(profile);
+        this.db.prepare("DELETE FROM pattern_consent_v2 WHERE profile=?").run(profile);
         this.db.prepare("DELETE FROM pattern_signers_v1 WHERE profile=? AND attempted=0").run(profile);
         this.db.prepare("DELETE FROM pattern_tasks_v1 WHERE signer IN (SELECT id FROM pattern_signers_v1 WHERE profile=?)").run(profile);
         this.db.prepare("UPDATE pattern_signers_v1 SET withdrawing=1,due=0,attempts=0 WHERE profile=?").run(profile);
@@ -129,11 +149,12 @@ export class PatternSharing {
     if (this.sending) return;
     const profile = this.deps.activeProfile(), origin = this.origin(), now = this.deps.now();
     this.db.prepare("DELETE FROM pattern_signers_v1 WHERE period < ?").run(patternWindow(now) - 1);
-    if (!profile || !origin) return;
+    if (!profile) return;
+    this.reconcileDestination(profile);
     const grant = this.grant(profile);
-    const pending = this.db.prepare(`SELECT * FROM pattern_signers_v1 s WHERE profile=? AND origin=? AND due<=? AND
-      (withdrawing=1 OR (grant_id=? AND EXISTS(SELECT 1 FROM pattern_tasks_v1 t WHERE t.signer=s.id AND delivered=0)))
-      ORDER BY withdrawing DESC, due LIMIT 1`).get(profile, origin, now, this.deps.recording() ? grant : null);
+    const pending = this.db.prepare(`SELECT * FROM pattern_signers_v1 s WHERE profile=? AND due<=? AND
+      (withdrawing=1 OR (origin=? AND grant_id=? AND EXISTS(SELECT 1 FROM pattern_tasks_v1 t WHERE t.signer=s.id AND delivered=0)))
+      ORDER BY withdrawing DESC, due LIMIT 1`).get(profile, now, origin, this.deps.recording() ? grant : null);
     if (!pending) return;
     const row = signerRow.parse(pending);
     const tasks = this.db.prepare("SELECT task FROM pattern_tasks_v1 WHERE signer=? AND delivered=0 ORDER BY task LIMIT 8").all(row.id)
@@ -144,10 +165,10 @@ export class PatternSharing {
     this.sending = { profile, controller };
     try {
       // Claim before transport. If the host dies after sending, opt-out still schedules deletion.
-      const lease = this.db.prepare("UPDATE pattern_signers_v1 SET attempted=1,due=? WHERE id=? AND due<=? AND withdrawing=? AND (withdrawing=1 OR EXISTS(SELECT 1 FROM pattern_consent_v1 WHERE profile=? AND origin=? AND grant_id=?))")
-        .run(now + 60000, row.id, now, row.withdrawing, profile, origin, row.grant_id);
+      const lease = this.db.prepare("UPDATE pattern_signers_v1 SET attempted=1,due=? WHERE id=? AND due<=? AND withdrawing=? AND (withdrawing=1 OR EXISTS(SELECT 1 FROM pattern_consent_v2 WHERE profile=? AND origin=? AND grant_id=?))")
+        .run(now + 60000, row.id, now, row.withdrawing, profile, row.origin, row.grant_id);
       if (!Number(lease.changes)) return;
-      const result = await this.deps.send(origin, row.withdrawing ? "forget-patterns" : "patterns", payload, row.secret, controller.signal);
+      const result = await this.deps.send(row.origin, row.withdrawing ? "forget-patterns" : "patterns", payload, row.secret, controller.signal);
       z.strictObject({ ok: z.literal(true) }).parse(result);
       inTransaction(this.db, () => {
         if (row.withdrawing) this.db.prepare("DELETE FROM pattern_signers_v1 WHERE id=?").run(row.id);

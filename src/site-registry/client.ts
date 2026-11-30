@@ -1,20 +1,26 @@
 import { createHash, generateKeyPairSync, randomUUID, sign, createPublicKey } from "node:crypto";
 import fs from "node:fs";
+import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { TcpNetConnectOpts } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 import { runtimeDirectory } from "../control/state.ts";
 import { fieldsForTask } from "./intent.ts";
+import { validPatternBatch } from "./patterns.ts";
 
-// Deployment configuration belongs to the local installation. Only accept a hosted HTTPS origin.
+function validOrigin(origin: string) {
+  return /^https:\/\/[a-z0-9]+(?:-[a-z0-9]+)*\.convex\.site$/.test(origin) ||
+    (/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) && Number(origin.split(":").at(-1)) <= 65535);
+}
+
 export function configuredRegistryOrigin() {
   let origin = process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
   if (!origin) {
     try { origin = fs.readFileSync(path.join(runtimeDirectory(), "site-registry-origin"), "utf8").trim(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
-  if (!origin || !/^https:\/\/[a-z0-9]+(?:-[a-z0-9]+)*\.convex\.site$/.test(origin))
+  if (!origin || !validOrigin(origin))
     throw Object.assign(new Error("SITE_REGISTRY_UNCONFIGURED"), { code: "SITE_REGISTRY_UNCONFIGURED", retryable: false });
   return origin;
 }
@@ -26,14 +32,14 @@ const identityPaths = (profile: string) => {
     "site-registry",
     createHash("sha256").update(profile).digest("hex"),
   );
-  return { dir, key: path.join(dir, "install.pem"), enabled: path.join(dir, "enabled") };
+  return { dir, key: path.join(dir, "install.pem"), enabled: path.join(dir, "enabled-v2"), legacy: path.join(dir, "enabled") };
 };
 export function siteGrant(profile: string) {
   try {
     const grant = fs.readFileSync(identityPaths(profile).enabled, "utf8");
     return grant.startsWith(configuredRegistryOrigin() + "\n") ? grant : null;
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (["ENOENT", "SITE_REGISTRY_UNCONFIGURED"].includes((e as NodeJS.ErrnoException).code ?? "")) return null;
     throw e;
   }
 }
@@ -42,6 +48,7 @@ export function siteEnabled(profile: string) {
 }
 export function configureSite(profile: string, enabled: boolean, includePackages = false) {
   const files = identityPaths(profile);
+  fs.rmSync(files.legacy, { force: true });
   if (!enabled) {
     fs.rmSync(files.enabled, { force: true });
     return;
@@ -77,13 +84,17 @@ export async function registryRequest(
   input: unknown,
 ) {
   const files = identityPaths(profile);
-  if (route !== "withdraw" && !siteEnabled(profile)) throw Error("SITE_REGISTRY_DISABLED");
-  const registryOrigin = configuredRegistryOrigin();
+  const registryOrigin = siteGrant(profile)?.split("\n")[0];
+  if (!registryOrigin) throw Error("SITE_REGISTRY_DISABLED");
   return signedRegistryRequest(registryOrigin, route, input, fs.readFileSync(files.key));
 }
 
 export async function signedRegistryRequest(registryOrigin: string, route: "lookup" | "read" | "submit" | "withdraw" | "patterns" | "forget-patterns", input: unknown, key: Buffer | string, signal?: AbortSignal) {
-  if (registryOrigin !== configuredRegistryOrigin()) throw Error("SITE_DESTINATION_CHANGED");
+  // Only a category-free deletion may use the signer's original destination after opt-out.
+  if (!validOrigin(registryOrigin)) throw Error("SITE_DESTINATION_CHANGED");
+  if (route === "forget-patterns") {
+    if (!validPatternBatch(input, Date.now(), true)) throw Error("SITE_INVALID_WITHDRAWAL");
+  } else if (registryOrigin !== configuredRegistryOrigin()) throw Error("SITE_DESTINATION_CHANGED");
   const pub = createPublicKey(key).export({ format: "jwk" });
   const owner = Buffer.concat([
     Buffer.from([4]),
@@ -105,7 +116,8 @@ export async function signedRegistryRequest(registryOrigin: string, route: "look
       autoSelectFamily: true,
       autoSelectFamilyAttemptTimeout: 1500,
     };
-    const request = httpsRequest(
+    const transport = registryOrigin.startsWith("https:") ? httpsRequest : httpRequest;
+    const request = transport(
       registryOrigin + resource,
       {
         method: "POST",
@@ -186,6 +198,7 @@ export function createSiteResolver(request = registryRequest, { persist = false 
       }
     }
     const result = matches.parse(await request(profile, "lookup", { site: pilotSite, words })).matches;
+    if (siteGrant(profile) !== grant) throw Error("SITE_REGISTRY_DISABLED");
     if (cache.size >= 128) cache.delete(cache.keys().next().value!);
     const entry = { until: Date.now() + (result.length ? 60000 : 5000), matches: result };
     cache.set(key, entry);

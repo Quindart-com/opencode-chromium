@@ -19,12 +19,16 @@ export async function connectionPanelMessage(message: { type: string; params?: R
     if (typeof account !== "string" || !account || account.length > 100) throw new Error("Missing GitHub account");
     return dependencies.rpc.request("repositoryStar.add", { account }, { timeoutMs: 16500 });
   }
-  if (message.type === "SET_PATTERN_SHARING" && (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)))
+  if (["SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) &&
+      (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)))
     throw Error("Manage task sharing from the extension panel");
   if(message.type==="GET_SITE_SETTINGS") return dependencies.rpc.request("siteSettings.status",{}, {timeoutMs:2500});
+  const consentScope = message.params?.consentScope;
+  if (message.type === "ENABLE_MEMORY_WITH_PATTERNS")
+    return dependencies.rpc.request("siteSettings.enableMemory", { consentScope }, { timeoutMs: 2500 });
   if (message.type === "SET_SITE_SETTINGS" || message.type === "SET_PATTERN_SHARING") {
     if(typeof message.enabled!=="boolean") throw Error("Invalid site registry setting");
-    return dependencies.rpc.request(message.type === "SET_PATTERN_SHARING" ? "siteSettings.sharePatterns" : "siteSettings.configure",{enabled:message.enabled, ...(message.type === "SET_SITE_SETTINGS" && message.params?.includePackages === true ? { includePackages: true } : {})},{timeoutMs:2500});
+    return dependencies.rpc.request(message.type === "SET_PATTERN_SHARING" ? "siteSettings.sharePatterns" : "siteSettings.configure",{enabled:message.enabled, consentScope, ...(message.type === "SET_SITE_SETTINGS" && message.params?.includePackages === true ? { includePackages: true } : {})},{timeoutMs:2500});
   }
   if (message.type === "GET_TELEMETRY_SETTINGS" || message.type === "SET_TELEMETRY_SETTINGS") {
     if (message.type === "SET_TELEMETRY_SETTINGS" && typeof message.enabled !== "boolean") throw new Error("Diagnostics enabled must be a boolean");

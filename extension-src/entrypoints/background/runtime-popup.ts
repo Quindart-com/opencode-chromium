@@ -49,7 +49,7 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
     const parsed = popupMessageSchema.safeParse(value);
     if (!parsed.success) return false;
     const message = parsed.data;
-    if (["GET_SITE_SETTINGS","SET_SITE_SETTINGS","SET_PATTERN_SHARING","GET_REPOSITORY_STAR","ADD_REPOSITORY_STAR"].includes(message.type)) {
+    if (["GET_SITE_SETTINGS","SET_SITE_SETTINGS","SET_PATTERN_SHARING","ENABLE_MEMORY_WITH_PATTERNS","GET_REPOSITORY_STAR","ADD_REPOSITORY_STAR"].includes(message.type)) {
         connectionPanelMessage(message,sender,{extensionId:chrome.runtime.id,panelUrl:chrome.runtime.getURL("/popup.html"),rpc,idle:connectionIdle})
           .then(result=>sendResponse({result})).catch(error=>sendResponse({error:errorMessage(error)}));
         return true;
@@ -87,7 +87,7 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
             return false;
         }
         rpc.connect();
-        rpc.request(message.method, message.params ?? {}, { timeoutMs: 60000 })
+        rpc.request(message.method, message.method === "memory.enable" ? {} : message.params ?? {}, { timeoutMs: 60000 })
             .then((result) => sendResponse({ ok: true, result }))
             .catch((error) => sendResponse({ ok: false, error: errorMessage(error) }));
         return true;

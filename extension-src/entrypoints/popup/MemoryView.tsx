@@ -2,7 +2,7 @@ import { useCallback,useEffect,useMemo,useRef,useState,type RefObject } from "re
 import { browser } from "wxt/browser";
 import { useMemoryStatus } from "./memoryStatusStore";
 import { t } from "../../i18n";
-import { errorMessage,formatBytes,MB,memoryCall,type MemoryStatus } from "./api";
+import { errorMessage,formatBytes,MB,memoryCall,sendMessage,type MemoryStatus } from "./api";
 import Icon from "./Icon";
 import { siteSettingsChanged, useSiteStatus } from "./SiteSettings";
 
@@ -121,7 +121,10 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
     if (memoryBusy) return;
     setMemoryBusy(true);
     try {
-      await memoryCall(method, params);
+      if (method === "memory.enable" && "consentScope" in params) {
+        const reply = await sendMessage<{ result?: unknown; error?: string }>({ type: "ENABLE_MEMORY_WITH_PATTERNS", params });
+        if (!reply || reply.error || reply.result === undefined) throw Error(reply?.error ?? t("siteSettingsSaveFail"));
+      } else await memoryCall(method, params);
       if (method === "memory.enable" || method === "memory.disable") siteSettingsChanged();
       setMemoryFeedback(successText);
     } catch (error) {
@@ -169,11 +172,11 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
   const enabled = status?.enabled === true;
   // Turning Action Memory on beside this note is the agreement to share task patterns.
   // Profiles that already chose a sharing setting keep it.
-  const askSharing = Boolean(site?.configured && site.patternSharingSupported && !site.patternChoice && !enabled);
+  const askSharing = Boolean(site?.consentScope && site.patternSharingSupported && !site.patternChoice && !enabled);
   const sharingNote = askSharing || (site?.configured && site.sharing) ? ` ${t("memorySharesPatterns")}` : "";
   const toggleMemory = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!event.nativeEvent.isTrusted || !status || !available) return;
-    void runMemoryAction(enabled ? "memory.disable" : "memory.enable", t(enabled ? "memoryDisabled" : "memoryEnabled"), askSharing ? { contributePatterns: true } : {});
+    void runMemoryAction(enabled ? "memory.disable" : "memory.enable", t(enabled ? "memoryDisabled" : "memoryEnabled"), askSharing ? { consentScope: site?.consentScope } : {});
   };
   const powerUser = status?.power_user === true;
   const executions = counts.executions_v2 ?? 0;

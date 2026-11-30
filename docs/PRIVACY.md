@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective date:** November 24, 2026
+**Effective date:** November 30, 2026
 
 Extension updates can open the public release-notes page on GitHub Pages. This can be disabled in the setup guide. Published managed runtimes can download matching releases and dependencies from npm in the background and activate after all browser sessions finish; automatic updates can be disabled under Settings → Updates. These requests disclose normal connection information to the hosting service, but do not include browser content, profile identifiers or decision credentials. Coordination records stay local and contain process identities, opaque session/profile identifiers, activity counts and release versions; they contain no browser content or tool arguments.
 
@@ -25,7 +25,9 @@ in Settings.
 
 ## Shared site reads and task patterns
 
-Each has its own switch in Settings.
+The standard package has no shared registry configured. A pilot installation
+shows two switches in Settings. Choices apply to the current browser profile
+and configured registry.
 
 - **Contribute task patterns** turns on when you turn on Action Memory, as noted
   beside that switch, unless you already chose a setting. If Action Memory was
@@ -33,14 +35,21 @@ Each has its own switch in Settings.
   and task category of successful agent reads on supported public sites to
   improve shared site reads. No URLs, package names, page text or credentials
   are sent. Contribution records expire within about two weeks. Turning it off
-  stops sharing, withdraws recent contributions and turns off shared site reads.
+  stops sharing and shared reads immediately. If offline, the native host keeps
+  a signed withdrawal pending and retries at the original registry while the
+  contribution is within its retention window. Removing or changing the
+  registry retires its grants when the host detects the change. Updates preserve
+  opt-outs. Grants from older pilot builds require a fresh choice in Settings.
 - **Shared site reads** (off by default, available while task patterns are on)
   let agents read public fields on supported sites through the OpenCode Browser
   registry, hosted on Convex. For Hacker News it receives the requested fields
   and the public story ID. Supported npm packages are read directly from npm.
 
-Registry requests carry a random pseudonymous key. Each service you contact
-receives normal connection information, such as your IP address.
+Each contribution carries the reporting week. The host uses a different
+pseudonymous signing key for each site, grant and week. Shared reads use a
+profile key. Both carry a timestamp, nonce and signature. The registry uses
+these fields to verify and deduplicate requests. Each service you contact
+receives connection information such as your IP address.
 
 ## What the extension does
 

@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { clearSharedMessages, sendMessage } from "./api";
 import usePopupQuery from "./usePopupQuery";
 
-export type SiteStatus = { enabled: boolean; sharing?: boolean; patternChoice?: boolean; patternSharingSupported?: boolean; configured?: boolean };
+export type SiteStatus = { enabled: boolean; sharing?: boolean; patternChoice?: boolean; patternSharingSupported?: boolean; configured?: boolean; consentScope?: string };
 const SITE_SETTINGS_EVENT = "opencode-site-settings";
 /** Tells every mounted switch to reload, since Action Memory can turn on task patterns. */
 export function siteSettingsChanged(status?: SiteStatus) {
@@ -38,7 +38,8 @@ export default function SiteSettings() {
     setBusy(true);
     setError(false);
     try {
-      const reply = await sendMessage<{ result?: SiteStatus; error?: string }>({ type, enabled, ...(type === "SET_SITE_SETTINGS" ? { params: { includePackages: true } } : {}) });
+      const reply = await sendMessage<{ result?: SiteStatus; error?: string }>({ type, enabled,
+        params: { consentScope: status?.consentScope, ...(type === "SET_SITE_SETTINGS" ? { includePackages: true } : {}) } });
       if (!reply.result) throw Error(reply.error);
       siteSettingsChanged(reply.result);
     } catch {

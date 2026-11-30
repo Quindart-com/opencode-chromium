@@ -8,6 +8,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { executableCandidates,nativeMessagingDir } from '../src/cli/browsers.ts';
 import { FirefoxBackend } from '../native-host/src/firefox/backend.ts';
+import { verifyFirefoxPatternControls } from './fixtures/firefox-pattern-controls.js';
 
 // This test owns a disposable browser/profile and a unique native-host registration.
 // It cannot replace the installed host or connect to personal browser profiles.
@@ -19,6 +20,7 @@ if (!executable) throw Error('Test browser executable missing');
 const root = process.cwd();
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-firefox-extension-'));
 const profile = path.join(fixture, 'profile'); fs.mkdirSync(profile);
+const patternTest = process.argv.includes('--patterns');
 fs.writeFileSync(path.join(profile, 'user.js'), 'user_pref("browser.download.useDownloadDir",true);\nuser_pref("browser.download.dir",' + JSON.stringify(path.join(fixture, 'downloads')) + ');\nuser_pref("browser.download.folderList",2);\nuser_pref("browser.helperApps.neverAsk.saveToDisk","text/plain,application/octet-stream");\n');
 // web-ext's temporary-add-on installer uses Firefox's separate developer RDP
 // server. LibreWolf disables that by default; enable it only in this disposable
@@ -33,6 +35,8 @@ if (popupOnly || process.argv.includes('--visual')) {
   // Open the real action document from the disposable extension's own origin.
   fs.appendFileSync(background, '\nglobalThis.browser.tabs.create({url: globalThis.browser.runtime.getURL("popup.html")});\n');
 }
+// Firefox BiDi cannot navigate to extension pages. Open the real panel from the disposable add-on.
+if (patternTest) fs.appendFileSync(background, '\nbrowser.runtime.onInstalled.addListener(() => browser.tabs.create({url:browser.runtime.getURL("popup.html")}));\n');
 const registry = path.join(fixture, 'registry'); fs.mkdirSync(registry);
 const runtimeDir = path.join(fixture, 'runtime');
 const env = { ...process.env, OPENCODE_BROWSER_PROFILE_REGISTRY_DIR: registry, OPENCODE_BROWSER_RUNTIME_DIR: runtimeDir, OPENCODE_BROWSER_MEMORY_DIR: path.join(fixture, 'memory'), AGENT_BROWSER_PROVIDER_DIR: path.join(fixture, 'providers'), OPENCODE_BROWSER_SEMANTIC_DIR: path.join(fixture, 'models') };
@@ -73,6 +77,11 @@ await new Promise(resolve => frameServer.listen(0, '127.0.0.1', resolve));
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
 const probe = net.createServer(); await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve));
+let marionettePort;
+if (patternTest) {
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve)); marionettePort = probe.address().port; await new Promise(resolve => probe.close(resolve));
+  fs.appendFileSync(path.join(profile, 'user.js'), 'user_pref("marionette.port",' + marionettePort + ');\n');
+}
 const report = { browser, version: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, checks: [] };
 try {
   if (process.platform === 'win32') {
@@ -98,7 +107,7 @@ try {
   }
   const headless = !process.argv.includes('--visual') && !process.argv.includes('--wayland');
   const browserArgs = ['--no-remote', '--profile', profile, '--remote-debugging-port', String(port), ...(headless ? ['--headless'] : []), 'about:blank'];
-  const webExtArgs = [path.join(root, 'node_modules/web-ext/bin/web-ext.js'), 'run', '--source-dir', source, '--firefox', executable, '--firefox-profile', profile, '--keep-profile-changes', '--no-reload', '--no-input', '--no-config-discovery', '--verbose', ...(headless ? ['--args=--headless'] : []), ...(popupOnly || process.argv.includes('--visual') ? ['--args=--remote-allow-system-access'] : []), '--args=--remote-debugging-port=' + port];
+  const webExtArgs = [path.join(root, 'node_modules/web-ext/bin/web-ext.js'), 'run', '--source-dir', source, '--firefox', executable, '--firefox-profile', profile, '--keep-profile-changes', '--no-reload', '--no-input', '--no-config-discovery', '--verbose', ...(headless ? ['--args=--headless'] : []), ...(patternTest ? ['--args=--marionette'] : []), ...(patternTest || popupOnly || process.argv.includes('--visual') ? ['--args=--remote-allow-system-access'] : []), '--args=--remote-debugging-port=' + port];
   child = spawn(signedXpi ? executable : process.execPath, signedXpi ? browserArgs : webExtArgs, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { logs = (logs + data).slice(0, 20000); });
   let registration;
@@ -176,7 +185,8 @@ try {
     assert.match(JSON.stringify(inspected.result), /Delivery confirmed/);
     report.checks.push('deep viewport read and trusted ref click with oversized multilingual form text, followed by delta and inspection');
   }
-  if (process.argv.includes('--claims-only')) await verifyClaims();
+  if (patternTest) await verifyFirefoxPatternControls({ port: marionettePort, runtimeDir, origin, report });
+  else if (process.argv.includes('--claims-only')) await verifyClaims();
   else if (process.argv.includes('--read-only')) {
     const tab = await call('browser_session', { action: 'new-tab' });
     await verifyDeepRead(tab.activeTabId);
@@ -345,7 +355,7 @@ try {
     } finally { await visual.close(); }
   }
   fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
-  const suite = popupOnly ? 'popup' : signedXpi ? 'signed-reading' : process.argv.includes('--claims-only') ? 'claims' : process.argv.includes('--read-only') ? 'reading' : 'extension';
+  const suite = patternTest ? 'patterns' : popupOnly ? 'popup' : signedXpi ? 'signed-reading' : process.argv.includes('--claims-only') ? 'claims' : process.argv.includes('--read-only') ? 'reading' : 'extension';
   fs.writeFileSync(path.join(root, 'reports', `${browser}-${suite}-parity.json`), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {

@@ -8,11 +8,11 @@ function fixture() {
   db.exec("PRAGMA foreign_keys=ON");
   const state = { profile: "fixture", origin: "dev", now: 3000 * weekMs, recording: true, calls: 0, fail: false,
     tab: { id: 1, sessionId: "session", controlled: true, incognito: false, url: "https://news.ycombinator.com/item?id=1729", pendingUrl: "" } };
-  const sent: { route: string; input: unknown; key: string | Buffer }[] = [];
+  const sent: { origin: string; route: string; input: unknown; key: string | Buffer }[] = [];
   const deps = { origin: () => state.origin, now: () => state.now, activeProfile: () => state.profile, recording: () => state.recording,
     tab: async () => { state.calls++; return { ...state.tab }; },
-    send: async (_origin: string, route: string, input: unknown, key: string | Buffer) => {
-      sent.push({ route, input, key });
+    send: async (origin: string, route: string, input: unknown, key: string | Buffer) => {
+      sent.push({ origin, route, input, key });
       if (state.fail) throw Error("Offline");
       return { ok: true };
     } };
@@ -107,8 +107,6 @@ describe("Action Memory pattern sharing", () => {
       state.tab.url = "https://www.npmjs.com/package/react";
       await capture("license"); await service.flush();
       expect(sent[2]?.key !== sent[1]?.key).toBe(true);
-      state.origin = "other"; expect(service.grant("fixture")).toBeNull(); await service.flush();
-      state.origin = "dev";
       state.now += weekMs; await capture("license"); await service.flush();
       expect(sent[3]?.key !== sent[2]?.key).toBe(true);
       service.configure("fixture", false); expect(service.grant("fixture")).toBeNull();
@@ -116,6 +114,51 @@ describe("Action Memory pattern sharing", () => {
       expect(sent.slice(4).map(row => row.route)).toEqual(Array(3).fill("forget-patterns"));
       expect(sent.slice(4).every(row => !("tasks" in (row.input as object)))).toBe(true);
       await capture(); await restarted.flush(); expect(sent).toHaveLength(7);
+    } finally { db.close(); }
+  });
+  test.each(["", "replacement"])("withdraws only at the original destination after switching to %j", async origin => {
+    const { service, state, sent, db, capture, deps } = fixture();
+    try {
+      service.configure("fixture", true);
+      await capture();
+      await service.flush();
+      state.origin = origin;
+      state.recording = false;
+      state.fail = true;
+      await service.flush();
+      expect(sent[1]).toMatchObject({ origin: "dev", route: "forget-patterns", key: sent[0]!.key });
+      expect(service.hasConsent("fixture")).toBe(false);
+      expect(service.chosen("fixture")).toBe(true);
+      const restarted = new PatternSharing(db, deps);
+      await restarted.flush();
+      expect(sent).toHaveLength(2);
+      state.now += 61000;
+      state.fail = false;
+      await restarted.flush();
+      await restarted.flush();
+      expect(sent).toHaveLength(3);
+      expect(sent[2]).toEqual(sent[1]!);
+      state.origin = "dev";
+      restarted.applyDefault("fixture");
+      expect(restarted.grant("fixture")).toBeNull();
+    } finally { db.close(); }
+  });
+  test("legacy grants require a fresh choice and attempted submissions retain their deletion key", async () => {
+    const { service, db, deps, capture, sent } = fixture();
+    try {
+      service.configure("fixture", true);
+      await capture(); await service.flush();
+      db.exec("INSERT INTO pattern_consent_v1 SELECT * FROM pattern_consent_v2; DELETE FROM pattern_consent_v2; DELETE FROM pattern_preferences_v1;");
+      const migrated = new PatternSharing(db, deps);
+      expect(migrated.grant("fixture")).toBeNull();
+      migrated.applyDefault("fixture");
+      expect(migrated.grant("fixture")).toBeNull();
+      await migrated.flush();
+      expect(sent[1]).toMatchObject({ route: "forget-patterns", origin: "dev", key: sent[0]!.key });
+      const restarted = new PatternSharing(db, deps);
+      await restarted.flush();
+      expect(sent).toHaveLength(2);
+      expect(restarted.chosen("fixture")).toBe(true);
     } finally { db.close(); }
   });
   test("disable before transport discards the queue without contacting the service", async () => {

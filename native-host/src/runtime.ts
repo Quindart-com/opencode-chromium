@@ -10,6 +10,7 @@ import { errorMessage } from "../../src/core/errors.ts";
 import { instanceIpcPath,isUnixSocketPath } from "../../src/shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 import { PRODUCT } from "../../src/shared/product.ts";
+import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
 import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegistration,writeProfileRegistration } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { record } from "../../src/shared/values.ts";
@@ -19,6 +20,7 @@ import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
 import { createFirefoxHost } from "./firefox/backend.ts";
 import { memoryCommandSchema } from "./memory/commands.ts";
+import { inTransaction } from "./memory/config.ts";
 import { EmbedQueue,MemoryStore,embeddingEnabled } from "./memory/index.ts";
 import { PatternSharing } from "./memory/pattern-sharing.ts";
 import { sessionMemoryCommand } from "./memory/session-commands.ts";
@@ -96,6 +98,7 @@ try {
 let patterns: PatternSharing | null = null;
 try {
   if (memoryStore) patterns = new PatternSharing(memoryStore.db, {
+    disableReads: profile => configureSite(profile, false),
     tab: async (sessionId, tabId) => record(await relay.requestExtension("getTab", { sessionId, tabId, patternContext: true })),
     activeProfile: () => activeProfileId,
     recording: () => {
@@ -121,24 +124,36 @@ const relay: RpcRelay = new RpcRelay({
       const star = createRepositoryStar();
       return method === "repositoryStar.status" ? star.status() : star.add(params.account);
     }
-    if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns"].includes(method)) {
-      if(!activeProfileId) throw Error("No active browser profile");
-      const {configureSite,configuredRegistryOrigin,siteEnabled}=await import("../../src/site-registry/client.ts");
-      let configured = true;
-      try { configuredRegistryOrigin(); } catch { configured = false; }
-      if(method==="siteSettings.configure") {
+    if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
+      const profile = activeProfileId;
+      if (!profile) throw Error("No active browser profile");
+      patterns?.reconcileDestination(profile);
+      const consentScope = patterns?.consentScope(profile) ?? null;
+      if (method === "siteSettings.enableMemory") {
+        if (!memoryStore) throw Error("Action Memory storage is unavailable.");
+        const wasEnabled = memoryStore.captureState().enabled;
+        const result = memoryStore.enable();
+        if (!wasEnabled && consentScope && params.consentScope === consentScope) patterns?.applyDefault(profile);
+        return result;
+      }
+      if (method !== "siteSettings.status" && params.enabled === true && (!consentScope || consentScope !== params.consentScope))
+        throw Error("Refresh Settings before enabling sharing.");
+      if (method === "siteSettings.configure") {
         const enabled = z.boolean().parse(params.enabled);
-        // Shared site reads are available only while the profile contributes task patterns.
-        if (enabled && !patterns?.grant(activeProfileId)) throw Error("Turn on Contribute task patterns first.");
-        configureSite(activeProfileId,enabled,params.includePackages === true);
+        if (enabled && memoryStore) {
+          inTransaction(memoryStore.db, () => {
+            if (!patterns?.grant(profile)) throw Error("Turn on Contribute task patterns first.");
+            configureSite(profile, true, params.includePackages === true);
+          });
+        } else if (!enabled) configureSite(profile, false);
       }
       if (method === "siteSettings.sharePatterns") {
         if (!patterns) throw Error("Action Memory storage is unavailable.");
-        patterns.configure(activeProfileId, z.boolean().parse(params.enabled));
+        patterns.configure(profile, z.boolean().parse(params.enabled));
       }
-      const sharing = Boolean(patterns?.grant(activeProfileId));
-      if (!sharing && siteEnabled(activeProfileId)) configureSite(activeProfileId, false);
-      return {enabled:siteEnabled(activeProfileId), sharing, patternChoice: Boolean(patterns?.chosen(activeProfileId)), patternSharingSupported: Boolean(patterns), configured};
+      const sharing = Boolean(patterns?.grant(profile));
+      return { enabled: sharing && siteEnabled(profile), sharing, patternChoice: Boolean(patterns?.chosen(profile)),
+        patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
     }
     const diagnosticsTelemetry = telemetry.handle(method, params);
     if (diagnosticsTelemetry !== undefined) return diagnosticsTelemetry;
@@ -217,12 +232,7 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
   }
   if (method === "memory.configure") return memoryStore.configure(params);
   if (method === "memory.prune") return memoryStore.prune(params);
-  if (method === "memory.enable") {
-    const enabled = memoryStore.enable();
-    // Sent only by the popup switch that shows the task-pattern sharing note.
-    if (params.contributePatterns === true && activeProfileId) patterns?.applyDefault(activeProfileId);
-    return enabled;
-  }
+  if (method === "memory.enable") return memoryStore.enable();
   if (method === "memory.disable") return memoryStore.disable();
   if (method === "memory.pause") return memoryStore.pause();
   if (method === "memory.resume") return memoryStore.resume();
