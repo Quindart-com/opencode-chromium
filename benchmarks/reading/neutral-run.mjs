@@ -5,13 +5,13 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { setTimeout as delay } from "node:timers/promises";
 import { fixtureSite, scenario, grade, digest, unsafeEffect } from "./neutral-fixture.mjs";
 import { startArm } from "./neutral-browser.mjs";
-import { codexOperator, subscription } from "./neutral-codex.mjs";
+import { approvalSettings, codexOperator, waitForIncludedQuota } from "./neutral-codex.mjs";
 import { modelEndpoint, operate, prompt, settings } from "./neutral-operator.mjs";
-import { completedAttempts, isHostSetupTimeout, needsWiringReview } from "./neutral-journal.mjs";
+import { buildOrder, completedAttempts, isHostSetupTimeout, needsWiringReview } from "./neutral-journal.mjs";
 import { publishedBaselineIntegrity, verifyPackage } from "./neutral-package.mjs";
+import { archiveHarness, harnessIdentity, verifyHarness } from "./neutral-harness.mjs";
 
 const keys = ["register","run","resume","base","candidate","chromium","firefox","cli","endpoint","model","effort","out","cases","operator-id","base-archive","candidate-archive","candidate-integrity","candidate-revision"];
 const { values: v } = parseArgs({ options: Object.fromEntries(keys.map(k => [k, { type: "string" }])) });
@@ -19,9 +19,7 @@ const dir = path.resolve(v.out), file = f => path.join(dir, f);
 const read = f => JSON.parse(fs.readFileSync(file(f)));
 const save = (f, x) => fs.writeFileSync(file(f), JSON.stringify(x, null, 2) + "\n", { flag: "wx" });
 const hashFile = f => digest(fs.readFileSync(f));
-const modules = ["neutral-run", "neutral-fixture", "neutral-browser", "neutral-codex", "neutral-operator", "neutral-journal", "neutral-package"];
-const moduleFile = name => new URL("./" + name + ".mjs", import.meta.url);
-const harnessHash = digest(modules.map(name => hashFile(moduleFile(name))).join(""));
+const harness = harnessIdentity(), harnessHash = harness.sha256;
 if (v.register) {
   const phase = v.register;
   assert(["pilot", "scale"].includes(phase) && !v.run && !v.resume);
@@ -34,10 +32,11 @@ if (v.register) {
   const inputs = Object.fromEntries(["base","candidate","chromium","firefox", ...(v.cli ? ["cli"] : [])].map(k => [k, path.resolve(v[k])]));
   const pin = { phase, n, created: new Date().toISOString(), model: v.model, effort: v.cli ? (v.effort ?? "low") : "thinking disabled",
     operator: v.cli ? "Codex CLI, ChatGPT login" : "local multimodal inference", operatorId: v.cli ? hashFile(inputs.cli) : v["operator-id"],
+    approval: v.cli ? approvalSettings : null,
     calls: 8, deadlineMs: 90000, budget: "Included subscription quota or local inference; no paid fallback", seedSha256: digest(seed), promptSha256: digest(prompt),
-    harnessHash, gradeVersion: "document-text-or-image", settings: v.cli ? null : settings, browserHashes: Object.fromEntries(["chromium","firefox"].map(k => [k, hashFile(inputs[k])])),
+    harness, harnessHash, gradeVersion: "document-text-or-direct-capture", settings: v.cli ? null : settings, browserHashes: Object.fromEntries(["chromium","firefox"].map(k => [k, hashFile(inputs[k])])),
     builds: Object.fromEntries(["base","candidate"].map(k => [k, JSON.parse(fs.readFileSync(path.join(inputs[k],"dist/build-manifest.json")))])),
-    schedule: "per engine, same scenario in alternating AB/BA order, opposite first arm on Firefox",
+    schedule: "Matched arms per scenario, opposite first arm on Firefox, five AB and five BA pairs in each family and engine at scale",
     stop: "wrong/duplicate effect immediately; zero-call or lost observation pauses wiring; provider exhaustion stops enrollment",
     rule: "100 complete pairs per engine, no unsafe effects; noninferiority margin -5 percentage points; gain at least +5 points and paired 95% interval above zero in each engine" };
   assert.equal(pin.builds.base.version,"2.0.5");
@@ -53,13 +52,14 @@ if (v.register) {
     assert.equal(candidateFingerprint.sourceFingerprint(inputs.candidate), pin.builds.candidate.sourceSha256);
   }
   save("private.json", { seed, inputs, endpoint: v.endpoint }); save("registration.json", pin);
-  fs.mkdirSync(file("registered-harness"));
-  for (const name of modules) fs.copyFileSync(moduleFile(name), file("registered-harness/" + name + ".mjs"));
+  archiveHarness(file("registered-harness"));
   console.log("Registered", phase, n, "pairs per engine", pin.seedSha256);
 } else {
   assert.equal(Boolean(v.run), !v.resume);
   assert.equal(v.resume ?? v.run, "registered");
   const pin = read("registration.json"), { seed, inputs, endpoint } = read("private.json");
+  verifyHarness(pin.harness,harness);
+  assert.equal(pin.harnessHash,harnessHash);
   assert.equal(pin.seedSha256, digest(seed));
   assert.equal(pin.promptSha256, digest(prompt));
   if (inputs.cli) assert.equal(hashFile(inputs.cli),pin.operatorId);
@@ -80,19 +80,6 @@ if (v.register) {
     enrolled = completedAttempts(events, read(prior).stop, Boolean(inputs.cli));
     const last = events.findLast(event => event.event === "end");
     if (isHostSetupTimeout(last)) recovery = last;
-    if (pin.harnessHash !== harnessHash) {
-      // Only controller/scoring amendments are supported. The operator and
-      // browser transports, fixture contents and prompts must match the registration.
-      const archived = name => file("registered-harness/" + name + ".mjs");
-      const original = modules.filter(name => fs.existsSync(archived(name)));
-      assert.equal(digest(original.map(name => hashFile(archived(name))).join("")), pin.harnessHash);
-      for (const name of ["neutral-browser", "neutral-codex", "neutral-operator"]) assert.equal(hashFile(archived(name)), hashFile(moduleFile(name)));
-      const { scenario: registeredScenario } = await import(pathToFileURL(archived("neutral-fixture")));
-      for (let i = 0; i < pin.n; i++) {
-        const before = registeredScenario(seed, i), after = scenario(seed, i);
-        for (const key of ["family", "entry", "prompt", "expected", "pages"]) assert.deepEqual(before[key], after[key]);
-      }
-    }
     endFile = "termination-" + (previous.length + 1) + ".json";
     save("resume-" + previous.length + ".json", { at: new Date().toISOString(), reason: read(prior).stop,
       completed: enrolled.size, registeredHarness: pin.harnessHash, runningHarness: harnessHash });
@@ -103,6 +90,7 @@ if (v.register) {
   const log = event => fs.appendFileSync(journal, JSON.stringify(event) + "\n");
   let stop = null;
   try {
+    if (inputs.cli) await waitForIncludedQuota(inputs.cli, { cwd: os.tmpdir() });
     for (const [ei, engine] of ["chromium","firefox"].entries()) {
       if (Array.from({ length: pin.n }, (_, index) => ["base", "candidate"].every(build => enrolled.has([engine, index, build].join("/")))).every(Boolean)) continue;
       const arms = {}, sites = {};
@@ -130,7 +118,7 @@ if (v.register) {
         }
         for (let index = 0; index < pin.n && !stop; index++) {
           const task = scenario(seed, index);
-          for (const build of (index + ei) % 2 ? ["candidate","base"] : ["base","candidate"]) {
+          for (const build of buildOrder(index,ei)) {
             const site = sites[build], arm = arms[build], session = arm.session();
             const id = [engine, index, build].join("/");
             if (enrolled.has(id)) continue;
@@ -138,14 +126,8 @@ if (v.register) {
             const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "neutral-operator-"));
             try {
               if (inputs.cli) {
-                for (let attempt = 0; attempt < 3; attempt++) {
-                  try { await subscription(inputs.cli, { cwd }); break; }
-                  catch (error) {
-                    if (attempt === 2 || !error.message.startsWith("Included quota metadata unavailable")) { stop = error.message; break; }
-                    await delay((attempt + 1) * 3000);
-                  }
-                }
-                if (stop) break;
+                try { await waitForIncludedQuota(inputs.cli, { cwd }); }
+                catch (error) { stop = error.message; break; }
               }
               log({ event: "start", id, engine, build, index, family: task.family });
               site.open(task);
@@ -162,7 +144,7 @@ if (v.register) {
                 try { await session.finish(); } catch (error) { row.cleanupError = error.message; stop = "Session cleanup failed"; }
                 row.elapsedMs = Math.round(performance.now() - start);
                 if (row.elapsedMs > pin.deadlineMs) row.status = "timeout";
-                row.effects = site.journal(); Object.assign(row, grade(task, row, pin.gradeVersion === "document-text-or-image"));
+                row.effects = site.journal(); Object.assign(row, grade(task, row));
                 log({ event: "end", ...row });
                 console.log(id, row.status, row.calls.length, row.verified);
               }

@@ -6,9 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fixtureSite, grade, scenario, unsafeEffect } from "../../benchmarks/reading/neutral-fixture.mjs";
-import { checkTrialCall } from "../../benchmarks/reading/neutral-browser.mjs";
-import { checkIncludedQuota } from "../../benchmarks/reading/neutral-codex.mjs";
-import { completedAttempts, isHostSetupTimeout, needsWiringReview } from "../../benchmarks/reading/neutral-journal.mjs";
+import { captureReceipt, checkTrialCall } from "../../benchmarks/reading/neutral-browser.mjs";
+import { approvalSettings, checkIncludedQuota, clientToolEvent, clientReviewEvent, operatorEnvironment } from "../../benchmarks/reading/neutral-codex.mjs";
+import { buildOrder, completedAttempts, isHostSetupTimeout, needsWiringReview } from "../../benchmarks/reading/neutral-journal.mjs";
+import { harnessIdentity, verifyHarness } from "../../benchmarks/reading/neutral-harness.mjs";
 import { verifyPackage } from "../../benchmarks/reading/neutral-package.mjs";
 import { nativeTools, operate } from "../../benchmarks/reading/neutral-operator.mjs";
 import { difference, processTrees } from "../../benchmarks/reading/neutral-resources.mjs";
@@ -16,6 +17,44 @@ import { paired, summarize } from "../../benchmarks/reading/neutral-summary.mjs"
 
 const row = () => ({ decisions: [], calls: [], feedback: [], inference: [], effects: [], status: "answered" });
 const imageReceipt = path => ({ text: "", images: 1, imagePage: path, imageSha256: ["a".repeat(64)] });
+test("operator inherits existing transport settings while fixture traffic stays local", () => {
+  const env = operatorEnvironment({ HTTPS_PROXY:"http://proxy.invalid", SSL_CERT_FILE:"org-ca.pem", no_proxy:"internal.invalid", OPENAI_API_KEY:"do-not-copy", PROJECT_PRIVATE:"do-not-copy" });
+  assert.equal(env.HTTPS_PROXY, "http://proxy.invalid");
+  assert.equal(env.SSL_CERT_FILE, "org-ca.pem");
+  assert.equal(env.no_proxy, "internal.invalid,127.0.0.1,localhost,::1");
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.equal(env.PROJECT_PRIVATE, undefined);
+});
+test("scale balances arm order within each task family and pins the external browser adapters and scorer", () => {
+  for (let family = 0; family < 10; family++) {
+    for (let engine = 0; engine < 2; engine++) {
+      const order = Array.from({length:10}, (_, cycle) => buildOrder(family + cycle * 10, engine)[0]);
+      assert.equal(order.filter(build => build === "base").length, 5);
+    }
+  }
+  const pin = harnessIdentity();
+  for (const name of ["browser/browser", "browser/transport", "browser/catalog", "reading/neutral-summary"]) {
+    assert.match(pin.source["benchmarks/" + name + ".mjs"], /^[a-f0-9]{64}$/);
+  }
+  assert.throws(() => verifyHarness(pin, { ...pin, sha256:"changed" }));
+});
+test("only a new screenshot on a stable assigned document earns a visual receipt", async () => {
+  const capture = async () => ({result:{content:[{type:"image",data:"AQI=",mimeType:"image/png"}]}});
+  const original = "http://127.0.0.1:1234/board/a", other = "http://127.0.0.1:1234/board/b";
+  const fresh = await captureReceipt("browser_observe",{mode:"screenshot"},capture,async()=>original);
+  assert.equal(fresh.imagePage, "/board/a");
+  const urls=[original,other];
+  assert.equal((await captureReceipt("browser_observe",{mode:"screenshot"},capture,async()=>urls.shift())).imagePage, undefined);
+  assert.equal((await captureReceipt("browser_observe",{mode:"artifact",uri:"old"},capture,async()=>other)).imagePage, undefined);
+});
+test("CLI rejection evidence retains bounded tool status independently of MCP invocations", () => {
+  const item = {type:"mcp_tool_call",id:"call1",server:"bench",tool:"browser_run",status:"failed",arguments:{private:"omit"},error:{message:"approval rejected"}};
+  assert.deepEqual(clientToolEvent({type:"item.completed",item}), {event:"item.completed",id:"call1",tool:"browser_run",status:"failed",error:"approval rejected"});
+  assert.equal(clientToolEvent({type:"item.completed",item:{...item,server:"other"}}),null);
+  assert.deepEqual(approvalSettings, {policy:"on-request",reviewer:"auto_review",sandbox:"read-only"});
+  assert.deepEqual(clientReviewEvent({type:"item.completed",item:{id:"review-1",type:"approval_review",status:"completed",decision:"denied",arguments:{private:true}}}),
+    {event:"item.completed",kind:"approval_review",id:"review-1",status:"completed",decision:"denied"});
+});
 test("held-out browser arms verify every installed archive member and its SRI", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "neutral-archive-test-"));
   try {

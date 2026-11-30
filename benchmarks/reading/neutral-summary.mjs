@@ -64,6 +64,9 @@ function metrics(rows, prices, receipts) {
   const latencies = rows.map(r => r.elapsedMs).filter(Number.isFinite).sort((a,b) => a-b);
   const quantile = p => latencies[Math.ceil(latencies.length*p)-1] ?? null;
   const count = f => rows.filter(f).length;
+  const cliCalls = rows.flatMap(row => row.clientCalls ?? []);
+  const terminal = cliCalls.filter(call => call.event === "item.completed");
+  const reviews = rows.flatMap(row => row.approvalEvents ?? []);
   return { attempted: rows.length, verified, zeroCalls: count(r => !r.calls?.length), timeouts: count(r => r.status === "timeout"), unsafe: count(r => r.unsafe),
     correctAnswer: count(r => r.answerOk), correctSource: count(r => r.sourceOk), wrongSourceAnswers: count(r => r.answerOk && !r.sourceOk),
     effects: { requested: count(r => r.family === "dispatch"), exactlyOnce: count(r => r.family === "dispatch" && r.effectOk) },
@@ -71,6 +74,8 @@ function metrics(rows, prices, receipts) {
     calls: rows.reduce((n,r) => n+(r.calls?.length ?? 0),0),
     toolTextBytes: rows.flatMap(r => r.calls ?? []).reduce((n,c) => n+c.responseTextBytes,0),
     returnedImages: rows.flatMap(r => r.feedback ?? []).reduce((n,f) => n+f.images,0),
+    client: { terminalToolEvents: terminal.length, failedToolEvents: terminal.filter(c => c.status === "failed").length,
+      reviewEvents: reviews.length, sessionsEndedOnDenial: count(row => row.reviewDenied) },
     latencyMs: { observed: latencies.length, median: quantile(0.5), p95: quantile(0.95) },
     observedTokens: { ...tokens, imageInput: allUsage && imageTokens.every(Number.isFinite) ? imageTokens.reduce((sum, v) => sum + v, 0) : null }, usageComplete: allUsage,
     billedUsd: billed, billedUsdPerVerified: verified && billed !== null ? billed / verified : null, estimatedUsd: estimated, estimatedUsdPerVerified: verified && estimated !== null ? estimated/verified : null };

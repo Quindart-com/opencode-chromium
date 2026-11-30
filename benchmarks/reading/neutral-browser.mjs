@@ -44,6 +44,18 @@ export function checkTrialCall(name, args, { tabId, pages }) {
   }
 }
 
+export async function captureReceipt(name, args, request, currentUrl) {
+  const direct = name === "browser_observe" && args.mode === "screenshot" ||
+    name === "browser_run" && args.steps?.length === 1 && args.steps[0].action === "screenshot" && !args.postObserve;
+  if (!direct) return request();
+  const before = await currentUrl();
+  const reply = await request();
+  if (before && reply.result.content?.some(block => block.type === "image") && before === await currentUrl()) {
+    reply.imagePage = new URL(before).pathname;
+  }
+  return reply;
+}
+
 export async function startArm({ root, engine, executable, origin }) {
   const dependencies = dependencyVersions(root);
   const isolated = disposableDirectory();
@@ -82,15 +94,13 @@ export async function startArm({ root, engine, executable, origin }) {
         const pages = new Set();
         const invoke = async (calls, name, args) => {
           checkTrialCall(name, args, { tabId, pages });
-          const reply = await call(sessionId, calls, name, args);
-          if (reply.result.content?.some(block => block.type === "image")) {
+          return captureReceipt(name, args, () => call(sessionId, calls, name, args), async () => {
             const listed = await call(sessionId, setup, "browser_session", { action: "open", scope: "session" });
             const value = listed.result.structuredContent ?? JSON.parse(listed.text);
             const tabs = value.result?.tabs ?? value.result;
             const url = Array.isArray(tabs) && tabs.find(tab => (tab.id ?? tab.tabId) === tabId)?.url;
-            if (pages.has(url)) reply.imagePage = new URL(url).pathname;
-          }
-          return reply;
+            return pages.has(url) ? url : null;
+          });
         };
         return { invoke, async open(url, allowed = [url]) {
           assert.equal(new URL(url).origin, origin);

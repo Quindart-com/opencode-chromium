@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 
+export function buildOrder(index, engineIndex) {
+  const familyRepetition = Math.floor(index / 10);
+  return (index + familyRepetition + engineIndex) % 2 ? ["candidate", "base"] : ["base", "candidate"];
+}
+
 export function needsWiringReview(row, hosted) {
   if (row.calls.length) return false;
+  if (row.reviewDenied && row.status === "approval_denied") return false;
   return !["answered", "invalid_answer"].includes(row.status) || !row.inference.length ||
     (hosted && !row.catalogRequested);
 }

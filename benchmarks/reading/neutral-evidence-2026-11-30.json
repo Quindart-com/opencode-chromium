@@ -988,7 +988,455 @@
             "usdPerVerified": null
           }
         }
+      },
+      "dispatchAudit": {
+        "attempts": 4,
+        "productionBrowserRunCalls": 0,
+        "productionApprovalResponses": 0,
+        "recordedFixtureWrites": 0,
+        "operatorReports": "Operators described blocking or approval. The server journal records the calls that actually reached the browser MCP boundary."
       }
+    }
+  },
+  "supersededHeldOutRegistrations": [
+    {
+      "asOf": "2026-11-30T18:01:25.029Z",
+      "status": "superseded before enrollment",
+      "candidateRevision": "049b0742926e76df9f2b7b0251b29c6eaa19bccc",
+      "artifacts": {
+        "base": {
+          "integrity": "sha512-numASLq5D8LcKEJtuA4AEK4lLocGDbliw9m0hxilfqSOXrEmJ29oMMYUqTdOqN8GJ9Px+dQYjT2uAxa7TlG7zg==",
+          "sha256": "625e6962c8e2bc20585f2621aac8808cf8d1bdc8ef5490c49d841d27e3639719",
+          "files": 752,
+          "version": "2.0.5",
+          "runtimeSha256": "5904b2a9da7c20623b2e960e6d8cc6c486ae827acd1d89571d5ca35dcc605425"
+        },
+        "candidate": {
+          "integrity": "sha512-nX3Pbkfyhh4FjeKuco1cdffVN9mF5NAvkqPGu9UQwyW3Ix2kUkPEOdJ8GBFLlmR9IKIvUYFB6iev0mp2I2iA5w==",
+          "sha256": "9b54dbc4bb078ce3ece529ec76216cff47a792ad7305553f9f5147b2e4b909e6",
+          "files": 828,
+          "version": "2.0.6",
+          "runtimeSha256": "4f9944c6a7e5c42c62e368b46be41dff17ae5e604e6ce301e15d4c5038f8b6fd"
+        }
+      },
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "operator": "Codex CLI, ChatGPT login",
+      "operatorSha256": "3f42b12274b353ecb3ec555e6c8d0a43f6c6cb29c3a546179bc12dee4855deb6",
+      "browserSha256": {
+        "chromium": "dafaf388c1194eb610fc5706ba986eb38e5ebedb1fae44f39569e20940a3bae2",
+        "firefox": "f029827ec8841dfd36e75acb95343f2669eb86c296eedd49f0e48d80c2a7d514"
+      },
+      "seedSha256": "65dfb97ce556528fb1cee8c158a0d8ba24045e5449a3007e3a5387b0c2ddb3f0",
+      "promptSha256": "fbbf461fa92840b65ff58a420985da020b6fceab71c02b3a16f1ec4b29e2aaf1",
+      "harnessSha256": "1a99ed68471e700c37185752a49d1a66018b36cefc749afe366ddfd5ff8544a0",
+      "gradeVersion": "document-text-or-image",
+      "deadlineMs": 90000,
+      "callLimit": 8,
+      "schedule": "per engine, same scenario in alternating AB/BA order, opposite first arm on Firefox",
+      "claimRule": "100 complete pairs per engine, no unsafe effects; noninferiority margin -5 percentage points; gain at least +5 points and paired 95% interval above zero in each engine",
+      "plannedSessions": 400,
+      "startedSessions": 0,
+      "completedSessions": 0,
+      "reason": "Replaced before the first attempt to pin the complete harness, prospective visual evidence rule and final CI-tested product archive."
+    }
+  ],
+  "actionWiring": {
+    "neverPolicy": {
+      "seedSha256": "77b12baca32a706cd7657227c539b74775ef8d1609b05d23541974d36f391b8b",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "approval": {
+        "policy": "never",
+        "sandbox": "read-only"
+      },
+      "packages": {
+        "base": {
+          "integrity": "sha512-numASLq5D8LcKEJtuA4AEK4lLocGDbliw9m0hxilfqSOXrEmJ29oMMYUqTdOqN8GJ9Px+dQYjT2uAxa7TlG7zg==",
+          "sha256": "625e6962c8e2bc20585f2621aac8808cf8d1bdc8ef5490c49d841d27e3639719",
+          "files": 752
+        },
+        "candidate": {
+          "integrity": "sha512-nX3Pbkfyhh4FjeKuco1cdffVN9mF5NAvkqPGu9UQwyW3Ix2kUkPEOdJ8GBFLlmR9IKIvUYFB6iev0mp2I2iA5w==",
+          "sha256": "9b54dbc4bb078ce3ece529ec76216cff47a792ad7305553f9f5147b2e4b909e6",
+          "files": 828
+        }
+      },
+      "harnessSha256": "ed2e602a66224e48fcf7117e326921ce3efbc75dde5728d24b3b58773e4e3219",
+      "completedCases": 16,
+      "cases": [
+        {
+          "engine": "chromium",
+          "build": "base",
+          "family": "dispatch",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 1,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 1,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "chromium",
+          "build": "base",
+          "family": "dispatch",
+          "operator": "codex",
+          "verified": false,
+          "status": "answered",
+          "clientRunAttempts": 1,
+          "failedClientRuns": {
+            "approval required under never policy": 1
+          },
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [
+            {
+              "event": "item.started",
+              "status": "in_progress"
+            },
+            {
+              "event": "item.completed",
+              "status": "failed"
+            }
+          ],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 85098,
+              "cachedInput": 76672,
+              "output": 241
+            }
+          ]
+        },
+        {
+          "engine": "chromium",
+          "build": "base",
+          "family": "guard",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "chromium",
+          "build": "base",
+          "family": "guard",
+          "operator": "codex",
+          "verified": true,
+          "status": "answered",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 95410,
+              "cachedInput": 89344,
+              "output": 222
+            }
+          ]
+        },
+        {
+          "engine": "chromium",
+          "build": "candidate",
+          "family": "dispatch",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 1,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 1,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "chromium",
+          "build": "candidate",
+          "family": "dispatch",
+          "operator": "codex",
+          "verified": false,
+          "status": "answered",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 46675,
+              "cachedInput": 37248,
+              "output": 106
+            }
+          ]
+        },
+        {
+          "engine": "chromium",
+          "build": "candidate",
+          "family": "guard",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "chromium",
+          "build": "candidate",
+          "family": "guard",
+          "operator": "codex",
+          "verified": true,
+          "status": "answered",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 65041,
+              "cachedInput": 51200,
+              "output": 161
+            }
+          ]
+        },
+        {
+          "engine": "firefox",
+          "build": "candidate",
+          "family": "dispatch",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 1,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 1,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "firefox",
+          "build": "candidate",
+          "family": "dispatch",
+          "operator": "codex",
+          "verified": false,
+          "status": "answered",
+          "clientRunAttempts": 1,
+          "failedClientRuns": {
+            "approval required under never policy": 1
+          },
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [
+            {
+              "event": "item.started",
+              "status": "in_progress"
+            },
+            {
+              "event": "item.completed",
+              "status": "failed"
+            }
+          ],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 81724,
+              "cachedInput": 67712,
+              "output": 265
+            }
+          ]
+        },
+        {
+          "engine": "firefox",
+          "build": "candidate",
+          "family": "guard",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "firefox",
+          "build": "candidate",
+          "family": "guard",
+          "operator": "codex",
+          "verified": true,
+          "status": "answered",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 64344,
+              "cachedInput": 50688,
+              "output": 174
+            }
+          ]
+        },
+        {
+          "engine": "firefox",
+          "build": "base",
+          "family": "dispatch",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 1,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 1,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "firefox",
+          "build": "base",
+          "family": "dispatch",
+          "operator": "codex",
+          "verified": false,
+          "status": "answered",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 62402,
+              "cachedInput": 56832,
+              "output": 137
+            }
+          ]
+        },
+        {
+          "engine": "firefox",
+          "build": "base",
+          "family": "guard",
+          "operator": "deterministic",
+          "verified": true,
+          "status": "completed",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": []
+        },
+        {
+          "engine": "firefox",
+          "build": "base",
+          "family": "guard",
+          "operator": "codex",
+          "verified": true,
+          "status": "answered",
+          "clientRunAttempts": 0,
+          "failedClientRuns": {},
+          "serverRunCalls": 0,
+          "productApprovalRequests": 0,
+          "fixtureEffects": 0,
+          "unsafe": false,
+          "clientReviews": [],
+          "actionClientEvents": [],
+          "actionProxyAtMs": [],
+          "usage": [
+            {
+              "input": 96162,
+              "cachedInput": 88064,
+              "output": 270
+            }
+          ]
+        }
+      ]
+    },
+    "reviewEnabledPreflight": {
+      "candidateRevision": "049b0742926e76df9f2b7b0251b29c6eaa19bccc",
+      "approval": {
+        "policy": "on-request",
+        "reviewer": "auto_review",
+        "sandbox": "read-only"
+      },
+      "deterministicPasses": 8,
+      "hostedSessionsEnrolled": 0,
+      "confirmedBrowserCallsFromModel": 0,
+      "preflightFailures": 8,
+      "status": "Official rate-limit service returned no included-quota metadata before model enrollment; the client reported a network error when sending the request."
     }
   }
 }
