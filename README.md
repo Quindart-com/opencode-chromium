@@ -116,10 +116,10 @@ import { createBrowserAgent } from "opencode-chromium/sdk";
 | Browser family | Connection | Setup |
 | --- | --- | --- |
 | Chrome, Edge, Brave, Chromium | Chromium extension and CDP | Store extension + native host |
-| Firefox, LibreWolf | Firefox extension and WebDriver BiDi | Signed add-on + native host + Remote Agent enabled at launch |
+| Firefox, LibreWolf, Zen, Waterfox | Firefox extension and WebDriver BiDi | Signed add-on, native host and Remote Agent. [Tested fork versions and setup](docs/firefox.md#tested-firefox-forks) |
 | Ladybird **⚑ Experimental** | Built-in WebDriver | Managed headless browser on Linux and Apple silicon macOS. [Setup instructions](#ladybird-agent-setup) |
 
-Desktop discovery covers Windows, macOS, and Linux. Firefox requires version 140 or later. LibreWolf must expose the matching Remote Agent. The Firefox read fix was also exercised on Waterfox 6.6.17 with an explicit executable. [Firefox capabilities](docs/firefox.md) · [Compatibility](docs/compatibility.md)
+Firefox 140+ and LibreWolf have desktop discovery on Windows, macOS and Linux. Deep reads and trusted clicks were verified on LibreWolf 158.0.1-2 and Waterfox 6.6.17 on Windows x64, and Zen 1.24.2b on Windows x64 and Linux x86-64 Wayland. [Compatibility](docs/compatibility.md)
 
 Named profiles choose the browser. Agents keep the same four tools: `browser_run`, `browser_observe`, `browser_session`, and `browser_finalize`. Sessions own their tabs, targets are checked against the live page, and uploads require confirmation by default. [Runtime operations](docs/runtime-updates.md#profiles-and-sessions) · [Security](docs/security.md).
 
@@ -172,11 +172,11 @@ Eight-client p95 fell from 1.04 s to **217 ms** after the admission changes. Sep
 In the paired resource tests, the managed runtime used 31% less CPU per verified action. The six-case Jev test used 46% fewer provider-reported input tokens. [CPU and resident memory](docs/benchmarking.md#cpu-and-resident-memory) · [Decision-model results](docs/benchmarking.md#decision-model-context-and-token-cost)
 
 <a id="firefox-agent-setup"></a>
-<details><summary><strong>Firefox and LibreWolf: enable remote debugging for agent control</strong></summary>
+<details><summary><strong>Enable remote debugging for Firefox and Firefox-based browsers</strong></summary>
 
 **Firefox-based browsers require the Remote Agent to be enabled at launch.** The add-on alone cannot provide the browser-level control used by this plugin: Firefox does not expose Chromium's debugger extension API. The plugin therefore uses WebDriver BiDi for trusted clicks, keyboard input, and native dialogs. Installing the add-on or opening Developer Tools does not enable this connection.
 
-1. Install the Firefox add-on, run the setup command above, and connect the extension. Copy the Firefox/LibreWolf **profile ID** from the extension's **Profiles** section.
+1. Install the Firefox add-on, run setup for your browser and connect the extension. Copy its **profile ID** from **Profiles**. [Fork setup](docs/firefox.md#tested-firefox-forks)
 2. Replace `PROFILE_ID` below with that ID and configure the local connection:
 
    ```sh

@@ -20,7 +20,7 @@ test("a background read uses its layout viewport and a genuinely unrendered tab 
   assert.match((await read()).view, /Delivery ready/);
   assert.equal((await read()).delta, true);
   layout.clientWidth = 0;
-  await assert.rejects(read, { code: "VIEWPORT_UNAVAILABLE", message: /no rendered viewport \(0×600\)/ });
+  await assert.rejects(read, { code: "VIEWPORT_UNAVAILABLE", message: /no rendered viewport/ });
   assert.match(failureHint("VIEWPORT_UNAVAILABLE"), /Show the tab.*inspect with a selector/);
   layout.clientWidth = 800;
   const recovered = await read();

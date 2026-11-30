@@ -1,8 +1,10 @@
 # Compact extension popup
 
-The popup uses one Home screen, a Settings button, an Activity & memory view, and a profile selector. Installed or responding harnesses appear in aligned rows; healthy connections use plain green status text.
+Home shows the connected browser profile, agent connections and available tools. Open the profile selector to switch browsers or rename a profile. Activity & memory shows usage and saved actions. Settings groups permissions, decision assistance and updates.
 
-The native toolbar popup stays inside the browser extension. Detailed forms scroll beneath their heading. Provider save feedback stays visible at the bottom. Existing connection, model, storage, consent, and runtime update APIs continue to supply the controls.
+The toolbar popup stays inside the extension. Settings keep focus on the originating row when you go back and show a retry action when a read fails. The setup guide and upload confirmation use the same controls, language and keyboard conventions.
+
+The footer shows a star button when the connected runtime can confirm that the signed-in GitHub CLI account has yet to star the project. An explicit click requests the star. A confirmed star displays a short thank-you before the button disappears. Reduced-motion preferences suppress the confetti. [Star button](images/extension/repository-star.png) · [Confirmation](images/extension/repository-star-confirmed.png)
 
 ## Review images
 

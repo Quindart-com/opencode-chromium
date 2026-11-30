@@ -137,8 +137,14 @@ function firefoxPrefs(dir, profile, engine) {
 
 function stopFirefox(child) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-  if (windows) execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "pipe", timeout: 8000 });
-  else {
+  if (windows) {
+    try { execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "pipe", timeout: 8000 }); }
+    catch (error) {
+      // Firefox content processes can exit while taskkill enumerates the owned tree.
+      const failures = String(error.stderr ?? "").split(/^ERROR:/m).map(line => line.trim()).filter(Boolean);
+      if (!Number.isInteger(error.status) || !failures.length || failures.some(line => !/(?:not found|no running instance of the task)\.?$/i.test(line))) throw error;
+    }
+  } else {
     try { process.kill(-child.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
   }
 }

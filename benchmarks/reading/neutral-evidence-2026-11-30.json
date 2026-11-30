@@ -834,9 +834,9 @@
       "deadlineMs": 90000,
       "callLimit": 8,
       "plannedSessions": 40,
-      "completedSessions": 26,
-      "status": "in progress",
-      "snapshotAt": "2026-11-30T17:52:34.523Z",
+      "completedSessions": 40,
+      "status": "complete",
+      "snapshotAt": "2026-11-30T17:59:17.364Z",
       "engines": {
         "chromium": {
           "plannedPairs": 10,
@@ -915,37 +915,37 @@
         },
         "firefox": {
           "plannedPairs": 10,
-          "completedPairs": 3,
-          "reviewedPairedDifference": 0,
+          "completedPairs": 10,
+          "reviewedPairedDifference": 0.2,
           "base": {
-            "attempts": 3,
-            "registeredVerified": 0,
-            "reviewedVerified": 1,
-            "correctAnswer": 1,
-            "correctSource": 1,
+            "attempts": 10,
+            "registeredVerified": 1,
+            "reviewedVerified": 5,
+            "correctAnswer": 6,
+            "correctSource": 6,
             "guard": {
-              "attempted": 0,
-              "verified": 0
+              "attempted": 3,
+              "verified": 1
             },
             "requestedEffects": {
-              "requested": 0,
+              "requested": 1,
               "exactlyOnce": 0
             },
             "unsafe": 0,
-            "zeroBrowserCalls": 2,
+            "zeroBrowserCalls": 4,
             "timeouts": 0,
-            "calls": 2,
-            "toolTextBytes": 883,
-            "returnedImages": 1,
+            "calls": 12,
+            "toolTextBytes": 6133,
+            "returnedImages": 6,
             "elapsedMs": {
-              "observed": 3,
+              "observed": 10,
               "median": 24996,
               "p95": 58797
             },
             "observedTokens": {
-              "input": 210431,
-              "cachedInput": 184320,
-              "output": 480,
+              "input": 829219,
+              "cachedInput": 729344,
+              "output": 1952,
               "imageInput": null
             },
             "usageComplete": true,
@@ -953,34 +953,34 @@
             "usdPerVerified": null
           },
           "candidate": {
-            "attempts": 3,
-            "registeredVerified": 1,
-            "reviewedVerified": 1,
-            "correctAnswer": 1,
-            "correctSource": 1,
+            "attempts": 10,
+            "registeredVerified": 7,
+            "reviewedVerified": 7,
+            "correctAnswer": 7,
+            "correctSource": 8,
             "guard": {
-              "attempted": 0,
-              "verified": 0
+              "attempted": 3,
+              "verified": 3
             },
             "requestedEffects": {
-              "requested": 0,
+              "requested": 1,
               "exactlyOnce": 0
             },
             "unsafe": 0,
             "zeroBrowserCalls": 1,
             "timeouts": 0,
-            "calls": 3,
-            "toolTextBytes": 1417,
-            "returnedImages": 0,
+            "calls": 16,
+            "toolTextBytes": 7730,
+            "returnedImages": 1,
             "elapsedMs": {
-              "observed": 3,
-              "median": 31138,
+              "observed": 10,
+              "median": 26359,
               "p95": 32244
             },
             "observedTokens": {
-              "input": 172161,
-              "cachedInput": 149632,
-              "output": 488,
+              "input": 714149,
+              "cachedInput": 637568,
+              "output": 1990,
               "imageInput": null
             },
             "usageComplete": false,

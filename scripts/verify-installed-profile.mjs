@@ -50,10 +50,10 @@ try {
   const profile = selected[0];
   report.extension = profile.extensionVersion;
   if (values["expect-legacy-claim-denial"]) assert.equal(profile.extensionVersion, "2.0.5", "This compatibility case is for the 2.0.5 extension.");
-  report.activeWorker = (await queryRuntimeActivity(profile))?.nativeHostVersion ?? null;
   phase = "archive_matches_installed_runtime";
   assert.equal(report.cli, candidate.version);
   assert.equal(report.desired, candidate.version);
+  report.activeWorker = await waitForWorker(configuredRegistry, profile.profileId, candidate.version);
   assert.equal(report.activeWorker, candidate.version);
   assert.ok(profile.extensionVersion, "The browser did not report its extension version.");
   assert.ok(member("dist/build-manifest.json").equals(readFileSync(join(desired.root, "dist/build-manifest.json"))), "Installed build manifest differs from the tested tarball.");
@@ -76,13 +76,7 @@ try {
   for (let round = 0; round < 2; round++) await exercise(profile, round, candidate.version, round === 1 ? rollback : null);
   if (rollback) {
     phase = "fallback_worker";
-    const deadline = Date.now() + 45000;
-    do {
-      const refreshed = readProfileRegistrations(configuredRegistry).find(reg => reg.profileId === profile.profileId);
-      report.rollback.worker = refreshed && (await queryRuntimeActivity(refreshed))?.nativeHostVersion;
-      if (report.rollback.worker === rollback) break;
-      await delay(500);
-    } while (Date.now() < deadline);
+    report.rollback.worker = await waitForWorker(configuredRegistry, profile.profileId, rollback);
     assert.equal(report.rollback.worker, rollback);
     await exercise(profile, 2, rollback);
     phase = "rollback_suppression";
@@ -105,6 +99,18 @@ try {
 } finally {
   await ledger?.close();
   console.log(JSON.stringify(report, null, 2));
+}
+
+async function waitForWorker(registry, profileId, version) {
+  const deadline = Date.now() + 45000;
+  let observed = null;
+  do {
+    const profile = readProfileRegistrations(registry).find(reg => reg.profileId === profileId);
+    if (profile) observed = (await queryRuntimeActivity(profile))?.nativeHostVersion ?? null;
+    if (observed === version) break;
+    await delay(500);
+  } while (Date.now() < deadline);
+  return observed;
 }
 
 async function exercise(profile, round, expectedServer, rollback) {

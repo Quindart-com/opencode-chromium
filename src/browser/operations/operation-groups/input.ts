@@ -273,7 +273,7 @@ export function createInputOperations(dependencies: Dependencies) {
           const viewport = visual?.clientWidth > 0 && visual.clientHeight > 0 ? visual : metrics.cssLayoutViewport ?? visual;
           if (args.scope === "viewport" && (viewport?.clientWidth === 0 || viewport?.clientHeight === 0)) {
             views.delete(key);
-            throw Object.assign(new Error(`This tab has no rendered viewport (${viewport.clientWidth}×${viewport.clientHeight}).`), { code: "VIEWPORT_UNAVAILABLE", retryable: false });
+            throw Object.assign(new Error("This tab has no rendered viewport."), { code: "VIEWPORT_UNAVAILABLE", retryable: false });
           }
           const scale = layoutScale((snapshot as unknown as Snapshot).documents[0], metrics.cssContentSize);
           const view = projectSnapshot(snapshot as unknown as Snapshot, { x: viewport?.pageX ?? 0, y: viewport?.pageY ?? 0, width: viewport?.clientWidth ?? 1280, height: viewport?.clientHeight ?? 800, scale }, args);

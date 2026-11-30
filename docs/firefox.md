@@ -1,10 +1,8 @@
-# Firefox and LibreWolf
+# Firefox and Firefox-based browsers
 
 The Firefox MV3 add-on shares the Chromium popup and session lifecycle. Its stable identity is `opencode-browser-plugin@quindart.com`. Native messaging uses Mozilla's `allowed_extensions`; Chromium keeps its own `allowed_origins`.
 
 ## Guided setup
-
-On Linux, setup detects native Zen Browser installations with `zen` or `zen-browser` on PATH and the standard `/opt` locations. For a separately extracted build, set `OPENCODE_BROWSER_ZEN_EXECUTABLE` to its executable before running setup. Zen uses Mozilla's native-messaging manifest directory. Use the same Firefox add-on and profile configuration commands below. The BiDi connection checks the Gecko engine version in the browser's handshake. [Zen native-messaging lookup](https://github.com/zen-browser/desktop/issues/10622)
 
 Install the signed add-on and run `npx -y opencode-chromium@latest setup --all`. Connect the extension to register its profile, then copy that profile ID from Profiles.
 
@@ -16,6 +14,28 @@ npx -y opencode-chromium@latest firefox status --profile PROFILE_ID
 Launch that browser profile yourself with `--remote-debugging-port 9223`. Firefox binds its Remote Agent to loopback by default. The plugin accepts only `ws://127.0.0.1:PORT/session`, and verifies a random marker in the selected extension tab before associating it with a BiDi context. Matching URLs alone cannot claim a tab. A wrong profile, missing port, or unavailable agent produces an actionable setup error. Configuration does not restart or terminate an occupied browser.
 
 The remote port is a local automation boundary. Other local programs can connect to it; use a dedicated profile when appropriate and close that browser when finished. Do not expose the port or use remote host flags. [Mozilla Remote Agent security](https://firefox-source-docs.mozilla.org/remote/Security.html).
+
+## Tested Firefox forks
+
+| Browser | Verified systems and behavior |
+| --- | --- |
+| LibreWolf 158.0.1-2 | Windows x64. The native connection, deep viewport read, trusted click by reference and session finalization passed. Setup also discovers LibreWolf on macOS and Linux. |
+| Waterfox 6.6.17 | Windows x64, with an explicit executable. The native connection, deep viewport read, trusted click by reference and finalization passed. |
+| Zen 1.24.2b (Gecko 160) | Windows x64 and native Linux x86-64 Wayland. The extension connected to the native host, read a deep page, clicked by reference and verified the resulting text. Linux also exercised the signed 2.0.5 add-on with the candidate runtime. |
+
+For a native Zen installation on Linux, setup discovers `zen` or `zen-browser` on `PATH` and the standard `/opt` locations. For an extracted build, set `OPENCODE_BROWSER_ZEN_EXECUTABLE` to its executable before setup. Zen uses Mozilla's native-messaging manifest directory. [Zen native-messaging lookup](https://github.com/zen-browser/desktop/issues/10622)
+
+On Windows, Zen and Waterfox accept Mozilla's native host registration. When you only have the fork installed, point `OPENCODE_BROWSER_FIREFOX_EXECUTABLE` at its executable while running setup in PowerShell.
+
+```powershell
+$env:OPENCODE_BROWSER_FIREFOX_EXECUTABLE = 'C:\path\to\zen.exe' # or waterfox.exe
+npx -y opencode-chromium@latest setup --all
+Remove-Item Env:OPENCODE_BROWSER_FIREFOX_EXECUTABLE
+```
+
+Launch the fork itself with `--remote-debugging-port 9223`, then use its profile ID with the `firefox configure` and `firefox status` commands above. LibreWolf's privacy settings must permit its Remote Agent.
+
+If a fresh Zen profile returns `VIEWPORT_UNAVAILABLE`, finish Zen's welcome screen and display the tab before repeating `browser_observe` with `mode: "read"`. The welcome screen can leave a loaded background tab with no rendering area. To read a known element while it stays in the background, use `mode: "inspect"` with `target.selector`. Both the read with a completed profile and the selector recovery on a fresh profile were verified on Windows x64.
 
 ## Capabilities
 
