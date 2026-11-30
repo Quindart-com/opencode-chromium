@@ -35,7 +35,8 @@ const versionStatus = { state: "connected", versionChecked: true, nativeHostVers
 let decisionSettings = { provider: "jev", route: "openrouter", keyEnv: "OPENROUTER_API_KEY", shareText: true, shareImages: false, ready: true };
 if (storeFixture) decisionSettings = { ...decisionSettings, provider: "off", shareText: false, ready: false };
 let uploadSettings = { allowWithoutConfirmation: false };
-let siteSettings = { enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
+const fixtureConsentScope = "a".repeat(64);
+let siteSettings = { consentScope: fixtureConsentScope, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadDelayMs = 0;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
@@ -97,6 +98,7 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "RECONNECT_NATIVE_HOST") { bridgeReconnects++; result = { result: { reconnecting: true } }; }
       else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
       else if (message.type === "SET_PATTERN_SHARING" || message.type === "SET_SITE_SETTINGS") {
+        assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
         siteSettings = message.type === "SET_SITE_SETTINGS" ? { ...siteSettings, enabled: message.enabled } : { ...siteSettings, sharing: message.enabled, enabled: message.enabled && siteSettings.enabled };
         result = { result: siteSettings };
       }

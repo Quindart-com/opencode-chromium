@@ -55,6 +55,7 @@ export async function verifyFirefoxPatternControls({ port, runtimeDir, origin, r
     async function open() {
       await call("/refresh", {});
       await activate("#open-settings");
+      await activate("#open-assistance");
     }
     const contribute = '[aria-label="Contribute task patterns"]', reads = '[aria-label="Shared site reads"]', memory = "#memory-enabled";
     const checked = (selector, value) => wait("document.querySelector(" + JSON.stringify(selector) + ")?.getAttribute('aria-checked') === '" + value + "'");

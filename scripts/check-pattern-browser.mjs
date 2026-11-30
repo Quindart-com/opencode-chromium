@@ -156,12 +156,14 @@ try {
   const recovered = await context.newPage();
   await recovered.goto(base + "/popup.html");
   await recovered.locator("#open-settings").click();
+  await recovered.locator("#open-assistance").click();
   await recovered.locator(contribute).click();
   await recovered.getByRole("switch", { name: "Shared site reads" }).click();
   await recovered.waitForFunction(() => document.querySelector('[aria-label="Shared site reads"]')?.getAttribute("aria-checked") === "true");
   fs.unlinkSync(originFile);
   await recovered.reload();
   await recovered.locator("#open-settings").click();
+  await recovered.locator("#open-assistance").click();
   await recovered.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
   assert.equal(await recovered.locator(contribute).count(), 0);
   assert.equal(grants(), 0);
