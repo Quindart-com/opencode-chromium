@@ -110,11 +110,11 @@ jobs:
           mkdir -m 700 "$XDG_RUNTIME_DIR"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends weston
-          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 > "$testdir/weston.log" 2>&1 &
+          weston --backend=headless-backend.so --shell=kiosk-shell.so --use-pixman --width=1440 --height=900 --socket="$WAYLAND_DISPLAY" --idle-time=0 > "$testdir/weston.log" 2>&1 &
           compositor=$!
           trap 'kill "$compositor" 2>/dev/null || true' EXIT
           for i in {1..50}; do [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break; sleep .1; done
-          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" || { cat "$testdir/weston.log"; exit 1; }
           node scripts/verify-firefox-extension.js --zen --wayland --read-only
           OPENCODE_FIREFOX_TEST_SIGNED_XPI="$RUNNER_TEMP/store-2.0.5.xpi" node scripts/verify-firefox-extension.js --zen --wayland --read-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -283,3 +283,20 @@ jobs:
           name: package-candidate
           path: ./*.tgz
           if-no-files-found: error
+      - name: Exercise the signed Chrome Web Store install and restart
+        timeout-minutes: 7
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          policy_dir=/etc/opt/chrome/policies/managed
+          sudo install -d -m 0755 "$policy_dir"
+          policy=$(sudo mktemp --suffix=.json "$policy_dir/opencode-store-XXXXXX")
+          trap 'sudo rm -f -- "$policy"' EXIT
+          echo '{"ExtensionSettings":{"hdljmmpfnhojebplbbgdgejoobmjcbml":{"installation_mode":"force_installed","update_url":"https://clients2.google.com/service/update2/crx"}}}' | sudo tee "$policy" >/dev/null
+          sudo chmod 0644 "$policy"
+          xvfb-run -a node scripts/verify-chrome-store.mjs ./*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: signed-chrome-store
+          path: reports/signed-chrome-store.json
+          if-no-files-found: ignore

@@ -371,7 +371,15 @@ try {
   const drainDeadline = Date.now() + 3000;
   while (hasActiveWork() && Date.now() < drainDeadline) await sleep(25);
   assert.equal(hasActiveWork(), false, "Finalized browser work must drain before disconnect");
-  const disconnected = await connectionControl({ type: "DISCONNECT_HARNESS", params: { id: connectionId } });
+  // The panel can still be reading host status after the session lease becomes
+  // idle. Only the explicit pre-dispatch refusal is safe to retry.
+  const disconnect = () => connectionControl({ type: "DISCONNECT_HARNESS", params: { id: connectionId } });
+  let disconnected = await disconnect();
+  const panelDeadline = Date.now() + 7000;
+  while (disconnected.error === "Finish browser work before reconnecting. Your tabs and provider keys will stay saved." && Date.now() < panelDeadline) {
+    await sleep(100);
+    disconnected = await disconnect();
+  }
   assert.ok(disconnected.result, JSON.stringify(disconnected));
   assert.ok(!disconnected.result.clients.some(client => client.id === connectionId));
   await panel.close();

@@ -17,6 +17,7 @@ import { verifyOpenCodeConnection } from "./fixtures/installed-opencode.js";
 
 const { values } = parseArgs({ options: {
   runtime: { type: "string" }, tarball: { type: "string" }, browser: { type: "string" }, profile: { type: "string" }, opencode: { type: "string", default: "opencode" },
+  "mcp-only": { type: "boolean", default: false },
   "rollback-to": { type: "string" },
   "expect-legacy-claim-denial": { type: "boolean", default: false },
 } });
@@ -62,8 +63,10 @@ try {
     report.firefox = { configured: status.configured, reachable: status.reachable };
     assert.ok(status.configured && status.reachable);
   }
-  phase = "installed_opencode";
-  report.openCode = await verifyOpenCodeConnection(values.opencode, entry, env);
+  if (!values["mcp-only"]) {
+    phase = "installed_opencode";
+    report.openCode = await verifyOpenCodeConnection(values.opencode, entry, env);
+  }
   ledger = await startLedger();
   const rollback = values["rollback-to"];
   if (rollback) {

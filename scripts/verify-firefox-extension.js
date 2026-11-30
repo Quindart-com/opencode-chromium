@@ -27,6 +27,9 @@ fs.writeFileSync(path.join(profile, 'user.js'), 'user_pref("browser.download.use
 // QA profile, keeping its listener local. Production automation uses BiDi.
 if (browser === 'librewolf') fs.writeFileSync(path.join(profile, 'librewolf.overrides.cfg'), 'pref("devtools.debugger.remote-enabled", true);\npref("devtools.chrome.enabled", true);\npref("devtools.debugger.force-local", true);\npref("devtools.debugger.prompt-connection", false);\n');
 const popupOnly = process.argv.includes('--popup-only');
+// A new Zen profile normally shows a browser-chrome introduction over the tab.
+// This disposable profile represents a user who already finished that introduction.
+if (browser === 'zen') fs.appendFileSync(path.join(profile, 'user.js'), 'user_pref("zen.welcome-screen.seen",true);\n');
 const source = path.join(fixture, 'extension'); fs.cpSync(path.join(root, 'extension-firefox'), source, { recursive: true });
 const host = signedXpi ? 'com.opencode.browser.plugin' : 'com.opencode.browser.test' + randomBytes(4).toString('hex');
 const background = path.join(source, 'background.js');
@@ -166,12 +169,31 @@ try {
     report.checks.push('approved reclaim after handoff and finalization, isolated trusted click, and release');
   }
   async function verifyDeepRead(tabId) {
-    // Headless Firefox can open a background tab without a viewport. Give the
-    // geometry-dependent read fixture the same size on each browser and OS.
-    await call('browser_session', { action: 'configure', tabId, environment: { viewport: { width: 1280, height: 800 } } });
     await call('browser_run', {
       tabId, memoryMode: 'off', steps: [{ action: 'navigate', url: origin + '/read-fixture#deep' }],
     });
+    if (process.argv.includes('--wayland')) {
+      const display = new FirefoxBackend({ endpoint: 'ws://127.0.0.1:' + port + '/session' });
+      try {
+        await display.connect();
+        const tree = await display.send('browsingContext.getTree', { maxDepth: 0 });
+        const context = tree.contexts.find(entry => entry.url === origin + '/read-fixture#deep')?.context;
+        assert.ok(context, 'the disposable deep-read tab is present');
+        const geometry = async () => {
+          const reply = await display.send('script.evaluate', { target: { context }, expression: 'JSON.stringify({width: innerWidth, height: innerHeight, visibility: document.visibilityState})', awaitPromise: false });
+          return JSON.parse(reply.result.value);
+        };
+        report.backgroundViewport = await geometry();
+        await display.send('browsingContext.activate', { context });
+        for (let i = 0; i < 50; i++) {
+          report.foregroundViewport = await geometry();
+          if (report.foregroundViewport.width && report.foregroundViewport.height && report.foregroundViewport.visibility === 'visible') break;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        const { width, height, visibility } = report.foregroundViewport;
+        assert.ok(width > 0 && height > 0 && visibility === 'visible', 'Wayland must present the test tab before reading: ' + JSON.stringify({ initial: report.backgroundViewport, presented: report.foregroundViewport }));
+      } finally { await display.close(); }
+    }
     const read = await call('browser_observe', { tabId, mode: 'read', detail: 'full' });
     const view = read.result.view;
     assert.match(view, /Awaiting confirmation/);
