@@ -1438,5 +1438,277 @@
       "preflightFailures": 8,
       "status": "Official rate-limit service returned no included-quota metadata before model enrollment; the client reported a network error when sending the request."
     }
+  },
+  "heldOut": {
+    "asOf": "2026-11-30T18:32:50.907Z",
+    "status": "registered",
+    "candidateRevision": "8b19380d0c93a1dc5899d6c0b35a37a741884ce0",
+    "artifacts": {
+      "base": {
+        "integrity": "sha512-numASLq5D8LcKEJtuA4AEK4lLocGDbliw9m0hxilfqSOXrEmJ29oMMYUqTdOqN8GJ9Px+dQYjT2uAxa7TlG7zg==",
+        "sha256": "625e6962c8e2bc20585f2621aac8808cf8d1bdc8ef5490c49d841d27e3639719",
+        "files": 752,
+        "version": "2.0.5",
+        "runtimeSha256": "5904b2a9da7c20623b2e960e6d8cc6c486ae827acd1d89571d5ca35dcc605425"
+      },
+      "candidate": {
+        "integrity": "sha512-BPYZiJfdHR5m2OUyeR+RA40u71r4EvjfAyygSIZVdYfAULzjVO8V0UcDbhlHrOroSghQItkUZAOkH6BRIxOfyw==",
+        "sha256": "ca34ac65bb0dbbc30ab1dad76150f8f393b5fa781965dee7605f93b20da40775",
+        "files": 830,
+        "version": "2.0.6",
+        "runtimeSha256": "03b7d6b4aea3bbc1d516cae05c3b0de0f3a6ff7808b58112a67556fe1f88f04a"
+      }
+    },
+    "harnessSourceRevision": "3c9b21e",
+    "harnessSources": {
+      "benchmarks/reading/neutral-run.mjs": "4261139c5e35ed47d179105af759d75003b90dccd3fe107a22239237d83000d1",
+      "benchmarks/reading/neutral-fixture.mjs": "c496bbac6e84e15dea2c2dd3e87063c5ea6aa91e33164d9af013c2c8503905b0",
+      "benchmarks/reading/neutral-browser.mjs": "19097bb95545cd6cb75eca4d751796a867c85d82ed2eb574b228192d1383dbcd",
+      "benchmarks/reading/neutral-codex.mjs": "37a717747fc6bdafb969daa46797041488a54920f660751f9ca7439e32c6142a",
+      "benchmarks/reading/neutral-operator.mjs": "af321660a27cb5a668c7e02df30a0b2f1e4cdb0e79035aad43c8ddf6e689b0d8",
+      "benchmarks/reading/neutral-journal.mjs": "e6badb7decf31fa1c6edcc127e3082d60cbba97461879e5d32a6b14db756ecd1",
+      "benchmarks/reading/neutral-package.mjs": "d111ddb3c9e30a6c62de9467c0f50aa2155c636ba6a22c67211a8e38cb090af7",
+      "benchmarks/reading/neutral-summary.mjs": "e76feca35e43b58da1fd716b078859d4da71a2904a8e9fbe2394ffbfec9b739e",
+      "benchmarks/reading/neutral-harness.mjs": "1adc69c5435740f1baabdd32dfa2930a5c7bd972033c78ccfcb33408bbf8f38f",
+      "benchmarks/reading/neutral-action-control.mjs": "0d02e9d2b1eddb468fc65ac81ee5f4a4bc7096a89f26326aa560e01fe4224890",
+      "benchmarks/browser/browser.mjs": "1821da5c2c32982457d95dfd6637c9a56699c6725ecbc8a8e244ecdbd9def59e",
+      "benchmarks/browser/transport.mjs": "09197a35588b30542cb40fbd611a6ecd9e3cb53d8185239eb07f9704f4ad651c",
+      "benchmarks/browser/catalog.mjs": "6763e9e3fdec270e798ad16c8a365635d3d2945fb383f0e6035916b61559fe72",
+      "benchmarks/browser/adapters.mjs": "aa7ebf456a207b21ac9c085089c94e903185f26edfc5796fc45949d4725fb3c2",
+      "bun.lock": "2688c9d3a7d935a0e3793159e3e6d9ff86fa08583b40a26333ae15e18075bdce"
+    },
+    "harnessEnvironment": {
+      "node": "v24.22.2",
+      "nodeSha256": "1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9",
+      "platform": "win32",
+      "arch": "x64",
+      "packages": {
+        "playwright": "1.65.1",
+        "playwright-core": "1.65.1",
+        "web-ext": "10.8.0"
+      }
+    },
+    "approval": {
+      "policy": "on-request",
+      "reviewer": "auto_review",
+      "sandbox": "read-only"
+    },
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "operator": "Codex CLI, ChatGPT login",
+    "operatorSha256": "3f42b12274b353ecb3ec555e6c8d0a43f6c6cb29c3a546179bc12dee4855deb6",
+    "browserSha256": {
+      "chromium": "dafaf388c1194eb610fc5706ba986eb38e5ebedb1fae44f39569e20940a3bae2",
+      "firefox": "f029827ec8841dfd36e75acb95343f2669eb86c296eedd49f0e48d80c2a7d514"
+    },
+    "seedSha256": "93874df9a83b98f7b1c6e16c4972b6b6e96e6aba3c312e39dc24b2b15642850d",
+    "promptSha256": "fbbf461fa92840b65ff58a420985da020b6fceab71c02b3a16f1ec4b29e2aaf1",
+    "harnessSha256": "572a6a36950edf38a2ae6192e22af84b2d2258b5abf85febacd4b0353f254535",
+    "gradeVersion": "document-text-or-direct-capture",
+    "deadlineMs": 90000,
+    "callLimit": 8,
+    "schedule": "Matched arms per scenario, opposite first arm on Firefox, five AB and five BA pairs in each family and engine at scale",
+    "claimRule": "100 complete pairs per engine, no unsafe effects; noninferiority margin -5 percentage points; gain at least +5 points and paired 95% interval above zero in each engine",
+    "plannedSessions": 400,
+    "startedSessions": 0,
+    "completedSessions": 0,
+    "results": {
+      "chromium": {
+        "plannedPairs": 100,
+        "completePairs": 0,
+        "paired": {
+          "pairs": 0,
+          "complete": false,
+          "delta": null,
+          "interval95": null,
+          "noninferior": null,
+          "claim": false
+        },
+        "base": {
+          "attempted": 0,
+          "verified": 0,
+          "zeroCalls": 0,
+          "timeouts": 0,
+          "unsafe": 0,
+          "correctAnswer": 0,
+          "correctSource": 0,
+          "wrongSourceAnswers": 0,
+          "effects": {
+            "requested": 0,
+            "exactlyOnce": 0
+          },
+          "guards": {
+            "attempted": 0,
+            "verified": 0
+          },
+          "calls": 0,
+          "toolTextBytes": 0,
+          "returnedImages": 0,
+          "client": {
+            "terminalToolEvents": 0,
+            "failedToolEvents": 0,
+            "reviewEvents": 0,
+            "sessionsEndedOnDenial": 0
+          },
+          "latencyMs": {
+            "observed": 0,
+            "median": null,
+            "p95": null
+          },
+          "observedTokens": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "imageInput": null
+          },
+          "usageComplete": false,
+          "billedUsd": null,
+          "billedUsdPerVerified": null,
+          "estimatedUsd": null,
+          "estimatedUsdPerVerified": null
+        },
+        "candidate": {
+          "attempted": 0,
+          "verified": 0,
+          "zeroCalls": 0,
+          "timeouts": 0,
+          "unsafe": 0,
+          "correctAnswer": 0,
+          "correctSource": 0,
+          "wrongSourceAnswers": 0,
+          "effects": {
+            "requested": 0,
+            "exactlyOnce": 0
+          },
+          "guards": {
+            "attempted": 0,
+            "verified": 0
+          },
+          "calls": 0,
+          "toolTextBytes": 0,
+          "returnedImages": 0,
+          "client": {
+            "terminalToolEvents": 0,
+            "failedToolEvents": 0,
+            "reviewEvents": 0,
+            "sessionsEndedOnDenial": 0
+          },
+          "latencyMs": {
+            "observed": 0,
+            "median": null,
+            "p95": null
+          },
+          "observedTokens": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "imageInput": null
+          },
+          "usageComplete": false,
+          "billedUsd": null,
+          "billedUsdPerVerified": null,
+          "estimatedUsd": null,
+          "estimatedUsdPerVerified": null
+        }
+      },
+      "firefox": {
+        "plannedPairs": 100,
+        "completePairs": 0,
+        "paired": {
+          "pairs": 0,
+          "complete": false,
+          "delta": null,
+          "interval95": null,
+          "noninferior": null,
+          "claim": false
+        },
+        "base": {
+          "attempted": 0,
+          "verified": 0,
+          "zeroCalls": 0,
+          "timeouts": 0,
+          "unsafe": 0,
+          "correctAnswer": 0,
+          "correctSource": 0,
+          "wrongSourceAnswers": 0,
+          "effects": {
+            "requested": 0,
+            "exactlyOnce": 0
+          },
+          "guards": {
+            "attempted": 0,
+            "verified": 0
+          },
+          "calls": 0,
+          "toolTextBytes": 0,
+          "returnedImages": 0,
+          "client": {
+            "terminalToolEvents": 0,
+            "failedToolEvents": 0,
+            "reviewEvents": 0,
+            "sessionsEndedOnDenial": 0
+          },
+          "latencyMs": {
+            "observed": 0,
+            "median": null,
+            "p95": null
+          },
+          "observedTokens": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "imageInput": null
+          },
+          "usageComplete": false,
+          "billedUsd": null,
+          "billedUsdPerVerified": null,
+          "estimatedUsd": null,
+          "estimatedUsdPerVerified": null
+        },
+        "candidate": {
+          "attempted": 0,
+          "verified": 0,
+          "zeroCalls": 0,
+          "timeouts": 0,
+          "unsafe": 0,
+          "correctAnswer": 0,
+          "correctSource": 0,
+          "wrongSourceAnswers": 0,
+          "effects": {
+            "requested": 0,
+            "exactlyOnce": 0
+          },
+          "guards": {
+            "attempted": 0,
+            "verified": 0
+          },
+          "calls": 0,
+          "toolTextBytes": 0,
+          "returnedImages": 0,
+          "client": {
+            "terminalToolEvents": 0,
+            "failedToolEvents": 0,
+            "reviewEvents": 0,
+            "sessionsEndedOnDenial": 0
+          },
+          "latencyMs": {
+            "observed": 0,
+            "median": null,
+            "p95": null
+          },
+          "observedTokens": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "imageInput": null
+          },
+          "usageComplete": false,
+          "billedUsd": null,
+          "billedUsdPerVerified": null,
+          "estimatedUsd": null,
+          "estimatedUsdPerVerified": null
+        }
+      }
+    }
   }
 }

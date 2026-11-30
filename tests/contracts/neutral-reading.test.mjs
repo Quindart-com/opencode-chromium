@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +18,13 @@ import { paired, summarize } from "../../benchmarks/reading/neutral-summary.mjs"
 const row = () => ({ decisions: [], calls: [], feedback: [], inference: [], effects: [], status: "answered" });
 const imageReceipt = path => ({ text: "", images: 1, imagePage: path, imageSha256: ["a".repeat(64)] });
 test("operator inherits existing transport settings while fixture traffic stays local", () => {
-  const env = operatorEnvironment({ HTTPS_PROXY:"http://proxy.invalid", SSL_CERT_FILE:"org-ca.pem", no_proxy:"internal.invalid", OPENAI_API_KEY:"do-not-copy", PROJECT_PRIVATE:"do-not-copy" });
+  const env = operatorEnvironment({
+    HTTPS_PROXY: "http://proxy.invalid",
+    SSL_CERT_FILE: "org-ca.pem",
+    no_proxy: "internal.invalid",
+    OPENAI_API_KEY: randomUUID(),
+    PROJECT_PRIVATE: randomUUID(),
+  });
   assert.equal(env.HTTPS_PROXY, "http://proxy.invalid");
   assert.equal(env.SSL_CERT_FILE, "org-ca.pem");
   assert.equal(env.no_proxy, "internal.invalid,127.0.0.1,localhost,::1");
