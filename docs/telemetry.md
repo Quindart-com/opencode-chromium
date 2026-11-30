@@ -27,7 +27,12 @@ Only native-host processes leave local running markers containing the release, c
 
 ## Delivery
 
-When a release has a configured collector, the native host sends aggregated counters through a Quindart endpoint to Google Analytics 4 for reliability reporting. Without a configured collector, the diagnostics summary is local. Each batch uses a fresh random analytics client identifier. The collector excludes source IPs and browser user-agent strings from forwarded diagnostics and denies advertising consent. Network services receive normal connection metadata.
+The stock package keeps diagnostics local. Remote delivery requires an explicitly configured build with an HTTPS receiver URL and its matching transport. The collector transport posts the strict batch to /v1/diagnostics. The collector validates each request, discards malformed or oversized payloads before forwarding, generates a fresh analytics client identifier per batch, and denies advertising consent. It does not forward source IPs or incoming user-agent strings.
+
+The Zaraz transport posts the Zaraz event envelope to /cdn-cgi/zaraz/events. It uses a fresh client ID per batch and synthetic page and device fields. The host discards the response body. Zaraz receives normal connection metadata, as does any configured receiver.
+
+Offline tests use synthetic event counters and in-process receivers. Separately unverified production steps include HTTPS receiver deployment and ingress rate limits, Cloudflare Zaraz routing and action configuration if selected, GA4 ingestion and parameter mapping, and GA4 report totals against known occurrence counts. Verify each step before enabling remote delivery in a release.
+
 
 Uploads have a 1.5-second timeout, no redirects, no cookies and no retry backlog. The queue is limited to 250 distinct counter combinations, with at most 25 combinations per request. Data is intentionally lossy on shutdown, network failure or overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every upload.
 
@@ -36,7 +41,7 @@ Uploads have a 1.5-second timeout, no redirects, no cookies and no retry backlog
 - Failure rate = failed, partial and timed-out **occurrences** divided by completed success, failed, partial and timed-out occurrences. Exclude approval/authorization pauses from failures.
 - Break down by release, browser family/major, tool and operation.
 - Rank error codes by occurrences and compare latency buckets across releases.
-- Track retry/replay/recovery categories and unclean exits separately.
+- Sum occurrences for replay and recovery categories. Multiply retry_count by occurrences before summing retries. Report unclean exits separately from tool outcomes.
 
 ### Local diagnostics summary
 

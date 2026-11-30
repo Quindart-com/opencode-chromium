@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { telemetryReceiverPaths } from "../shared/telemetry-receivers.ts";
 import { telemetryBatchSchema } from "../shared/telemetry-schema.ts";
 
 export interface CollectorConfig { measurementId: string; apiSecret: string; fetcher?: typeof fetch }
@@ -9,8 +10,8 @@ export function createTelemetryCollector(config: CollectorConfig) {
   return async function handle(request: Request): Promise<Response> {
     const respond = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
     if (request.method !== "POST") return respond(405);
-    if (new URL(request.url).pathname !== "/v1/diagnostics") return respond(404);
-    if (!request.headers.get("content-type")?.startsWith("application/json")) return respond(415);
+    if (new URL(request.url).pathname !== telemetryReceiverPaths.collector) return respond(404);
+    if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return respond(415);
     if (!/^G-[A-Z0-9]+$/.test(config.measurementId) || !config.apiSecret) return respond(503);
     if (Number(request.headers.get("content-length")) > 24000) return respond(413);
     let size = 0;

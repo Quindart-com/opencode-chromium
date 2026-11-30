@@ -4,11 +4,12 @@ import { randomUUID } from "node:crypto";
 import { telemetryBatchSchema,telemetryEnvironment,telemetrySampleSchema,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
 import { record } from "../../../src/shared/values.ts";
 import { setTelemetryPreference,telemetryDirectory,telemetryPreference } from "../../../src/telemetry/settings.ts";
+import { telemetryReceiverPaths, type TelemetryTransport } from "../../../src/shared/telemetry-receivers.ts";
 import { zarazPayload } from "./zaraz.ts";
 
 type Options = {
   directory?: string; endpoint?: string | null; fetcher?: typeof fetch;
-  transport?: "collector" | "zaraz";
+  transport?: TelemetryTransport;
   environment(): { browserName?: string | null; browserVersion?: string | null } | null;
   allowed(): Promise<boolean>;
 };
@@ -16,19 +17,20 @@ function deliveryConfig() {
   try {
     const packageJson: unknown = JSON.parse(fs.readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
     const config = record(record(packageJson).telemetry);
-    return { endpoint: process.env.OPENCODE_BROWSER_TELEMETRY_URL ?? config.collectorUrl, transport: config.transport === "zaraz" ? "zaraz" : "collector" } as const;
-  } catch { return { endpoint: process.env.OPENCODE_BROWSER_TELEMETRY_URL, transport: "collector" } as const; }
+    return { endpoint: config.collectorUrl, transport: config.transport ?? "collector" };
+  } catch { return { endpoint: null, transport: "collector" }; }
 }
-function safeEndpoint(value: unknown) {
-  try { const url = new URL(String(value)); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash ? url.href : null; } catch { return null; }
+function safeEndpoint(value: unknown, transport: unknown) {
+  if (transport !== "collector" && transport !== "zaraz") return null;
+  try { const url = new URL(String(value)); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && url.pathname === telemetryReceiverPaths[transport] ? url.href : null; } catch { return null; }
 }
 
 /** Per-host memory-only counters. Nothing identifies a user, profile, page, or installation. */
 export function createTelemetry(options: Options) {
   const directory = options.directory ?? telemetryDirectory();
-  const config = deliveryConfig();
-  const endpoint = safeEndpoint(options.endpoint === undefined ? config.endpoint : options.endpoint);
-  const transport = options.transport ?? config.transport;
+  const config = options.endpoint === undefined ? deliveryConfig() : undefined;
+  const transport = options.transport ?? config?.transport ?? "collector";
+  const endpoint = safeEndpoint(options.endpoint === undefined ? config?.endpoint : options.endpoint, transport);
   const fetcher = options.fetcher ?? fetch;
   const counters = new Map<string, { dimensions: TelemetryDimensions; count: number }>();
   let generation = "", timer: ReturnType<typeof setInterval> | undefined, sending: Promise<void> | undefined;

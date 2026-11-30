@@ -1,3 +1,4 @@
+import { summarizeTelemetryBatches } from "../../src/telemetry/report.ts";
 import { afterEach,expect,test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -215,7 +216,8 @@ test("Zaraz receives bounded counters with transient IDs and no browsing context
   expect(first.events[0]?.system.cookies).toEqual({});
   expect(first.events[0]?.system.page.url).toBe("https://collector.example.test/");
   let uploaded: any;
-  const value = client({ transport: "zaraz", fetcher: (async (_url, init) => {
+  const value = client({ transport: "zaraz", endpoint: "https://collector.example.test/cdn-cgi/zaraz/events", fetcher: (async (url, init) => {
+    expect(new URL(String(url)).pathname).toBe("/cdn-cgi/zaraz/events");
     uploaded = JSON.parse(String(init?.body));
     expect(init?.headers).toEqual({ "Content-Type": "application/json", "User-Agent": "OpenCodeBrowserDiagnostics/1" });
     return Response.json({ results: [{ execute: "throw new Error('must never execute')", cookies: { private: "not-stored" } }] });
@@ -223,4 +225,90 @@ test("Zaraz receives bounded counters with transient IDs and no browsing context
   value.record(sample); await value.flush();
   expect(uploaded.events[0].client.occurrences).toBe(1);
   expect(() => zarazPayload({ ...batch, private: "rejected" }, "https://collector.example.test/")).toThrow();
+});
+
+test("routes collector batches through the matching receiver and discards invalid requests", async () => {
+  let forwarded = 0;
+  const handle = createTelemetryCollector({ measurementId: "G-SYNTHETIC", apiSecret: "fixture", fetcher: (async () => {
+    forwarded++;
+    return new Response(null, { status: 204 });
+  }) as typeof fetch });
+  const fetcher = (async (url, init) => handle(new Request(url, init))) as typeof fetch;
+  const value = client({ fetcher });
+  value.record(sample); value.record(sample);
+  await value.flush();
+  expect(forwarded).toBe(1);
+  for (const options of [
+    { transport: "zaraz", endpoint: "https://mock.invalid/v1/diagnostics" },
+    { transport: "collector", endpoint: "https://mock.invalid/cdn-cgi/zaraz/events" },
+    { endpoint: null },
+  ] as const) {
+    const mismatch = client({ ...options, fetcher });
+    expect(mismatch.status().configured).toBe(false);
+    mismatch.record(sample);
+    await mismatch.flush();
+  }
+  for (const [route, contentType, body, status] of [
+    ["/cdn-cgi/zaraz/events", "application/json", "{}", 404],
+    ["/v1/diagnostics", "application/jsonp", "{}", 415],
+    ["/v1/diagnostics", "application/json", "{", 400],
+    ["/v1/diagnostics", "application/json", " ".repeat(24001), 413],
+    ["/v1/diagnostics", "application/json", JSON.stringify({ schema_version: 2, events: [] }), 400],
+  ] as const) {
+    expect((await handle(new Request("https://mock.invalid" + route, {
+      method: "POST", headers: { "Content-Type": contentType }, body,
+    }))).status).toBe(status);
+  }
+  expect(forwarded).toBe(1);
+});
+
+test("shared opt-out survives restart and Firefox permission is checked before each batch", async () => {
+  const root = directory();
+  let uploads = 0, granted = false;
+  const options = {
+    directory: root,
+    environment: () => ({ browserName: "Firefox" }),
+    allowed: () => telemetryPermission(true, async () => ({ data_collection: granted ? ["technicalAndInteraction"] : [] })),
+    fetcher: (async () => { uploads++; return new Response(null, { status: 204 }); }) as typeof fetch,
+  };
+  const first = client(options), second = client(options);
+  first.record(sample); await first.flush(); expect(uploads).toBe(0);
+  granted = true;
+  first.record(sample); await first.flush(); expect(uploads).toBe(1);
+  second.record(sample); granted = false; await second.flush();
+  granted = true; await second.flush(); expect(uploads).toBe(1);
+  first.record(sample); second.configure(false);
+  await first.close(); await second.close();
+  const restarted = client(options);
+  expect(restarted.status().enabled).toBe(false);
+  restarted.configure(true);
+  for (const [key, value] of [["OPENCODE_BROWSER_TELEMETRY", "0"], ["DO_NOT_TRACK", "1"]] as const) {
+    const previous = process.env[key];
+    try {
+      restarted.record(sample);
+      process.env[key] = value;
+      await restarted.flush();
+      expect(restarted.status().enabled).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
+    }
+    await restarted.flush();
+    expect(uploads).toBe(1);
+  }
+  restarted.record(sample); await restarted.flush(); expect(uploads).toBe(2);
+});
+
+test("reports weight aggregated rows by occurrences and exclude pauses and exits from failure rate", () => {
+  const dimensions = { ...sample, browser_family: "chromium", browser_major: 142, os_family: "windows" };
+  const report = summarizeTelemetryBatches([{ schema_version: 1, events: [
+    { dimensions, count: 90 },
+    { dimensions: { ...dimensions, outcome: "failure", error_code: "OTHER", retry_count: 2 }, count: 6 },
+    { dimensions: { ...dimensions, outcome: "timeout", error_code: "TIMEOUT", duration_bucket: "lt_2s" }, count: 3 },
+    { dimensions: { ...dimensions, outcome: "partial", error_code: "OTHER" }, count: 1 },
+    { dimensions: { ...dimensions, outcome: "approval_required" }, count: 25 },
+    { dimensions: { ...dimensions, outcome: "authorization_required" }, count: 12 },
+    { dimensions: { ...dimensions, tool: "runtime", operation: "unclean_exit", outcome: "unclean_exit" }, count: 2 },
+  ] }]);
+  expect(report).toMatchObject({ completed: 100, failed: 10, failureRate: 0.1, retries: 12,
+    uncleanExits: 2, errors: [["OTHER", 7], ["TIMEOUT", 3]], latency: { lt_100ms: 97, lt_2s: 3 } });
 });
