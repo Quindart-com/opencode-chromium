@@ -166,6 +166,9 @@ try {
     report.checks.push('approved reclaim after handoff and finalization, isolated trusted click, and release');
   }
   async function verifyDeepRead(tabId) {
+    // Headless Firefox can open a background tab without a viewport. Give the
+    // geometry-dependent read fixture the same size on each browser and OS.
+    await call('browser_session', { action: 'configure', tabId, environment: { viewport: { width: 1280, height: 800 } } });
     await call('browser_run', {
       tabId, memoryMode: 'off', steps: [{ action: 'navigate', url: origin + '/read-fixture#deep' }],
     });

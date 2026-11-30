@@ -192,6 +192,8 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup .activity-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
 .compact-popup .activity-footer p { font-size: 10.5px; color: var(--text-faint); }
 .compact-popup .bridge-details > div { padding: 10px 0; }
+.compact-popup .connection-panel .section-heading > span { flex-shrink: 0; }
+.compact-popup .bridge-recovery .split-actions { flex-wrap: wrap; }
 .compact-popup .connection-controls { display: flex; gap: 8px; }
 .compact-popup .connection-controls > button { flex: 1; }
 .compact-popup .profile-form { margin-bottom: 16px; }

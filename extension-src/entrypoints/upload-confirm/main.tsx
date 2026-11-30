@@ -15,7 +15,7 @@ function fileSize(bytes: number) {
   let unit = 0, value = bytes;
   while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
   return new Intl.NumberFormat(document.documentElement.lang, {
-    style: "unit", unit: units[unit], unitDisplay: "short", maximumFractionDigits: 1,
+    style: "unit", unit: units[unit], unitDisplay: unit === 0 ? "long" : "short", maximumFractionDigits: 1,
   }).format(value);
 }
 

@@ -122,6 +122,7 @@ try {
     throw Error("Consent UI did not become ready");
   };
   const denied = upload().then(() => null, error => error); let context = await confirmation();
+  assert.equal(await evaluate(context, "document.querySelector('.attachment .size').textContent"), `${fs.statSync(file).size} bytes`);
   fs.mkdirSync("reports/upload-review", { recursive: true });
   for (const width of [320, 1000]) {
     await backend.send("browsingContext.setViewport", { context, viewport: { width, height: 720 } });
