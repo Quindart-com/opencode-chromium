@@ -95,6 +95,51 @@
   "sourceGithub": {
     "message": "Code sur GitHub"
   },
+  "welcomeFirefoxIntro": {
+    "message": "Lancez la configuration dans votre terminal, puis rouvrez l’agent."
+  },
+  "welcomeReopenTitle": {
+    "message": "Rouvrez l’application de votre agent"
+  },
+  "welcomeCheckTitle": {
+    "message": "Vérifiez la connexion au navigateur"
+  },
+  "welcomeCheckDetail": {
+    "message": "Essayez d’ouvrir example.com. Le partage des captures d’écran reste désactivé tant que vous ne l’autorisez pas."
+  },
+  "welcomeBack": {
+    "message": "Revenir à la configuration"
+  },
+  "welcomeBackDetail": {
+    "message": "Revenir au guide de démarrage"
+  },
+  "welcomeVersion": {
+    "message": "Version $1"
+  },
+  "uploadDestination": {
+    "message": "Destination"
+  },
+  "uploadWarningOne": {
+    "message": "Le site peut lire et conserver ce fichier."
+  },
+  "uploadWarningMany": {
+    "message": "Le site peut lire et conserver ces $1 fichiers."
+  },
+  "uploadLoadingDetail": {
+    "message": "La liste des fichiers et leur destination s’afficheront ici."
+  },
+  "uploadExpiredTitle": {
+    "message": "La demande d’envoi a expiré"
+  },
+  "uploadClose": {
+    "message": "Fermer la fenêtre"
+  },
+  "uploadDecisionFailed": {
+    "message": "Impossible d’enregistrer votre décision. Annulez l’envoi ou fermez cette fenêtre."
+  },
+  "uploadRecorded": {
+    "message": "Décision enregistrée."
+  },
   "uploadTitle": {
     "message": "Autoriser le téléversement de fichiers ?"
   },
@@ -111,7 +156,7 @@
     "message": "Emplacement du fichier"
   },
   "uploadExpiry": {
-    "message": "Cette demande expire après une minute. Fermer la fenêtre annule le téléversement."
+    "message": "La demande expire au bout d’une minute. Fermer cette fenêtre annule l’envoi."
   },
   "uploadCancel": {
     "message": "Annuler le téléversement"
@@ -126,7 +171,7 @@
     "message": "Chargement de la demande de téléversement…"
   },
   "uploadExpired": {
-    "message": "Cette demande a expiré. Fermez cette fenêtre et demandez à nouveau le téléversement."
+    "message": "Fermez cette fenêtre et demandez à l’agent de relancer l’envoi."
   },
   "uploadPreview": {
     "message": "Aperçu de $1"
@@ -291,40 +336,40 @@
     "message": "Confidentialité"
   },
   "closeGuide": {
-    "message": "Fermer ce guide"
+    "message": "Fermer le guide"
   },
   "newRelease": {
     "message": "Nouveautés de cette version"
   },
   "beforeAfter": {
-    "message": "Avant et après."
+    "message": "Comparer les états d’une page"
   },
   "compareSnapshots": {
-    "message": "Comparez les captures de page ou les pixels pour voir précisément les changements."
+    "message": "Voyez ce qui a changé après une action de l’agent."
   },
   "tabPurpose": {
-    "message": "Des onglets organisés."
+    "message": "Retrouver les onglets terminés"
   },
   "tabGroups": {
-    "message": "Les agents peuvent nommer le groupe d’onglets de leur session."
+    "message": "Retrouvez les onglets terminés dans un groupe dédié à la vérification."
   },
   "moreContext": {
-    "message": "Plus de contexte sur la page."
+    "message": "Lire davantage de contexte"
   },
   "contextDetails": {
-    "message": "Inspection limitée des cadres et découverte expérimentale de WebMCP."
+    "message": "Accédez à un texte condensé et aux éléments interactifs de la page."
   },
   "clearerSetup": {
-    "message": "Configuration plus claire."
+    "message": "Configuration et rétablissement"
   },
   "setupDetails": {
-    "message": "Guide de connexion, panneau plus stable et installation améliorée des outils."
+    "message": "Reconnectez le pont ou ouvrez le guide de configuration."
   },
   "saferSessions": {
-    "message": "Sessions plus sûres."
+    "message": "Contrôle des sessions du navigateur"
   },
   "saferDetails": {
-    "message": "Téléchargements limités, vérification des URL et nettoyage des paramètres temporaires du navigateur."
+    "message": "Vos onglets personnels restent hors de la session de l’agent sans votre accord."
   },
   "readNotes": {
     "message": "Lire les notes de version"
@@ -333,19 +378,19 @@
     "message": "Connecter"
   },
   "runTerminal": {
-    "message": "Exécutez cette commande dans un terminal. La configuration connecte les outils compatibles détectés et enregistre l’hôte natif du navigateur."
+    "message": "Lancez la configuration dans votre terminal"
   },
   "copyCommand": {
-    "message": "Copier la commande"
+    "message": "Copier la commande de configuration"
   },
   "reopenAgent": {
-    "message": "Rouvrez ensuite votre agent de bureau ou reconnectez MCP dans votre client de terminal."
+    "message": "Dans un client en ligne de commande, reconnectez MCP pour accéder aux outils du navigateur."
   },
   "firefoxExtra": {
-    "message": "Firefox et LibreWolf nécessitent une étape de lancement supplémentaire"
+    "message": "Configuration de Firefox et LibreWolf"
   },
   "firefoxInstructions": {
-    "message": "Instructions de lancement de Firefox"
+    "message": "Ouvrir les instructions pour Firefox"
   },
   "openExtension": {
     "message": "Ouvrez l’extension."
@@ -363,25 +408,25 @@
     "message": "Vérifiez la connexion dans Vue d’ensemble, puis revenez à votre agent."
   },
   "openPanel": {
-    "message": "Ouvrir le panneau de l’extension"
+    "message": "Ouvrir le panneau du navigateur"
   },
   "showNotes": {
     "message": "Afficher les notes de version après les mises à jour"
   },
   "welcomeUpdated": {
-    "message": "Vos outils de navigation sont à jour."
+    "message": "OpenCode Browser a été mis à jour"
   },
   "welcomeIntro": {
-    "message": "Votre navigateur et votre agent sont connectés."
+    "message": "Connectez votre agent de programmation"
   },
   "welcomeChanges": {
     "message": "Découvrez les nouveautés et où les trouver."
   },
   "welcomeDescription": {
-    "message": "Recherchez dans les pages, remplissez des formulaires et vérifiez votre travail dans votre navigateur habituel. Commencez avec une commande de configuration."
+    "message": "Utilisez OpenCode Browser avec le navigateur déjà ouvert."
   },
   "welcomeFirefox": {
-    "message": "Les clics fiables, la saisie et les dialogues nécessitent Firefox Remote Agent. Activez-le sur un port local, puis connectez le profil de navigateur correspondant. Le module seul ne fournit pas ce contrôle."
+    "message": "Lancez Firefox avec Remote Agent sur un port de l’interface de bouclage, puis connectez le profil correspondant. Le module seul ne peut pas générer d’événements de saisie de confiance."
   },
   "welcomeOverview": {
     "message": "Vue d’ensemble vérifie l’environnement local. Dans Profils, vous pouvez nommer ce navigateur, par exemple « travail » ou « personnel »."
@@ -399,7 +444,7 @@
     "message": "Commande de configuration copiée."
   },
   "welcomeCopyFailure": {
-    "message": "Copie impossible. Sélectionnez la commande ci-dessous et copiez-la manuellement."
+    "message": "Sélectionnez la commande de configuration et copiez-la manuellement."
   },
   "welcomeSaved": {
     "message": "Préférence de mise à jour enregistrée."

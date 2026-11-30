@@ -1,0 +1,97 @@
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --canvas: #0c0e11;
+  --surface: #0f1216;
+  --inset: #14181d;
+  --control: #1a1f25;
+  --line: #2a313a;
+  --ink: #e4e7eb;
+  --muted: #aab3bd;
+  --accent: #9dd8b8;
+  --on-accent: #14251c;
+  --warning: #e8c479;
+  --error: #f2a3aa;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 13px/1.5 Inter, system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --canvas: #f3f5f4;
+    --surface: #ffffff;
+    --inset: #f6f8f7;
+    --control: #eff3f1;
+    --line: #cfd7d3;
+    --ink: #19231e;
+    --muted: #525e57;
+    --accent: #246344;
+    --on-accent: #ffffff;
+    --warning: #815c16;
+    --error: #9c3340;
+  }
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, p, dl, dd { margin: 0; }
+/* Chromium supplies an extension-page body font even when :root has a type scale. */
+body { font: inherit; color: inherit; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+a { color: var(--accent); text-underline-offset: 3px; }
+button:disabled, input:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  margin-inline: auto;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+.brand img { flex: none; width: 30px; height: 30px; }
+.brand a { color: inherit; text-decoration: none; }
+.brand a:hover { text-decoration: underline; }
+.brand small { margin-inline-start: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+h1, h2 { font-weight: 600; line-height: 1.25; }
+.control {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 39px;
+  padding: 7px 16px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--control);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+.control:hover:enabled, a.control:hover { border-color: var(--accent); }
+.control.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.control.primary:hover:enabled { filter: brightness(1.08); }
+.feedback { color: var(--muted); font-size: 12px; }
+.feedback.error { color: var(--error); }
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  .control { border-color: ButtonText; }
+}

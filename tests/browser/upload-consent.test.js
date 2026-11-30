@@ -20,6 +20,19 @@ function fixture(timeoutMs = 1000) {
   return { consent, chrome, calls, sender, closed: () => removed(7), navigated: tabId => navigated(tabId, { url: "https://next.test" }) };
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+test("expiry releases the files and leaves the review window open for recovery", async () => {
+  const f = fixture(80);
+  const started = Date.now();
+  const upload = f.consent.withFiles(["photo.png"], "https://example.test", () => assert.fail("Expired request ran"));
+  const rejected = assert.rejects(upload, error => error.details.authorizationReason === "timed_out");
+  await tick();
+  const review = await f.consent.message({ type: "GET_UPLOAD_REQUEST", token: "request" }, f.sender);
+  assert.ok(review.expiresAt >= started + 80);
+  await rejected;
+  assert.deepEqual(f.calls, [["release"]]);
+  await assert.rejects(f.consent.message({ type: "RESOLVE_UPLOAD_REQUEST", token: "request", allow: true }, f.sender),
+    error => error.code === "UPLOAD_REQUEST_UNAVAILABLE");
+});
 test("approved file copies survive attachment and are released when the destination page navigates", async () => {
   const f = fixture();
   const upload = f.consent.withFiles(["photo.png"], "https://example.test", async files => files, 42);

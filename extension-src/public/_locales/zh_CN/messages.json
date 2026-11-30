@@ -95,6 +95,51 @@
   "sourceGithub": {
     "message": "GitHub 源代码"
   },
+  "welcomeFirefoxIntro": {
+    "message": "在终端中运行配置命令，然后重新打开智能体。"
+  },
+  "welcomeReopenTitle": {
+    "message": "重新打开智能体应用"
+  },
+  "welcomeCheckTitle": {
+    "message": "检查浏览器连接"
+  },
+  "welcomeCheckDetail": {
+    "message": "试着打开 example.com。只有获得你的许可后才会共享屏幕截图。"
+  },
+  "welcomeBack": {
+    "message": "返回配置"
+  },
+  "welcomeBackDetail": {
+    "message": "返回入门指南"
+  },
+  "welcomeVersion": {
+    "message": "版本 $1"
+  },
+  "uploadDestination": {
+    "message": "目标网站"
+  },
+  "uploadWarningOne": {
+    "message": "网站可以读取并保留此文件。"
+  },
+  "uploadWarningMany": {
+    "message": "网站可以读取并保留这 $1 个文件。"
+  },
+  "uploadLoadingDetail": {
+    "message": "文件列表和目标网站将显示在这里。"
+  },
+  "uploadExpiredTitle": {
+    "message": "上传请求已过期"
+  },
+  "uploadClose": {
+    "message": "关闭窗口"
+  },
+  "uploadDecisionFailed": {
+    "message": "无法保存你的决定。请取消上传或关闭此窗口。"
+  },
+  "uploadRecorded": {
+    "message": "决定已保存。"
+  },
   "uploadTitle": {
     "message": "允许上传文件？"
   },
@@ -111,7 +156,7 @@
     "message": "文件位置"
   },
   "uploadExpiry": {
-    "message": "此请求将在一分钟后过期。关闭窗口会取消上传。"
+    "message": "请求将在一分钟后过期。关闭此窗口会取消上传。"
   },
   "uploadCancel": {
     "message": "取消上传"
@@ -126,7 +171,7 @@
     "message": "正在加载上传请求…"
   },
   "uploadExpired": {
-    "message": "此上传请求已过期。请关闭此窗口并重新请求上传。"
+    "message": "请关闭此窗口，让智能体重新请求上传。"
   },
   "uploadPreview": {
     "message": "$1 的预览"
@@ -291,40 +336,40 @@
     "message": "隐私"
   },
   "closeGuide": {
-    "message": "关闭本指南"
+    "message": "关闭指南"
   },
   "newRelease": {
     "message": "本次更新"
   },
   "beforeAfter": {
-    "message": "前后对比。"
+    "message": "比较页面状态"
   },
   "compareSnapshots": {
-    "message": "比较页面快照或像素，准确查看更改。"
+    "message": "查看智能体操作前后的变化。"
   },
   "tabPurpose": {
-    "message": "有用途的标签页。"
+    "message": "查看已完成的标签页"
   },
   "tabGroups": {
-    "message": "智能体可以为会话的标签页组命名。"
+    "message": "在审阅分组中查找已完成的标签页。"
   },
   "moreContext": {
-    "message": "更多页面上下文。"
+    "message": "读取更多页面上下文"
   },
   "contextDetails": {
-    "message": "有限范围的框架检查和实验性的 WebMCP 发现。"
+    "message": "获取精简文本和可操作的页面元素。"
   },
   "clearerSetup": {
-    "message": "更清晰的设置。"
+    "message": "配置和恢复"
   },
   "setupDetails": {
-    "message": "连接指南、更稳定的面板布局和改进的工具安装。"
+    "message": "重新连接桥接程序，或打开配置指南。"
   },
   "saferSessions": {
-    "message": "更安全的会话。"
+    "message": "浏览器会话控制"
   },
   "saferDetails": {
-    "message": "限定范围的下载、网址策略检查和浏览器覆盖设置清理。"
+    "message": "未经你的许可，智能体会话无法接管个人标签页。"
   },
   "readNotes": {
     "message": "阅读发行说明"
@@ -333,19 +378,19 @@
     "message": "连接"
   },
   "runTerminal": {
-    "message": "在终端中运行此命令。设置程序会连接找到的受支持工具并注册浏览器的本地主机。"
+    "message": "在终端中运行配置命令"
   },
   "copyCommand": {
-    "message": "复制命令"
+    "message": "复制配置命令"
   },
   "reopenAgent": {
-    "message": "然后重新打开桌面智能体，或在终端客户端中重新连接 MCP。"
+    "message": "如果使用终端客户端，请重新连接 MCP 以启用浏览器工具。"
   },
   "firefoxExtra": {
-    "message": "Firefox 和 LibreWolf 需要额外的启动步骤"
+    "message": "Firefox 和 LibreWolf 配置"
   },
   "firefoxInstructions": {
-    "message": "Firefox 启动说明"
+    "message": "查看 Firefox 说明"
   },
   "openExtension": {
     "message": "打开扩展程序。"
@@ -363,25 +408,25 @@
     "message": "在“概览”中检查连接，然后返回智能体。"
   },
   "openPanel": {
-    "message": "打开扩展程序面板"
+    "message": "打开浏览器面板"
   },
   "showNotes": {
     "message": "更新后显示发行说明"
   },
   "welcomeUpdated": {
-    "message": "浏览器工具已更新。"
+    "message": "OpenCode Browser 已更新"
   },
   "welcomeIntro": {
-    "message": "连接您的浏览器和智能体。"
+    "message": "连接你的编程智能体"
   },
   "welcomeChanges": {
     "message": "以下是新增功能及其位置。"
   },
   "welcomeDescription": {
-    "message": "在您常用的浏览器中搜索页面、填写表单并检查操作。运行一条命令即可开始设置。"
+    "message": "在当前打开的浏览器中使用 OpenCode Browser。"
   },
   "welcomeFirefox": {
-    "message": "可信点击、输入和对话框需要 Firefox Remote Agent。请在环回端口上启用它，然后连接对应的浏览器配置文件。仅靠扩展无法提供此控制。"
+    "message": "启动 Firefox，在本地回环端口上启用 Remote Agent，然后连接相应的浏览器配置文件。仅靠扩展无法生成受信任的输入事件。"
   },
   "welcomeOverview": {
     "message": "“概览”检查本地运行时。“配置文件”可为此浏览器命名，例如“工作”或“个人”。"
@@ -399,7 +444,7 @@
     "message": "设置命令已复制。"
   },
   "welcomeCopyFailure": {
-    "message": "无法复制。请选中下方命令并手动复制。"
+    "message": "请选择并手动复制配置命令。"
   },
   "welcomeSaved": {
     "message": "更新偏好已保存。"

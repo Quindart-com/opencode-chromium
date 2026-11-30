@@ -5,6 +5,8 @@ import type { UploadDependencies,UploadInfo,UploadMessage } from "./types.ts";
 type UploadDecision = "approved" | "declined" | "closed" | "timed_out" | "unavailable";
 interface PendingUpload extends UploadInfo {
   destination: string;
+  expiresAt: number;
+  windowReady: Promise<void>;
   resolve(allowed: UploadDecision): void;
   timer: ReturnType<typeof setTimeout>;
   windowId?: number;
@@ -27,7 +29,8 @@ export function createUploadConsent({ chrome, describe, snapshot, release, timeo
     if (!request) return false;
     pending.delete(token); clearTimeout(request.timer);
     request.resolve(allowed);
-    if (request.windowId) void chrome.windows.remove(request.windowId).catch(() => {});
+    // Leave an expired review visible so the user can see why approval is unavailable.
+    if (request.windowId != null && allowed !== "timed_out" && allowed !== "closed") void chrome.windows.remove(request.windowId).catch(() => {});
     return true;
   };
   chrome.windows.onRemoved.addListener(windowId => {
@@ -42,17 +45,18 @@ export function createUploadConsent({ chrome, describe, snapshot, release, timeo
         const settings = await chrome.storage.local.get(SETTINGS_KEY);
         if (record(settings[SETTINGS_KEY]).allowWithoutConfirmation !== true) {
           if (pending.size >= 3) throw new Error("Too many pending uploads; wait for a user decision");
-          const allowed = new Promise<UploadDecision>(resolve => {
-            const timer = setTimeout(() => settle(info.token, "timed_out"), timeoutMs);
-            pending.set(info.token, { ...info, destination, resolve, timer });
-          });
-          try {
-            const window = await chrome.windows.create({ url: chrome.runtime.getURL(`/upload-confirm.html?token=${encodeURIComponent(info.token)}`), type: "popup", focused: true, width: 500, height: 560 });
+          const windowReady = chrome.windows.create({
+            url: chrome.runtime.getURL(`/upload-confirm.html?token=${encodeURIComponent(info.token)}`),
+            type: "popup", focused: true, width: 500, height: 560,
+          }).then(window => {
             const request = pending.get(info.token);
             if (request) { request.windowId = window?.id; request.tabId = window?.tabs?.[0]?.id; }
-            else if (window?.id) void chrome.windows.remove(window.id).catch(() => {});
-          } catch { settle(info.token, "unavailable"); }
-          const decision = await allowed;
+            else if (window?.id != null) void chrome.windows.remove(window.id).catch(() => {});
+          }).catch(() => { settle(info.token, "unavailable"); });
+          const decision = await new Promise<UploadDecision>(resolve => {
+            const timer = setTimeout(() => settle(info.token, "timed_out"), timeoutMs);
+            pending.set(info.token, { ...info, destination, resolve, timer, expiresAt: Date.now() + timeoutMs, windowReady });
+          });
           if (decision !== "approved") throw Object.assign(new Error(decision === "declined" ? "The user declined this upload; no files were uploaded" : "Upload confirmation was not completed; no files were uploaded"), {
             code: decision === "declined" ? "UPLOAD_USER_DECLINED" : "UPLOAD_CONFIRMATION_REQUIRED", uncertain: false, retryable: false, details: { authorizationReason: decision },
           });
@@ -78,8 +82,14 @@ export function createUploadConsent({ chrome, describe, snapshot, release, timeo
       }
       if (!ownPage(sender, "/upload-confirm.html")) throw new Error("Upload consent requires the extension confirmation window");
       const request = pending.get(message.token);
-      if (!request || !sender.url || new URL(sender.url).searchParams.get("token") !== message.token || (request.tabId && sender.tab?.id !== request.tabId)) throw new Error("Upload request expired or belongs to another window");
-      if (message.type === "GET_UPLOAD_REQUEST") return { destination: request.destination, files: request.files.map(({ name, size, preview, path }) => ({ name, size, preview, path })) };
+      await request?.windowReady;
+      if (request && Date.now() >= request.expiresAt) settle(message.token, "timed_out");
+      const matchesWindow = request?.tabId != null ? sender.tab?.id === request.tabId :
+        request?.windowId != null && sender.tab?.windowId === request.windowId;
+      if (!request || pending.get(message.token) !== request || !matchesWindow || !sender.url || new URL(sender.url).searchParams.get("token") !== message.token) {
+        throw Object.assign(new Error("Upload request expired or belongs to another window"), { code: "UPLOAD_REQUEST_UNAVAILABLE" });
+      }
+      if (message.type === "GET_UPLOAD_REQUEST") return { destination: request.destination, expiresAt: request.expiresAt, files: request.files.map(({ name, size, preview, path }) => ({ name, size, preview, path })) };
       if (message.type === "RESOLVE_UPLOAD_REQUEST") {
         if (typeof message.allow !== "boolean") throw new Error("Expected a user decision");
         settle(message.token, message.allow ? "approved" : "declined");

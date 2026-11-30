@@ -95,6 +95,51 @@
   "sourceGithub": {
     "message": "Código en GitHub"
   },
+  "welcomeFirefoxIntro": {
+    "message": "Ejecuta la configuración en tu terminal y vuelve a abrir el agente."
+  },
+  "welcomeReopenTitle": {
+    "message": "Vuelve a abrir la aplicación del agente"
+  },
+  "welcomeCheckTitle": {
+    "message": "Comprueba la conexión del navegador"
+  },
+  "welcomeCheckDetail": {
+    "message": "Prueba a abrir example.com. Las capturas de pantalla solo se comparten si lo autorizas."
+  },
+  "welcomeBack": {
+    "message": "Volver a la configuración"
+  },
+  "welcomeBackDetail": {
+    "message": "Volver a la guía de bienvenida"
+  },
+  "welcomeVersion": {
+    "message": "Versión $1"
+  },
+  "uploadDestination": {
+    "message": "Destino"
+  },
+  "uploadWarningOne": {
+    "message": "El sitio web puede leer y conservar este archivo."
+  },
+  "uploadWarningMany": {
+    "message": "El sitio web puede leer y conservar estos $1 archivos."
+  },
+  "uploadLoadingDetail": {
+    "message": "Aquí aparecerán la lista de archivos y el destino."
+  },
+  "uploadExpiredTitle": {
+    "message": "La solicitud de subida ha caducado"
+  },
+  "uploadClose": {
+    "message": "Cerrar ventana"
+  },
+  "uploadDecisionFailed": {
+    "message": "No se pudo guardar la decisión. Cancela la subida o cierra esta ventana."
+  },
+  "uploadRecorded": {
+    "message": "Decisión guardada."
+  },
   "uploadTitle": {
     "message": "¿Permitir la subida de archivos?"
   },
@@ -111,7 +156,7 @@
     "message": "Ubicación del archivo"
   },
   "uploadExpiry": {
-    "message": "Esta solicitud caduca después de un minuto. Cerrar la ventana cancela la subida."
+    "message": "La solicitud caduca al cabo de un minuto. Cerrar esta ventana cancela la subida."
   },
   "uploadCancel": {
     "message": "Cancelar subida"
@@ -126,7 +171,7 @@
     "message": "Cargando solicitud de subida…"
   },
   "uploadExpired": {
-    "message": "Esta solicitud de subida ha caducado. Cierra esta ventana y vuelve a solicitar la subida."
+    "message": "Cierra esta ventana y pide al agente que vuelva a solicitar la subida."
   },
   "uploadPreview": {
     "message": "Vista previa de $1"
@@ -291,61 +336,61 @@
     "message": "Privacidad"
   },
   "closeGuide": {
-    "message": "Cerrar esta guía"
+    "message": "Cerrar guía"
   },
   "newRelease": {
     "message": "Novedades de esta versión"
   },
   "beforeAfter": {
-    "message": "Antes y después."
+    "message": "Comparar estados de la página"
   },
   "compareSnapshots": {
-    "message": "Compara instantáneas o píxeles de la página para ver exactamente qué cambió."
+    "message": "Ve qué ha cambiado tras una acción del agente."
   },
   "tabPurpose": {
-    "message": "Pestañas con propósito."
+    "message": "Revisar pestañas finalizadas"
   },
   "tabGroups": {
-    "message": "Los agentes pueden nombrar el grupo de pestañas de su sesión."
+    "message": "Encuentra las pestañas finalizadas en un grupo de revisión."
   },
   "moreContext": {
-    "message": "Más contexto de la página."
+    "message": "Leer más contexto de la página"
   },
   "contextDetails": {
-    "message": "Inspección limitada de marcos y detección experimental de WebMCP."
+    "message": "Obtén texto conciso y elementos de página con los que interactuar."
   },
   "clearerSetup": {
-    "message": "Configuración más clara."
+    "message": "Configuración y recuperación"
   },
   "setupDetails": {
-    "message": "Guía de conexión, diseño de panel más estable e instalación mejorada de herramientas."
+    "message": "Vuelve a conectar el puente o abre la guía de configuración."
   },
   "saferSessions": {
-    "message": "Sesiones más seguras."
+    "message": "Controles de sesión del navegador"
   },
   "saferDetails": {
-    "message": "Descargas delimitadas, comprobaciones de URL y limpieza de ajustes temporales del navegador."
+    "message": "Tus pestañas personales quedan fuera de la sesión del agente hasta que lo autorices."
   },
   "readNotes": {
-    "message": "Leer las notas de la versión"
+    "message": "Leer notas de la versión"
   },
   "connectAgent": {
     "message": "Conectar"
   },
   "runTerminal": {
-    "message": "Ejecuta esto en una terminal. La configuración conecta las herramientas compatibles detectadas y registra el host nativo del navegador."
+    "message": "Ejecuta la configuración en tu terminal"
   },
   "copyCommand": {
-    "message": "Copiar comando"
+    "message": "Copiar comando de configuración"
   },
   "reopenAgent": {
-    "message": "Después, vuelve a abrir tu agente de escritorio o reconecta MCP en el cliente de terminal."
+    "message": "Si usas un cliente de terminal, vuelve a conectar MCP para habilitar las herramientas del navegador."
   },
   "firefoxExtra": {
-    "message": "Firefox y LibreWolf necesitan un paso adicional al iniciarse"
+    "message": "Configuración de Firefox y LibreWolf"
   },
   "firefoxInstructions": {
-    "message": "Instrucciones de inicio de Firefox"
+    "message": "Abrir instrucciones de Firefox"
   },
   "openExtension": {
     "message": "Abre la extensión."
@@ -363,25 +408,25 @@
     "message": "Comprueba la conexión en Resumen y vuelve a tu agente."
   },
   "openPanel": {
-    "message": "Abrir panel de la extensión"
+    "message": "Abrir panel del navegador"
   },
   "showNotes": {
     "message": "Mostrar notas de la versión después de actualizar"
   },
   "welcomeUpdated": {
-    "message": "Tus herramientas de navegador, actualizadas."
+    "message": "OpenCode Browser se ha actualizado"
   },
   "welcomeIntro": {
-    "message": "Tu navegador y tu agente, conectados."
+    "message": "Conecta tu agente de programación"
   },
   "welcomeChanges": {
     "message": "Esto es lo nuevo y dónde encontrarlo."
   },
   "welcomeDescription": {
-    "message": "Busca en páginas, completa formularios y revisa tu trabajo en tu navegador habitual. Empieza con un comando de configuración."
+    "message": "Usa OpenCode Browser con el navegador que ya tienes abierto."
   },
   "welcomeFirefox": {
-    "message": "Los clics confiables, la escritura y los diálogos requieren Firefox Remote Agent. Actívalo en un puerto local y conecta el perfil de navegador correspondiente. El complemento por sí solo no ofrece este control."
+    "message": "Inicia Firefox con Remote Agent en un puerto de la interfaz de bucle local y conecta el perfil correspondiente. El complemento por sí solo no puede generar eventos de entrada de confianza."
   },
   "welcomeOverview": {
     "message": "Resumen comprueba el entorno local. En Perfiles puedes nombrar este navegador, por ejemplo, «trabajo» o «personal»."
@@ -399,7 +444,7 @@
     "message": "Comando de configuración copiado."
   },
   "welcomeCopyFailure": {
-    "message": "No se pudo copiar. Selecciona el comando de abajo y cópialo manualmente."
+    "message": "Selecciona el comando de configuración y cópialo manualmente."
   },
   "welcomeSaved": {
     "message": "Preferencia de actualización guardada."

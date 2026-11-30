@@ -97,6 +97,14 @@ try {
     throw Error("Consent UI did not become ready");
   };
   const denied = upload().then(() => null, error => error); let context = await confirmation();
+  fs.mkdirSync("reports/upload-review", { recursive: true });
+  for (const width of [320, 1000]) {
+    await backend.send("browsingContext.setViewport", { context, viewport: { width, height: 720 } });
+    assert.equal(await evaluate(context, "document.documentElement.scrollWidth > innerWidth"), false);
+    assert.equal(await evaluate(context, "document.activeElement.textContent"), "Cancel upload");
+    const shot = await backend.send("browsingContext.captureScreenshot", { context, origin: "document" });
+    fs.writeFileSync(`reports/upload-review/${browser}-${width}.png`, Buffer.from(shot.data, "base64"));
+  }
   await evaluate(context, "[...document.querySelectorAll('button')].find(e=>e.textContent==='Allow upload').click()");
   assert.equal(await evaluate(inputContext, "document.querySelector('#document').files.length"), 0);
   await trustedClick(context, "Cancel upload");

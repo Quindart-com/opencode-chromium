@@ -95,6 +95,51 @@
   "sourceGithub": {
     "message": "Código no GitHub"
   },
+  "welcomeFirefoxIntro": {
+    "message": "Execute a configuração no terminal e abra o agente novamente."
+  },
+  "welcomeReopenTitle": {
+    "message": "Abra o aplicativo do agente novamente"
+  },
+  "welcomeCheckTitle": {
+    "message": "Verifique a conexão com o navegador"
+  },
+  "welcomeCheckDetail": {
+    "message": "Tente abrir example.com. As capturas de tela só serão compartilhadas com sua permissão."
+  },
+  "welcomeBack": {
+    "message": "Voltar à configuração"
+  },
+  "welcomeBackDetail": {
+    "message": "Voltar ao guia de boas-vindas"
+  },
+  "welcomeVersion": {
+    "message": "Versão $1"
+  },
+  "uploadDestination": {
+    "message": "Destino"
+  },
+  "uploadWarningOne": {
+    "message": "O site pode ler e guardar este arquivo."
+  },
+  "uploadWarningMany": {
+    "message": "O site pode ler e guardar estes $1 arquivos."
+  },
+  "uploadLoadingDetail": {
+    "message": "A lista de arquivos e o destino aparecerão aqui."
+  },
+  "uploadExpiredTitle": {
+    "message": "A solicitação de envio expirou"
+  },
+  "uploadClose": {
+    "message": "Fechar janela"
+  },
+  "uploadDecisionFailed": {
+    "message": "Não foi possível salvar a decisão. Cancele o envio ou feche esta janela."
+  },
+  "uploadRecorded": {
+    "message": "Decisão salva."
+  },
   "uploadTitle": {
     "message": "Permitir o envio de arquivos?"
   },
@@ -111,7 +156,7 @@
     "message": "Local do arquivo"
   },
   "uploadExpiry": {
-    "message": "Esta solicitação expira após um minuto. Fechar a janela cancela o envio."
+    "message": "A solicitação expira após um minuto. Fechar esta janela cancela o envio."
   },
   "uploadCancel": {
     "message": "Cancelar envio"
@@ -126,7 +171,7 @@
     "message": "Carregando solicitação de envio…"
   },
   "uploadExpired": {
-    "message": "Esta solicitação expirou. Feche esta janela e solicite o envio novamente."
+    "message": "Feche esta janela e peça ao agente que solicite o envio novamente."
   },
   "uploadPreview": {
     "message": "Prévia de $1"
@@ -291,61 +336,61 @@
     "message": "Privacidade"
   },
   "closeGuide": {
-    "message": "Fechar este guia"
+    "message": "Fechar guia"
   },
   "newRelease": {
     "message": "Novidades desta versão"
   },
   "beforeAfter": {
-    "message": "Antes e depois."
+    "message": "Comparar estados da página"
   },
   "compareSnapshots": {
-    "message": "Compare instantâneos ou pixels da página para ver exatamente o que mudou."
+    "message": "Veja o que mudou após uma ação do agente."
   },
   "tabPurpose": {
-    "message": "Abas com propósito."
+    "message": "Revisar abas concluídas"
   },
   "tabGroups": {
-    "message": "Agentes podem nomear o grupo de abas da sessão."
+    "message": "Encontre as abas concluídas em um grupo de revisão."
   },
   "moreContext": {
-    "message": "Mais contexto da página."
+    "message": "Ler mais contexto da página"
   },
   "contextDetails": {
-    "message": "Inspeção limitada de quadros e descoberta experimental de WebMCP."
+    "message": "Receba texto compacto e elementos interativos da página."
   },
   "clearerSetup": {
-    "message": "Configuração mais clara."
+    "message": "Configuração e recuperação"
   },
   "setupDetails": {
-    "message": "Orientações de conexão, painel mais estável e instalação aprimorada das ferramentas."
+    "message": "Reconecte a ponte ou abra o guia de configuração."
   },
   "saferSessions": {
-    "message": "Sessões mais seguras."
+    "message": "Controles de sessão do navegador"
   },
   "saferDetails": {
-    "message": "Downloads delimitados, verificações de URL e limpeza de alterações temporárias do navegador."
+    "message": "Suas abas pessoais ficam fora da sessão do agente até você autorizar."
   },
   "readNotes": {
-    "message": "Ler as notas da versão"
+    "message": "Ler notas da versão"
   },
   "connectAgent": {
     "message": "Conectar"
   },
   "runTerminal": {
-    "message": "Execute este comando em um terminal. A configuração conecta as ferramentas compatíveis encontradas e registra o host nativo do navegador."
+    "message": "Execute a configuração no terminal"
   },
   "copyCommand": {
-    "message": "Copiar comando"
+    "message": "Copiar comando de configuração"
   },
   "reopenAgent": {
-    "message": "Depois, reabra o agente de desktop ou reconecte o MCP no cliente de terminal."
+    "message": "Em um cliente de terminal, reconecte o MCP para acessar as ferramentas do navegador."
   },
   "firefoxExtra": {
-    "message": "Firefox e LibreWolf precisam de uma etapa adicional ao iniciar"
+    "message": "Configuração do Firefox e do LibreWolf"
   },
   "firefoxInstructions": {
-    "message": "Instruções de inicialização do Firefox"
+    "message": "Abrir instruções do Firefox"
   },
   "openExtension": {
     "message": "Abra a extensão."
@@ -363,25 +408,25 @@
     "message": "Verifique a conexão em Visão geral e volte ao agente."
   },
   "openPanel": {
-    "message": "Abrir painel da extensão"
+    "message": "Abrir painel do navegador"
   },
   "showNotes": {
     "message": "Mostrar notas da versão após atualizações"
   },
   "welcomeUpdated": {
-    "message": "Suas ferramentas de navegador foram atualizadas."
+    "message": "OpenCode Browser atualizado"
   },
   "welcomeIntro": {
-    "message": "Seu navegador e seu agente conectados."
+    "message": "Conecte seu agente de programação"
   },
   "welcomeChanges": {
     "message": "Veja as novidades e onde encontrá-las."
   },
   "welcomeDescription": {
-    "message": "Pesquise páginas, preencha formulários e confira seu trabalho no navegador que você já usa. Comece com um comando de configuração."
+    "message": "Use o OpenCode Browser com o navegador que já está aberto."
   },
   "welcomeFirefox": {
-    "message": "Cliques confiáveis, digitação e diálogos exigem o Firefox Remote Agent. Ative-o em uma porta local e conecte o perfil de navegador correspondente. O complemento sozinho não oferece esse controle."
+    "message": "Inicie o Firefox com o Remote Agent em uma porta de loopback e conecte o perfil correspondente. A extensão sozinha não consegue gerar eventos de entrada confiáveis."
   },
   "welcomeOverview": {
     "message": "Visão geral verifica o ambiente local. Em Perfis, você pode nomear este navegador, por exemplo, “trabalho” ou “pessoal”."
@@ -399,7 +444,7 @@
     "message": "Comando de configuração copiado."
   },
   "welcomeCopyFailure": {
-    "message": "Não foi possível copiar. Selecione o comando abaixo e copie manualmente."
+    "message": "Selecione o comando de configuração e copie-o manualmente."
   },
   "welcomeSaved": {
     "message": "Preferência de atualização salva."

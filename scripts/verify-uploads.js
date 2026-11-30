@@ -8,6 +8,7 @@ import { createUploadFiles } from "../native-host/src/uploads.ts";
 import { createUploadConsent } from "../extension-src/entrypoints/background/upload-consent.ts";
 import { guardedCdp, uploadTargetUrl } from "../extension-src/entrypoints/background/upload-gate.ts";
 import { createDebuggerAttacher } from "../extension-src/entrypoints/background/debugger-attach.ts";
+import { verifyUploadStates } from "./verify-upload-states.js";
 
 // Isolated browser, local website, real CDP and native file snapshots. No personal profile.
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "upload-verification-"));
@@ -43,7 +44,7 @@ const server = http.createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 origin = `http://127.0.0.1:${server.address().port}`;
 try {
-  browser = await chromium.launch({ headless: true, channel: process.env.OPENCODE_TEST_BROWSER_CHANNEL || undefined });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE || undefined, channel: process.env.OPENCODE_TEST_BROWSER_CHANNEL || undefined });
   const context = await browser.newContext({ viewport: { width: 500, height: 560 } });
   const website = await context.newPage();
   await website.goto(`${origin}/website`);
@@ -101,7 +102,8 @@ try {
   await approved;
   assert.equal(await website.locator("#document").evaluate(input => input.files[0].name), "private-document.txt");
   assert.equal(await website.locator("#document").evaluate(input => input.files[0].text()), "approved fixture contents", "files remain readable when the website submits later");
-  console.log("Upload browser checks passed: picker interception, cancel, trusted approval, preserved file content.");
+  await verifyUploadStates(context, origin);
+  console.log("Upload browser checks passed: native file consent, preview and path disclosure, keyboard decisions, saving, expiry and recovery in six locales at three widths.");
 } finally {
   await browser?.close(); await new Promise(resolve => server.close(resolve));
   fs.rmSync(fixture, { recursive: true, force: true });

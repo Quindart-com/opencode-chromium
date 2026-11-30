@@ -63,7 +63,8 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
     if (["GET_UPLOAD_SETTINGS", "SET_UPLOAD_SETTINGS", "GET_UPLOAD_REQUEST", "RESOLVE_UPLOAD_REQUEST"].includes(message?.type)) {
         const upload = uploadMessageSchema.safeParse(message);
         if (!upload.success) { sendResponse({ error: "Invalid upload request" }); return false; }
-        uploadConsent.message(upload.data, sender).then((result: unknown) => sendResponse({ result })).catch((error: unknown) => sendResponse({ error: errorMessage(error) }));
+        uploadConsent.message(upload.data, sender).then((result: unknown) => sendResponse({ result })).catch((error: unknown) =>
+            sendResponse({ error: errorMessage(error), code: error instanceof Error && "code" in error ? error.code : undefined }));
         return true;
     }
     if (message?.type === "SNOOZE_VERSION_NOTICE") {

@@ -95,6 +95,51 @@
   "sourceGithub": {
     "message": "Source on GitHub"
   },
+  "welcomeFirefoxIntro": {
+    "message": "Run setup in your terminal, then reopen the agent."
+  },
+  "welcomeReopenTitle": {
+    "message": "Reopen your agent app"
+  },
+  "welcomeCheckTitle": {
+    "message": "Check the browser connection"
+  },
+  "welcomeCheckDetail": {
+    "message": "Try opening example.com. Screenshot sharing stays off until you allow it."
+  },
+  "welcomeBack": {
+    "message": "Back to setup"
+  },
+  "welcomeBackDetail": {
+    "message": "Back to the main welcome guide"
+  },
+  "welcomeVersion": {
+    "message": "Version $1"
+  },
+  "uploadDestination": {
+    "message": "Destination"
+  },
+  "uploadWarningOne": {
+    "message": "The website can read and keep this file."
+  },
+  "uploadWarningMany": {
+    "message": "The website can read and keep these $1 files."
+  },
+  "uploadLoadingDetail": {
+    "message": "The file list and destination will appear here."
+  },
+  "uploadExpiredTitle": {
+    "message": "Upload request expired"
+  },
+  "uploadClose": {
+    "message": "Close window"
+  },
+  "uploadDecisionFailed": {
+    "message": "Couldn’t save the decision. Cancel the upload or close this window."
+  },
+  "uploadRecorded": {
+    "message": "Decision saved."
+  },
   "uploadTitle": {
     "message": "Allow file upload?"
   },
@@ -111,7 +156,7 @@
     "message": "File location"
   },
   "uploadExpiry": {
-    "message": "This request expires after one minute. Closing the window cancels the upload."
+    "message": "Expires after one minute. Closing this window cancels the upload."
   },
   "uploadCancel": {
     "message": "Cancel upload"
@@ -126,7 +171,7 @@
     "message": "Loading upload request…"
   },
   "uploadExpired": {
-    "message": "This upload request has expired. Close this window and request the upload again."
+    "message": "Close this window and ask the agent to request the upload again."
   },
   "uploadPreview": {
     "message": "Preview of $1"
@@ -291,61 +336,61 @@
     "message": "Privacy"
   },
   "closeGuide": {
-    "message": "Close this guide"
+    "message": "Close guide"
   },
   "newRelease": {
     "message": "New in this release"
   },
   "beforeAfter": {
-    "message": "Before and after."
+    "message": "Compare page states"
   },
   "compareSnapshots": {
-    "message": "Compare page snapshots or pixels to see exactly what changed."
+    "message": "See what changed after an agent action."
   },
   "tabPurpose": {
-    "message": "Tabs with a purpose."
+    "message": "Review completed tabs"
   },
   "tabGroups": {
-    "message": "Agents can name their session’s tab group."
+    "message": "Find finished tabs in a review group."
   },
   "moreContext": {
-    "message": "More page context."
+    "message": "Read more page context"
   },
   "contextDetails": {
-    "message": "Bounded frame inspection and experimental WebMCP discovery."
+    "message": "Get compact text and actionable page targets."
   },
   "clearerSetup": {
-    "message": "Clearer setup."
+    "message": "Setup and recovery"
   },
   "setupDetails": {
-    "message": "Connection guidance, a steadier panel layout and improved harness installation."
+    "message": "Reconnect the bridge or open the setup guide."
   },
   "saferSessions": {
-    "message": "Safer sessions."
+    "message": "Browser session controls"
   },
   "saferDetails": {
-    "message": "Scoped downloads, URL policy checks and cleanup of browser overrides."
+    "message": "Your personal tabs stay outside an agent session until approved."
   },
   "readNotes": {
-    "message": "Read the release notes"
+    "message": "Read release notes"
   },
   "connectAgent": {
     "message": "Connect"
   },
   "runTerminal": {
-    "message": "Run this in a terminal. Setup connects the supported harnesses it finds and registers the browser’s native host."
+    "message": "Run setup in your terminal"
   },
   "copyCommand": {
-    "message": "Copy command"
+    "message": "Copy setup command"
   },
   "reopenAgent": {
-    "message": "Then reopen your desktop agent, or reconnect MCP in your terminal client."
+    "message": "In a terminal client, reconnect MCP so the browser tools are available."
   },
   "firefoxExtra": {
-    "message": "Firefox and LibreWolf need one extra launch step"
+    "message": "Firefox and LibreWolf setup"
   },
   "firefoxInstructions": {
-    "message": "Firefox launch instructions"
+    "message": "Open Firefox instructions"
   },
   "openExtension": {
     "message": "Open the extension."
@@ -363,25 +408,25 @@
     "message": "Check the connection in Overview, then return to your agent."
   },
   "openPanel": {
-    "message": "Open extension panel"
+    "message": "Open browser panel"
   },
   "showNotes": {
     "message": "Show release notes after updates"
   },
   "welcomeUpdated": {
-    "message": "Your browser tools, updated."
+    "message": "OpenCode Browser updated"
   },
   "welcomeIntro": {
-    "message": "Your browser. Your agent. Connected."
+    "message": "Connect your coding agent"
   },
   "welcomeChanges": {
     "message": "Here’s what’s new, and where to find it."
   },
   "welcomeDescription": {
-    "message": "Search pages, complete forms and check your work in the browser you already use. Start with one setup command."
+    "message": "Use OpenCode Browser with the browser you already have open."
   },
   "welcomeFirefox": {
-    "message": "Trusted clicks, typing and dialogs require Firefox’s Remote Agent. Enable it on a loopback port, then connect the matching browser profile. The add-on alone cannot provide this control."
+    "message": "Launch Firefox with its Remote Agent on a loopback port, then connect the matching browser profile. The add-on alone cannot provide trusted input."
   },
   "welcomeOverview": {
     "message": "Overview checks the local runtime. Profiles lets you name this browser, such as “work” or “personal.”"
@@ -399,7 +444,7 @@
     "message": "Setup command copied."
   },
   "welcomeCopyFailure": {
-    "message": "Could not copy. Select the command below and copy it manually."
+    "message": "Select the setup command and copy it manually."
   },
   "welcomeSaved": {
     "message": "Update preference saved."
