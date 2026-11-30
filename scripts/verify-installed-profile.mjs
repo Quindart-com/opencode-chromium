@@ -173,7 +173,7 @@ async function exercise(profile, round, expectedServer, rollback) {
     } else {
       const read = await call("search_visible", "browser_observe", { tabId, mode: "search", query: plan.entity, searchStrategy: "lexical", detail: "full", maxChars: 20000 });
       candidates = (read.result?.results ?? []).filter(item => item.interactive && item.node_id).map(item => ({
-        target: { nodeId: item.node_id }, role: item.role, label: item.label ?? item.name ?? item.text,
+        target: { nodeId: item.node_id }, role: item.role ?? item.kind, label: item.label ?? item.name ?? item.text, disabled: item.disabled,
       }));
     }
     const steps = chooseActions(plan, candidates);

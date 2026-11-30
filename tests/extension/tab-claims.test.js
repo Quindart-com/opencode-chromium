@@ -108,6 +108,26 @@ const runClaim = (agent, tabId, args = {}) => agent.call("browser_run", {
 });
 const resume = (agent, proposal, args = {}, context) => agent.call("browser_run", { approvalToken: proposal.approvalToken, ...args }, context);
 
+test("a 2.0.5 extension leaves existing tabs untouched when target-bound approval is unavailable", async () => {
+  const browser = extension();
+  const methods = [];
+  const agent = agentFor({ ...browser, async rpc(method, params) {
+    methods.push(method);
+    if (method === "prepareTabClaim") throw Object.assign(new Error("Method not found"), { code: -32601 });
+    return browser.rpc(method, params);
+  } });
+  try {
+    for (const result of [await propose(agent, 2), await runClaim(agent, 2)]) {
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, "TAB_CLAIM_EXTENSION_UPDATE_REQUIRED");
+      assert.equal(result.approvalToken, undefined);
+    }
+    assert.equal(methods.includes("claimUserTab"), false);
+    assert.equal(browser.findTabOwner(2), null);
+    assert.deepEqual(agent.actions, []);
+  } finally { await agent.close(); }
+});
+
 test("public discovery and both claims share eligibility for ungrouped, personal, review, owned and restricted tabs", async () => {
   const browser = extension(), agent = agentFor(browser);
   browser.sessionState("stale").tabIds.add(4);

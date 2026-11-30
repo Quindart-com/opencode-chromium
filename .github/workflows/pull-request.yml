@@ -38,6 +38,7 @@ jobs:
         timeout-minutes: 5
       - run: node scripts/verify-browser-reliability.js
         timeout-minutes: 5
+      - run: node scripts/check-pattern-browser.mjs
       - run: node scripts/verify-tab-lifecycle.js
         timeout-minutes: 3
       - name: Verify seeded Chromium actions
@@ -82,16 +83,25 @@ jobs:
       - run: node scripts/verify-firefox.js
       - run: node scripts/verify-firefox-extension.js
       - run: node scripts/verify-firefox-extension.js --claims-only
+      - run: node scripts/verify-firefox-extension.js --popup-only
+      - run: node scripts/verify-firefox-extension.js --patterns
       - run: node scripts/verify-firefox-uploads.js
       - run: node scripts/verify-firefox-uploads.js --frames
+      - name: Verify the signed 2.0.5 add-on on Firefox
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/store-2.0.5.xpi"
+          curl --fail --location --retry 3 --max-time 60 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$archive"
+          echo "09400523c9463f7a2d6299b93d4e9b0ff4371d01689eb1109524de8ec9495ba2  $archive" | sha256sum --check
+          OPENCODE_FIREFOX_TEST_SIGNED_XPI="$archive" node scripts/verify-firefox-extension.js --read-only
       - name: Verify Zen 1.24.2b on Wayland with the signed 2.0.5 add-on
         shell: bash
         run: |
           set -euo pipefail
           testdir=$(mktemp -d)
           curl --fail --location --retry 3 --max-time 180 https://github.com/zen-browser/desktop/releases/download/1.24.2b/zen.linux-x86_64.tar.xz -o "$testdir/zen.tar.xz"
-          curl --fail --location --retry 3 --max-time 60 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$testdir/store.xpi"
-          (cd "$testdir" && echo 'bcf7e43160ecfe5f29953ed2a984e7a8028a58f2ec0e3114d36bb904d5f5ce80  zen.tar.xz' | sha256sum --check && echo '09400523c9463f7a2d6299b93d4e9b0ff4371d01689eb1109524de8ec9495ba2  store.xpi' | sha256sum --check)
+          (cd "$testdir" && echo 'bcf7e43160ecfe5f29953ed2a984e7a8028a58f2ec0e3114d36bb904d5f5ce80  zen.tar.xz' | sha256sum --check)
           tar -xf "$testdir/zen.tar.xz" -C "$testdir"
           export OPENCODE_BROWSER_ZEN_EXECUTABLE="$testdir/zen/zen"
           unset OPENCODE_FIREFOX_TEST_EXECUTABLE
@@ -106,7 +116,7 @@ jobs:
           for i in {1..50}; do [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break; sleep .1; done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
           node scripts/verify-firefox-extension.js --zen --wayland --read-only
-          OPENCODE_FIREFOX_TEST_SIGNED_XPI="$testdir/store.xpi" node scripts/verify-firefox-extension.js --zen --wayland --read-only
+          OPENCODE_FIREFOX_TEST_SIGNED_XPI="$RUNNER_TEMP/store-2.0.5.xpi" node scripts/verify-firefox-extension.js --zen --wayland --read-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
