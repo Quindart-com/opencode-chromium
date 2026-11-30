@@ -15,10 +15,15 @@ test("Firefox setup verifies the registered browser and health distinguishes rea
     const registration = { profileId: "fixture", ipcPath: "fixture", browserName: "Chrome" };
     fs.writeFileSync(path.join(root, "fixture.json"), JSON.stringify(registration));
     await expect(runFirefoxCommand(["configure", "--profile", "fixture", "--port", "9223"])).rejects.toThrow("not registered");
-    registration.browserName = "LibreWolf"; fs.writeFileSync(path.join(root, "fixture.json"), JSON.stringify(registration));
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const args = ["configure", "--profile", "fixture", "--port", String(server.address().port)];
-    await runFirefoxCommand([...args, "--dry-run"]);
+    for (const browserName of ["LibreWolf", "Waterfox", "Zen Browser"]) {
+      fs.writeFileSync(path.join(root, "fixture.json"), JSON.stringify({ ...registration, browserName }));
+      await runFirefoxCommand([...args, "--dry-run"]);
+    }
+    fs.writeFileSync(path.join(root, "fixture.json"), JSON.stringify({ ...registration, browserName: "Firefox", extensionId: "other-extension" }));
+    await expect(runFirefoxCommand(args)).rejects.toThrow("not registered");
+    fs.writeFileSync(path.join(root, "fixture.json"), JSON.stringify({ ...registration, browserName: "Fork", extensionId: "opencode-browser-plugin@quindart.com" }));
     expect((await firefoxHealth("fixture")).configured).toBe(false);
     await runFirefoxCommand(args);
     const health = await firefoxHealth("fixture"); expect(health.reachable).toBe(true); expect(health.identityVerified).toBe(false);

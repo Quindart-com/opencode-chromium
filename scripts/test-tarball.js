@@ -3,31 +3,48 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { npmCliFile, npmNode } from "../dist/control/npm-client.js";
+import { validVersion, compareVersions } from "../dist/shared/semver.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const tarballName = `${packageJson.name.replace(/^@/, "").replaceAll("/", "-")}-${packageJson.version}.tgz`;
-const tarball = process.argv[2] ?? path.join(root, tarballName);
+const tarball = path.resolve(process.argv[2] ?? path.join(root, tarballName));
 if (!fs.existsSync(tarball)) throw new Error(`Tarball not found: ${tarball}`);
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-chromium-package-"));
 try {
-  // GNU tar reads a Windows drive letter as a remote host ("Cannot connect to
-  // C:"), so the archive is named relative to its own directory and extracted
-  // from there. The relative path works the same way on every platform.
-  execFileSync("tar", ["-xzf", path.basename(tarball), "-C", temp], { cwd: path.dirname(tarball), stdio: "inherit" });
-  const packageRoot = path.join(temp, "package");
+  fs.writeFileSync(path.join(temp, "package.json"), JSON.stringify({ name: "release-consumer", private: true, type: "module" }));
+  const npm = (args, stdio) => execFileSync(npmNode(), [npmCliFile(), ...args], { cwd: temp, encoding: "utf8", windowsHide: true, stdio });
+  const entries = execFileSync("tar", ["-tzf", path.basename(tarball)], { cwd: path.dirname(tarball), encoding: "utf8" }).split(/\r?\n/);
+  for (const dir of ["src", "native-host/src", "scripts", "reports", "node_modules"]) {
+    if (entries.some(entry => entry === `package/${dir}` || entry.startsWith(`package/${dir}/`))) throw new Error(`Tarball contains excluded directory: ${dir}`);
+  }
+  npm(["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=true", tarball], "inherit");
+  const packageRoot = path.join(temp, "node_modules", packageJson.name);
+  const lock = JSON.parse(fs.readFileSync(path.join(temp, "package-lock.json"), "utf8"));
+  const integrity = "sha512-" + createHash("sha512").update(fs.readFileSync(tarball)).digest("base64");
+  if (lock.packages[`node_modules/${packageJson.name}`]?.integrity !== integrity) throw new Error("Installed package integrity mismatch");
+  npm(["ls", "zod", "--all", "--omit=dev"], "inherit");
+  const zod = Object.entries(lock.packages)
+    .filter(([key]) => /(?:^|\/)node_modules\/zod$/.test(key))
+    .map(([location, { version }]) => ({ location, version }));
+  if (!zod.length || zod.some(({ version }) => !validVersion(version) || version.includes("-") || compareVersions(version, "4.6.6") < 0)) {
+    throw new Error(`Consumer tree contains missing, affected, or unverified Zod: ${JSON.stringify(zod)}`);
+  }
   for (const relative of ["dist/core/index.js", "dist/adapters/mcp/server.js", "dist/adapters/opencode/index.js", "dist/cli/index.js"]) {
     if (!fs.existsSync(path.join(packageRoot, relative))) throw new Error(`Tarball is missing ${relative}`);
-  }
-  for (const relative of ["src", "native-host/src", "scripts", "reports", "node_modules"]) {
-    if (fs.existsSync(path.join(packageRoot, relative))) throw new Error(`Tarball contains excluded source/local directory: ${relative}`);
   }
   for (const relative of ["native-host/dist/runtime.js", "extension/manifest.json", "extension-firefox/manifest.json", "skills/opencode-browser-plugin/SKILL.md", "dist/adapters/sdk/index.d.ts", ".codex-plugin/plugin.json", ".mcp.json", ".agents/plugins/marketplace.json", "assets/logo.svg"]) {
     if (!fs.existsSync(path.join(packageRoot, relative))) throw new Error(`Tarball is missing ${relative}`);
   }
-  execFileSync("bun", ["install", "--production", "--ignore-scripts"], { cwd: packageRoot, stdio: "pipe", windowsHide: true });
+  const extensions = Object.fromEntries(["extension", "extension-firefox"].map(directory => {
+    const { version } = JSON.parse(fs.readFileSync(path.join(packageRoot, directory, "manifest.json"), "utf8"));
+    if (version !== packageJson.version) throw new Error(`${directory} version mismatch: ${version}`);
+    return [directory, version];
+  }));
   const version = execFileSync("node", ["dist/cli/index.js", "version"], { cwd: packageRoot, encoding: "utf8", timeout: 15000, windowsHide: true });
   if (JSON.parse(version).version !== packageJson.version) throw new Error("Installed CLI version mismatch");
   const codexHome = path.join(temp, "codex"), config = path.join(codexHome, "config.toml"), runtime = path.join(temp, "runtime");
@@ -49,7 +66,7 @@ try {
     throw new Error("Installed verify did not confirm the OpenCode tool catalog");
   }
   execFileSync("node", ["--input-type=module", "-e", "await import('opencode-chromium/sdk'); await import('opencode-chromium/core'); await import('opencode-chromium/browser');"], { cwd: packageRoot, stdio: "pipe", timeout: 15000, windowsHide: true });
-  const consumer = path.join(packageRoot, "consumer.ts");
+  const consumer = path.join(temp, "consumer.ts");
   fs.writeFileSync(consumer, [
     'import { createBrowserAgent } from "opencode-chromium/sdk";',
     'import { createAgentBrowserRuntime } from "opencode-chromium/core";',
@@ -67,7 +84,7 @@ try {
     'runtime.run({ steps: [{ action: "unknown-action" }] });',
   ].join("\n"));
   execFileSync("node", [path.join(root, "node_modules/typescript/lib/tsc.js"), "--noEmit", "--strict", "--skipLibCheck", "--module", "NodeNext", "--moduleResolution", "NodeNext", "--target", "ES2022", "--types", "node", "--typeRoots", path.join(root, "node_modules/@types"), consumer], { cwd: packageRoot, stdio: "pipe", timeout: 30000, windowsHide: true });
-  console.log(JSON.stringify({ ok: true, tarball, packageRoot, types: "consumer passed" }, null, 2));
+  console.log(JSON.stringify({ ok: true, tarball: path.basename(tarball), integrity, extensions, zod, types: "consumer passed" }, null, 2));
 } finally {
   if (path.dirname(path.resolve(temp)) !== path.resolve(os.tmpdir())) throw new Error("Package test cleanup escaped its temporary directory");
   fs.rmSync(temp, { recursive: true, force: true });

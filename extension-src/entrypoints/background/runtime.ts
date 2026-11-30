@@ -429,7 +429,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (changeInfo.status === "loading" || typeof changeInfo.url === "string")
         cursorInjectedTabs.delete(tabId);
 });
-popupRuntime = createPopupRuntime({ rpc, hostStatus, updateVersionBadge, connectionIdle, errorMessage, storageSet, VERSION_REMINDER_KEY, profileMetadata, publicProfile, setProfileLabel, sanitizeSemanticForPopup, uploadConsent, cursorArrivalWaiters, cursorWaiterKey, currentCursorStates });
+popupRuntime = createPopupRuntime({ rpc, IS_FIREFOX, hostStatus, updateVersionBadge, connectionIdle, errorMessage, storageSet, VERSION_REMINDER_KEY, profileMetadata, publicProfile, setProfileLabel, sanitizeSemanticForPopup, uploadConsent, cursorArrivalWaiters, cursorWaiterKey, currentCursorStates });
 function createAlarms() {
     chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });
     chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 1 });

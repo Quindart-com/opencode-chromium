@@ -3,7 +3,7 @@ import type { BrowserContext } from "../../core/tool-definition.ts";
 import { record } from "../../shared/values.ts";
 import { parseKeyPress } from "../keyboard.ts";
 import { pageStateExpression } from "../operations/page-state.ts";
-import { LADYBIRD_PROFILE,readLadybirdConfig } from "./config.ts";
+import { LADYBIRD_LABEL,LADYBIRD_PROFILE,readLadybirdConfig } from "./config.ts";
 import { ladybirdNodeId,observeLadybird,renderLadybirdView,searchLadybird } from "./observation.ts";
 import { elementId,elementValue,LadybirdSession,publicLadybirdTab,staleLadybirdRef,type LadybirdTab } from "./session.ts";
 
@@ -180,8 +180,17 @@ async function tabOperation(session: LadybirdSession, tab: LadybirdTab, name: st
 }
 
 export class LadybirdBackend {
+  #memory?: Promise<ReturnType<typeof import("../../memory/local-store.ts").openProfileMemory>>;
   readonly #sessions = new Map<string, { controller: LadybirdSession; starting: Promise<void>; timer?: ReturnType<typeof setTimeout>; pending: number }>();
   #nextId = 0;
+
+  async requestMemory(method: string, params: Record<string, unknown>) {
+    if (method === "memory.beginReadPattern") return null;
+    this.#memory ??= import("../../memory/local-store.ts").then(({ openProfileMemory }) =>
+      openProfileMemory({ profileId: LADYBIRD_PROFILE, browserName: "Ladybird", profileLabel: readLadybirdConfig()?.profileLabel ?? LADYBIRD_LABEL })
+    ).catch(error => { this.#memory = undefined; throw error; });
+    return (await this.#memory).request(method, params);
+  }
 
   async execute(sessionId: string, name: string, args: Record<string, unknown>, context: BrowserContext) {
     assertLadybirdPolicy(context);
@@ -251,8 +260,11 @@ export class LadybirdBackend {
   }
 
   async close() {
+    const memory = this.#memory;
+    this.#memory = undefined;
     const entries = [...this.#sessions.values()];
     this.#sessions.clear();
-    await Promise.all(entries.map(({ controller, timer }) => { clearTimeout(timer); return controller.close(); }));
+    try { await Promise.all(entries.map(({ controller, timer }) => { clearTimeout(timer); return controller.close(); })); }
+    finally { if (memory) (await memory.catch(() => null))?.close(); }
   }
 }

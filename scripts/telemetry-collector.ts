@@ -1,7 +1,13 @@
 import http from "node:http";
 import { createTelemetryCollector } from "../src/telemetry/collector.ts";
 
-const handle = createTelemetryCollector({ measurementId: process.env.GA4_MEASUREMENT_ID ?? "", apiSecret: process.env.GA4_API_SECRET ?? "" });
+const releases = process.env.COLLECTOR_RELEASES;
+const handle = createTelemetryCollector({
+  measurementId: process.env.GA4_MEASUREMENT_ID ?? "",
+  apiSecret: process.env.GA4_API_SECRET ?? "",
+  discard: process.env.COLLECTOR_DISCARD === "1",
+  releases: releases === undefined ? undefined : new Set(releases.split(",").map(value => value.trim()).filter(Boolean)),
+});
 const server = http.createServer(async (incoming, outgoing) => {
   try {
     let size = 0;

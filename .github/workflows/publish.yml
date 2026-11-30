@@ -46,6 +46,9 @@ jobs:
     if: needs.release-metadata.outputs.should_release == 'true'
     needs: release-metadata
     runs-on: ubuntu-latest
+    outputs:
+      chrome_sha256: ${{ steps.archives.outputs.chrome_sha256 }}
+      firefox_sha256: ${{ steps.archives.outputs.firefox_sha256 }}
     environment:
       name: npm-production
       url: https://www.npmjs.com/package/opencode-chromium
@@ -87,17 +90,41 @@ jobs:
         run: bun run check:tag -- "$RELEASE_TAG"
 
       - name: Build release
-        run: bun run build && bun run build:extension && bun run build:extension:firefox
+        run: |
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          bun run build && bun run build:extension && bun run build:extension:firefox
 
       - name: Re-run release checks
         run: bun run check
 
       - name: Build and test release tarball
+        id: archives
+        env:
+          VERSION: ${{ needs.release-metadata.outputs.version }}
         run: |
+          name="opencode-chromium-$VERSION"
+          tarball="$name.tgz"
           bun run pack
-          python3 scripts/check-public-artifacts.py --git ./*.tgz
-          bun run test:tarball
+          bun scripts/build-extension-zip.js
+          bun scripts/build-extension-zip.js --firefox
+          python3 scripts/check-public-artifacts.py --git "$tarball" "dist-extension/$name-chrome.zip" "dist-extension/$name-firefox.zip"
+          bun scripts/test-tarball.js "$tarball"
           bun run check:release
+          integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+          echo "INTEGRITY=$integrity" >> "$GITHUB_ENV"
+          {
+            echo "Commit \`$GITHUB_SHA\`"
+            echo
+            echo "npm \`$integrity\`"
+            echo
+            for browser in chrome firefox; do
+              archive="dist-extension/$name-$browser.zip"
+              digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
+              echo "${browser}_sha256=$digest" >> "$GITHUB_OUTPUT"
+              echo "- \`$archive\` SHA-256 \`$digest\`"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Skip when version already published
         shell: bash
@@ -114,7 +141,20 @@ jobs:
 
       - name: Publish with npm Trusted Publishing
         if: env.ALREADY_PUBLISHED != 'true'
-        run: npm publish --access public --ignore-scripts
+        run: npm publish "./$TARBALL" --access public --ignore-scripts
+
+      - name: Verify public npm artifact integrity
+        env:
+          VERSION: ${{ needs.release-metadata.outputs.version }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            actual=$(npm view "opencode-chromium@$VERSION" dist.integrity || true)
+            if [[ "$actual" == "$INTEGRITY" ]]; then exit 0; fi
+            if [[ -n "$actual" ]]; then break; fi
+            sleep 5
+          done
+          echo "Public npm integrity did not match the scanned and installed tarball." >&2
+          exit 1
 
   github-release:
     name: Create GitHub release
@@ -146,6 +186,7 @@ jobs:
     uses: ./.github/workflows/webstore.yml
     with:
       dry_run: false
+      archive_sha256: ${{ needs.publish.outputs.chrome_sha256 }}
     secrets: inherit
 
   firefox-release:
@@ -155,4 +196,5 @@ jobs:
     uses: ./.github/workflows/firefox.yml
     with:
       dry_run: false
+      archive_sha256: ${{ needs.publish.outputs.firefox_sha256 }}
     secrets: inherit

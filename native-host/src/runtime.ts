@@ -14,7 +14,6 @@ import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegi
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { record } from "../../src/shared/values.ts";
 import { handleDecisionHostMethod } from "./decisions/index.ts";
-import { selectRecipe } from "./decisions/recipes.ts";
 import { decisionSearch } from "./decisions/search.ts";
 import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
@@ -22,7 +21,7 @@ import { createFirefoxHost } from "./firefox/backend.ts";
 import { memoryCommandSchema } from "./memory/commands.ts";
 import { EmbedQueue,MemoryStore,embeddingEnabled } from "./memory/index.ts";
 import { PatternSharing } from "./memory/pattern-sharing.ts";
-import { candidateRecipes } from "./memory/recipe-candidates.ts";
+import { sessionMemoryCommand } from "./memory/session-commands.ts";
 import { configureNetworkFamilyFallback } from "./network-policy.ts";
 import type { RelayState } from "./rpc-relay.ts";
 import { RpcRelay } from "./rpc-relay.ts";
@@ -117,6 +116,11 @@ const relay: RpcRelay = new RpcRelay({
   canDisconnect: () => !participants(runtimeDirectory()).some(row => participantActive(row) && participantBusy(row)),
   connectionDetails: () => ({}),
   localHandler: async (method, params): Promise<unknown> => {
+    if (method === "repositoryStar.status" || method === "repositoryStar.add") {
+      const { createRepositoryStar } = await import("./repository-star.ts");
+      const star = createRepositoryStar();
+      return method === "repositoryStar.status" ? star.status() : star.add(params.account);
+    }
     if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns"].includes(method)) {
       if(!activeProfileId) throw Error("No active browser profile");
       const {configureSite,configuredRegistryOrigin,siteEnabled}=await import("../../src/site-registry/client.ts");
@@ -145,8 +149,6 @@ const relay: RpcRelay = new RpcRelay({
       const idle = await relay.requestExtension("runtime.canReconnect", {}, 1500).catch(() => null);
       return { ...relay.activity(), extensionIdle: record(idle).idle === true, nativeHostVersion };
     }
-    if (method === "memory.selectRecipe" && memoryStore) return await selectRecipe(params?.intent,
-      () => memoryStore ? candidateRecipes(memoryStore, { hostname: typeof params.hostname === "string" ? params.hostname : undefined, stepCount: typeof params.stepCount === "number" ? params.stepCount : undefined, profileId: activeProfileId ?? undefined }) : []) ?? { match: null };
     const decision = await handleDecisionHostMethod(method, params);
     if (decision !== undefined) return decision;
     if (method === "semantic.rankPageUnits") {
@@ -213,10 +215,6 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
     if (!activeProfileId || !patterns || !params.patternGrant || !params.sessionId || !params.tabId || !params.query) return null;
     return patterns.begin(activeProfileId, params.patternGrant, params.sessionId, params.tabId, params.query);
   }
-  if (method === "memory.stats") return memoryStore.status(params);
-  if (method === "memory.query") return memoryStore.query(params);
-  if (method === "memory.search") return memoryStore.search({ ...params, profileId: activeProfileId });
-  if (method === "memory.recipe") return memoryStore.findRecipe(params);
   if (method === "memory.configure") return memoryStore.configure(params);
   if (method === "memory.prune") return memoryStore.prune(params);
   if (method === "memory.enable") {
@@ -234,13 +232,11 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
       await patterns?.confirm(activeProfileId, params.patternTicket, params.sessionId, params.tabId).catch(() => {});
     return result;
   }
-  if (method === "memory.finalizeChain") return memoryStore.finalizeChain({ ...params, success: params.success ?? true, profileId: activeProfileId });
-  if (method === "memory.usageEvent") return memoryStore.usageEvent({ ...params, eventType: z.string().parse(params.eventType), profileId: activeProfileId });
   if (method === "memory.reindex") {
     if (!memoryQueue.embed) throw new Error("Memory embeddings are disabled by configuration");
     return memoryStore.reindex({ embed: memoryQueue.embed });
   }
-  throw new Error(`Unsupported memory method: ${method}`);
+  return sessionMemoryCommand(memoryStore, activeProfileId, method, input);
 }
 
 function log(message: string) {

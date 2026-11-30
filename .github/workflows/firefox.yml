@@ -2,6 +2,9 @@ name: Firefox Add-ons release
 on:
   workflow_call:
     inputs:
+      archive_sha256:
+        description: "SHA-256 of the tested release extension"
+        type: string
       dry_run:
         type: boolean
         default: false
@@ -26,6 +29,13 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run zip:extension:firefox && bun run check:firefox
       - run: python3 scripts/check-public-artifacts.py dist-extension/*-firefox.zip
+      - name: Match the extension from the tested npm build
+        if: github.event_name != 'workflow_dispatch' || inputs.archive_sha256 != ''
+        env:
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+        run: |
+          archive="dist-extension/opencode-chromium-$(node -p 'require("./package.json").version')-firefox.zip"
+          echo "$ARCHIVE_SHA256  $archive" | sha256sum --check --strict
       - run: bun test tests/firefox
       - name: Validate or submit listed AMO version
         env:

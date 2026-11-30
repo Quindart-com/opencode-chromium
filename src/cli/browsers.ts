@@ -6,7 +6,7 @@ import { existingFile,findExecutable,windowsAppPath } from "../management/execut
 // One browser inventory. Where a browser keeps its profile, its native
 // messaging registration and its executable are the same facts whoever asks, so
 // they are described once here instead of in a table per script.
-export type BrowserId = "firefox" | "librewolf" | "chrome" | "edge" | "brave" | "chromium";
+export type BrowserId = "firefox" | "librewolf" | "zen" | "chrome" | "edge" | "brave" | "chromium";
 type PlatformKey = "win32" | "darwin" | "linux";
 interface BrowserDefinition {
   name: string;
@@ -14,9 +14,9 @@ interface BrowserDefinition {
   registryRoot: string;
   commands: string[];
   windowsExecutables: string[];
-  macApps: [string, ...string[]];
+  macApps: string[];
   linuxPaths: string[];
-  userDataDir: Record<PlatformKey, string[]>;
+  userDataDir: Partial<Record<PlatformKey, string[]>>;
   nativeMessagingDir: Partial<Record<PlatformKey, string[]>>;
 }
 export const BROWSERS: Record<BrowserId, BrowserDefinition> & Partial<Record<string, BrowserDefinition>> = {
@@ -31,6 +31,12 @@ export const BROWSERS: Record<BrowserId, BrowserDefinition> & Partial<Record<str
     windowsExecutables: ["LibreWolf\\librewolf.exe"], macApps: ["LibreWolf.app"], linuxPaths: ["/usr/bin/librewolf"],
     userDataDir: { win32: ["librewolf"], darwin: ["Library", "Application Support", "librewolf"], linux: [".librewolf"] },
     nativeMessagingDir: { darwin: ["Library", "Application Support", "Mozilla", "NativeMessagingHosts"], linux: [".mozilla", "native-messaging-hosts"] },
+  },
+  zen: {
+    name: "Zen Browser", engine: "gecko", registryRoot: "Mozilla", commands: ["zen", "zen-browser"],
+    windowsExecutables: [], macApps: [], linuxPaths: ["/usr/bin/zen-browser", "/usr/bin/zen", "/opt/zen/zen", "/opt/zen-browser/zen"],
+    userDataDir: { linux: [".config", "zen"] },
+    nativeMessagingDir: { linux: [".mozilla", "native-messaging-hosts"] },
   },
   chrome: {
     name: "Google Chrome",
@@ -74,8 +80,8 @@ export const BROWSERS: Record<BrowserId, BrowserDefinition> & Partial<Record<str
   },
 };
 
-export function browserIds(): BrowserId[] {
-  return Object.keys(BROWSERS) as BrowserId[];
+export function browserIds(platform: PlatformKey = platformKey()): BrowserId[] {
+  return (Object.keys(BROWSERS) as BrowserId[]).filter(id => BROWSERS[id].userDataDir[platform]);
 }
 
 function platformKey() {
@@ -113,7 +119,7 @@ export function windowsRegistryKey(browser: string, hostName: string) {
 
 export function executableCandidates(browser: string) {
   const entry = BROWSERS[browser];
-  if (!entry) return [];
+  if (!entry?.userDataDir[platformKey()]) return [];
   const override = browserEnv(browser, "EXECUTABLE");
   if (override) return existingFile(override) ? [path.resolve(override)] : [];
   const onPath = entry.commands.map(findExecutable).filter((value): value is string => value !== null);
@@ -122,7 +128,7 @@ export function executableCandidates(browser: string) {
     return [...entry.windowsExecutables.map(relative => windowsAppPath(path.win32.basename(relative))).filter((value): value is string => !!value), ...roots.flatMap((root) => entry.windowsExecutables.map((relative: string) => path.join(root, relative))), ...onPath];
   }
   if (process.platform === "darwin") {
-    return [...["/Applications", "/System/Applications", path.join(os.homedir(), "Applications")].map((root) => path.join(root, entry.macApps[0])), ...onPath];
+    return [...["/Applications", "/System/Applications", path.join(os.homedir(), "Applications")].flatMap(root => entry.macApps.map(app => path.join(root, app))), ...onPath];
   }
   return [...entry.linuxPaths, ...onPath];
 }

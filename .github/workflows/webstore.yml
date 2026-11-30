@@ -3,6 +3,9 @@ name: Chrome Web Store release
 on:
   workflow_call:
     inputs:
+      archive_sha256:
+        description: "SHA-256 of the tested release extension"
+        type: string
       dry_run:
         description: "Validate the package without publishing it"
         required: false
@@ -57,6 +60,14 @@ jobs:
         run: bun run check:webstore
       - name: Scan Chrome archive
         run: python3 scripts/check-public-artifacts.py dist-extension/*-chrome.zip
+
+      - name: Match the extension from the tested npm build
+        if: github.event_name != 'workflow_dispatch' || inputs.archive_sha256 != ''
+        env:
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+        run: |
+          archive="dist-extension/opencode-chromium-$(node -p 'require("./package.json").version')-chrome.zip"
+          echo "$ARCHIVE_SHA256  $archive" | sha256sum --check --strict
 
       - name: Preserve the verified extension for review and retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

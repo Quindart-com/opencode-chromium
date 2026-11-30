@@ -1,7 +1,7 @@
 import { z } from "zod/mini";
 import { telemetryPermission } from "../../telemetry-permission.ts";
 import { BROWSER_CONTRACT_VERSION } from "../../../src/shared/product.ts";
-import { maskIdentifier,record } from "../../../src/shared/values.ts";
+import { maskIdentifier,normalizeProfileLabel,record } from "../../../src/shared/values.ts";
 import { validVersion,versionNotice } from "../../version-status.ts";
 import { NativeRpc } from "./native-rpc.ts";
 import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
@@ -32,12 +32,6 @@ function randomProfileId() {
     const bytes = new Uint8Array(16);
     globalThis.crypto?.getRandomValues?.(bytes);
     return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("") || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-function normalizeProfileLabel(label: unknown): string | null {
-    if (label === null || label === undefined)
-        return null;
-    const normalized = String(label).replace(/[\r\n\t]+/g, " ").trim().slice(0, 80);
-    return normalized.length > 0 ? normalized : null;
 }
 function browserNameFromUserAgent() {
     if (IS_FIREFOX)

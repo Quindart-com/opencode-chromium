@@ -39,6 +39,46 @@ function fakeRuntime() {
   return runtime;
 }
 
+test("session open implicitly selects the sole connected extension alongside Ladybird", async () => {
+  const runtime = new AgentBrowserRuntime();
+  runtime.connectedProfiles = async () => [
+    { profileId: "ladybird", experimental: true }, { profileId: "connected", profileLabel: "Work" },
+  ];
+  runtime.invoke = async name => name === "browser_list_tabs" ? { tabs: [] } : {};
+  try {
+    const opened = await runtime.session({ action: "open", sessionId: "default-profile" });
+    assert.equal(opened.ok, true, JSON.stringify(opened));
+    assert.equal(runtime.getSession("default-profile").profileId, "connected");
+  } finally { await runtime.close(); }
+});
+
+test("Ladybird sessions read the shared local memory preferences and attribute recorded actions", async () => {
+  const original = process.env.OPENCODE_BROWSER_MEMORY_DIR;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ladybird-memory-"));
+  process.env.OPENCODE_BROWSER_MEMORY_DIR = root;
+  const store = new MemoryStore({ root });
+  const runtime = new AgentBrowserRuntime();
+  runtime.connectedProfiles = async () => [{ profileId: "ladybird", profileLabel: "Ladybird", experimental: true }];
+  try {
+    store.enable();
+    const session = runtime.getSession("ladybird-memory");
+    await runtime.selectProfile(session, "ladybird");
+    assert.equal((await runtime.requestHost("memory.captureState", {}, session)).enabled, true);
+    const saved = await runtime.requestHost("memory.recordStep", { action: "click", hostname: "fixture.test", target: { label: "Confirm" }, success: true }, session);
+    assert.equal(saved.accepted, true);
+    const profiles = store.profiles.list();
+    assert.ok(profiles.some(profile => profile.profileId === "ladybird"));
+    store.pause();
+    assert.equal((await runtime.requestHost("memory.captureState", {}, session)).paused, true);
+    assert.equal(await runtime.requestHost("memory.beginReadPattern", { query: "next" }, session), null);
+  } finally {
+    await runtime.close();
+    store.close();
+    if (original === undefined) delete process.env.OPENCODE_BROWSER_MEMORY_DIR; else process.env.OPENCODE_BROWSER_MEMORY_DIR = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("schema-parsed token-only follow-up executes an approved upload", async () => {
   const runtime = fakeRuntime();
   try {

@@ -187,6 +187,7 @@ export class RuntimeFoundation {
   async requestHost(method: string, params: Record<string, unknown> = {}, session: RuntimeSession | null = null) {
     const claim = this.claimScope.getStore();
     const profileId = claim && claim.sessionId === session?.sessionId ? claim.profileId : session?.profileId;
+    if (profileId === LADYBIRD_PROFILE && this.hostRequest === browserRequest && method.startsWith("memory.")) return this.ladybird.requestMemory(method, params);
     return this.hostRequest(method, params, profileId ? { profileId } : {});
   }
 
@@ -204,7 +205,7 @@ export class RuntimeFoundation {
       recordLocalDiagnostics(sample, measurement, input, result, profile);
     }
     // Never guess a different profile for diagnostics when a tool could not select one.
-    if (!profileId) return;
+    if (!profileId || (profileId === LADYBIRD_PROFILE && this.hostRequest === browserRequest)) return;
     const report = this.hostRequest === browserRequest
       ? browserRequest("telemetry.record", sample, { profileId, timeoutMs: 500, recover: false })
       : this.hostRequest("telemetry.record", sample, { profileId });
@@ -309,7 +310,7 @@ export class RuntimeFoundation {
   async connectedProfiles({ fresh = false } = {}) {
     const now = Date.now();
     if (!fresh && this.profileCache.expiresAt > now) return this.profileCache.profiles;
-    const profiles = await listBrowserProfiles();
+    const profiles = await listBrowserProfiles({ fresh });
     this.profileCache = { profiles, expiresAt: now + 5000 };
     return profiles;
   }

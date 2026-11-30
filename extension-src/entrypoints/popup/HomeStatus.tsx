@@ -1,44 +1,65 @@
 import { useState } from "react";
 import { t } from "../../i18n";
-import { type NativeStatus, type SemanticState } from "./api";
+import { sendMessage, type NativeStatus, type SemanticState } from "./api";
 import type { DecisionSettings } from "./decision-types";
 import Icon from "./Icon";
-import type { SettingsSection } from "./SettingsView";
+import { type Navigate, type PopupRoute } from "./navigation";
 import usePopupQuery from "./usePopupQuery";
 
 const capabilities = [
-  { icon: "find-pages", label: "findPages", help: "findPagesCapabilityHelp" },
-  { icon: "fill-forms", label: "fillForms", help: "fillFormsCapabilityHelp" },
-  { icon: "capture", label: "captureScreens", help: "captureCapabilityHelp" },
+  { route: "find", icon: "find-pages", label: "findPages", help: "findPagesCapabilityHelp" },
+  { route: "fill", icon: "fill-forms", label: "fillForms", help: "fillFormsCapabilityHelp" },
+  { route: "capture", icon: "capture", label: "captureScreens", help: "captureCapabilityHelp" },
 ] as const;
+const sharesImages = (decision: DecisionSettings) => decision.ready && decision.provider !== "off" && decision.shareText && decision.shareImages;
 
-export default function HomeStatus({ status, onSettings }: { status: NativeStatus; onSettings: (section: SettingsSection) => void }) {
-  const [expanded, setExpanded] = useState<typeof capabilities[number] | null>(null);
-  const decisionQuery = usePopupQuery<DecisionSettings>("GET_DECISION_SETTINGS", "result", status.state === "connected");
-  const semanticQuery = usePopupQuery<SemanticState>("GET_SEMANTIC_SETTINGS", "semantic", status.state === "connected");
-  const decision = decisionQuery.data, semantic = semanticQuery.data;
-  const failed = decisionQuery.state === "error" || semanticQuery.state === "error";
-  const usable = status.state === "connected" && status.browserCompatible !== false;
-  const checking = !status.state || ["unknown", "connecting", "reconnecting"].includes(status.state);
-  const shared = decision?.ready && decision.provider !== "off" && decision.shareText && decision.shareImages;
-  const capabilityLabel = !usable ? checking ? "checking" : "memoryUnavailableShort" : "capabilityAvailable";
-  const captureLabel = !usable ? capabilityLabel : decisionQuery.state === "error" ? "statusUnknown" :
-    !decision ? "checking" : shared ? "captureSharingOn" : "captureSharingOff";
+export default function HomeStatus({ status, onNavigate }: { status: NativeStatus; onNavigate: Navigate }) {
+  const connected = status.state === "connected";
+  const decision = usePopupQuery<DecisionSettings>("GET_DECISION_SETTINGS", "result", connected);
+  const semantic = usePopupQuery<SemanticState>("GET_SEMANTIC_SETTINGS", "semantic", connected);
+  const failed = decision.state === "error" || semantic.state === "error";
+  const usable = connected && status.browserCompatible !== false;
+  const checking = ["unknown", "connecting", "reconnecting"].includes(status.state ?? "unknown");
   return <>
     <section className="browser-tools" aria-labelledby="browser-tools-title">
       <h2 id="browser-tools-title">{t("availableToAgent")}</h2>
-      <ul>{capabilities.map(capability => <li key={capability.icon}>
-        <button className="capability-button" type="button" aria-expanded={expanded === capability} aria-controls="browser-capability-detail"
-          onClick={() => setExpanded(previous => previous === capability ? null : capability)}>
-          <Icon name={capability.icon} /><span>{t(capability.label)}<small>{t(capability.icon === "capture" ? captureLabel : capabilityLabel)}</small></span>
+      <ul>{capabilities.map(capability => <li key={capability.route}>
+        <button id={"open-" + capability.route} className="capability-button" type="button" onClick={() => onNavigate(usable ? capability.route : "tools")}>
+          <Icon name={capability.icon} size={14} /><span>{t(capability.label)}</span>
+          <small className={usable ? "online-text" : ""}>{t(usable ? "capabilityAvailable" : checking ? "checking" : "memoryUnavailableShort")}</small><Icon name="chevron-right" size={12} />
         </button>
       </li>)}</ul>
-      <div id="browser-capability-detail" className="capability-detail" hidden={!expanded}>
-        {expanded && <><p>{t(usable ? expanded.help : checking ? "checkingBridge" : "bridgeRequired")}</p>
-          {(expanded.icon === "capture" || !usable) && <button className="text-button" type="button" onClick={() => onSettings(usable ? "decision" : "connection")}>{t(usable ? "decisionAssistance" : "connectionHelp")}</button>}
-        </>}
-      </div>
     </section>
-    <section className="home-decision"><h2>{t("decisionAssistance")}</h2><p role={failed ? "status" : undefined}>{status.state !== "connected" ? t("assistanceBridgeUnavailable") : failed ? t("assistanceStatusUnavailable") : !decision || !semantic ? t("checking") : `${t(semantic.settings?.enabled ? "localSearchOn" : "localSearchOff")} · ${t(decision.provider !== "off" && decision.shareText ? decision.ready ? "cloudOn" : "assistanceNeedsConnection" : "cloudOff")}`}</p>{failed && <button className="text-button" type="button" onClick={() => { decisionQuery.retry(); semanticQuery.retry(); }}>{t("retry")}</button>}</section>
+    {connected && <div className="home-decision"><button type="button" id="open-decision" className="setting-row home-link" onClick={() => onNavigate("decision")}>
+      <span><strong>{t("decisionAssistance")}</strong><small>{failed ? t("assistanceStatusUnavailable") : !semantic.data || !decision.data ? t("checking") :
+        [t(semantic.data.settings?.enabled ? "localSearchOn" : "localSearchOff"), t(sharesImages(decision.data) ? "captureSharingOn" : "captureSharingOff")].join(" · ")}</small></span><Icon name="chevron-right" size={14} /></button>
+      {failed && <button className="text-button" type="button" onClick={() => { decision.retry(); semantic.retry(); }}>{t("retry")}</button>}
+    </div>}
+  </>;
+}
+
+export function CapabilityDetail({ route, status, onNavigate }: { route: PopupRoute; status: NativeStatus; onNavigate: Navigate }) {
+  const usable = status.state === "connected" && status.browserCompatible !== false;
+  const decision = usePopupQuery<DecisionSettings>("GET_DECISION_SETTINGS", "result", route === "capture" && usable);
+  const [working, setWorking] = useState(false), [feedback, setFeedback] = useState("");
+  const capability = capabilities.find(item => item.route === route);
+  async function reconnect() {
+    setWorking(true); setFeedback("");
+    try {
+      const response = await sendMessage<{ error?: string }>({ type: "RECONNECT_NATIVE_HOST" });
+      if (response.error) throw Error();
+      setFeedback(t("bridgeReconnecting"));
+    } catch { setFeedback(t("actionUnavailable")); }
+    finally { setWorking(false); }
+  }
+  if (!usable) return <section className="permission-card"><h2>{t(status.browserCompatible === false ? "updateTools" : "bridgeNotConnected")}</h2><p>{t(status.browserCompatible === false ? "connectionUpgrade" : "bridgeConnectHelp")}</p>
+    <div className="split-actions"><button className="button" type="button" disabled={working} onClick={() => void reconnect()}>{t("retry")}</button><button id="open-setup" className="button" type="button" onClick={() => onNavigate("setup")}>{t("setupGuide")}</button></div>
+    {feedback && <p role="status">{feedback}</p>}</section>;
+  if (!capability) return <div className="settings-list">{capabilities.map(item => <button key={item.route} id={"open-" + item.route} className="setting-row" type="button" onClick={() => onNavigate(item.route)}><span>{t(item.label)}</span><Icon name="chevron-right" size={14} /></button>)}</div>;
+  return <>
+    <section className="permission-card"><div className="section-heading">{route === "capture" && <h2>{t("localCapture")}</h2>}<strong className="online-text">{t("capabilityAvailable")}</strong></div><p>{t(capability.help)}</p></section>
+    {route === "capture" && <section className="permission-card"><div className="section-heading"><h2>{t("screenshotSharing")}</h2><span>{t(decision.data ? sharesImages(decision.data) ? "onLabel" : "offLabel" : decision.state === "error" ? "memoryUnavailableShort" : "checking")}</span></div>
+      {decision.state === "error" ? <button className="text-button" onClick={decision.retry}>{t("retry")}</button> : decision.data && <p>{t(sharesImages(decision.data) ? "screenshotsEnabledHelp" : "screenshotsDisabledHelp")}</p>}
+      <button id="open-sharing" className="button" type="button" onClick={() => onNavigate("decision")}>{t("decisionAssistance")}</button></section>}
   </>;
 }

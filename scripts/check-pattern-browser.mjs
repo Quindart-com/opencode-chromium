@@ -95,6 +95,7 @@ try {
   const panel = await context.newPage();
   await panel.goto(base + "/popup.html");
   await panel.locator("#open-settings").click();
+  await panel.locator("#open-assistance").click();
   const checked = name => panel.locator(`[aria-label="${name}"]`).getAttribute("aria-checked");
   const waitChecked = (selector, value) => panel.waitForFunction(([selector, value]) =>
     document.querySelector(selector)?.getAttribute("aria-checked") === value, [selector, value]);

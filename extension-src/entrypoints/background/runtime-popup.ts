@@ -7,7 +7,7 @@ import { NativeRpc } from "./native-rpc.ts";
 import { popupMessageSchema,uploadMessageSchema } from "./popup-schema.ts";
 import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
 
-export function createPopupRuntime(dependencies: Dependencies) {
+export function createPopupRuntime(dependencies: Dependencies & { IS_FIREFOX: boolean }) {
   const rpc = dependencies.rpc as NativeRpc;
   const { hostStatus, updateVersionBadge, connectionIdle, errorMessage, storageSet, VERSION_REMINDER_KEY, profileMetadata, publicProfile, setProfileLabel, sanitizeSemanticForPopup, uploadConsent, cursorArrivalWaiters, cursorWaiterKey, currentCursorStates } = dependencies;
 const statusPorts = new Set<Browser.runtime.Port>();
@@ -49,7 +49,7 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
     const parsed = popupMessageSchema.safeParse(value);
     if (!parsed.success) return false;
     const message = parsed.data;
-    if (["GET_SITE_SETTINGS","SET_SITE_SETTINGS","SET_PATTERN_SHARING"].includes(message.type)) {
+    if (["GET_SITE_SETTINGS","SET_SITE_SETTINGS","SET_PATTERN_SHARING","GET_REPOSITORY_STAR","ADD_REPOSITORY_STAR"].includes(message.type)) {
         connectionPanelMessage(message,sender,{extensionId:chrome.runtime.id,panelUrl:chrome.runtime.getURL("/popup.html"),rpc,idle:connectionIdle})
           .then(result=>sendResponse({result})).catch(error=>sendResponse({error:errorMessage(error)}));
         return true;

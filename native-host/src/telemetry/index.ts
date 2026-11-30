@@ -14,15 +14,24 @@ type Options = {
   allowed(): Promise<boolean>;
 };
 function deliveryConfig() {
+  const override = process.env.OPENCODE_BROWSER_TELEMETRY_URL;
   try {
     const packageJson: unknown = JSON.parse(fs.readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
     const config = record(record(packageJson).telemetry);
-    return { endpoint: config.collectorUrl, transport: config.transport ?? "collector" };
-  } catch { return { endpoint: null, transport: "collector" }; }
+    return { endpoint: override ?? config.collectorUrl, transport: config.transport ?? "collector" };
+  } catch { return { endpoint: override, transport: "collector" }; }
 }
 function safeEndpoint(value: unknown, transport: unknown) {
   if (transport !== "collector" && transport !== "zaraz") return null;
-  try { const url = new URL(String(value)); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && url.pathname === telemetryReceiverPaths[transport] ? url.href : null; } catch { return null; }
+  try {
+    const url = new URL(String(value));
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+    // Zaraz supports custom HTTP Events API paths, including our existing deployment.
+    const matches = transport === "zaraz"
+      ? url.pathname !== "/" && url.pathname !== telemetryReceiverPaths.collector
+      : url.pathname === telemetryReceiverPaths.collector;
+    return matches ? url.href : null;
+  } catch { return null; }
 }
 
 /** Per-host memory-only counters. Nothing identifies a user, profile, page, or installation. */

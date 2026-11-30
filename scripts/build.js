@@ -136,7 +136,7 @@ for (const file of files.sort()) hash.update(file).update(fs.readFileSync(path.j
 const manifest = {
   name: packageJson.name,
   version: packageJson.version,
-  generatedAt: new Date().toISOString(),
+  generatedAt: new Date(process.env.SOURCE_DATE_EPOCH === undefined ? Date.now() : Number(process.env.SOURCE_DATE_EPOCH) * 1000).toISOString(),
   source: "src",
   // Lets a launcher prove the bundle still matches the checked-out tree.
   sourceSha256: sourceFingerprint(root),

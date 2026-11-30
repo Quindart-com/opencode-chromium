@@ -7,6 +7,7 @@ import { cleanupSessionEnvironment } from "./environment-cleanup.ts";
 import { BrowserRuntimeError } from "./errors.ts";
 import { shouldReobservePage,stopsBrowserChain } from "./failure-context.ts";
 import { summarizeAccessibilitySnapshot } from './observation-projection.ts';
+import { implicitBrowserProfile } from "./profiles.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import type { FinalizeInput,MemoryQueryInput,MemorySearchInput,MemoryStatusInput,ObserveInput,RunInput,SessionInput,Step } from "./registry.ts";
 import { requiresApproval,validateSteps } from './run-validation.ts';
@@ -244,7 +245,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const session = this.getSession(sessionId);
       if (args.action === "open") {
         const profiles = await this.connectedProfiles({ fresh: true });
-        if (!args.profile && !session.profileId && profiles.length !== 1) {
+        if (!args.profile && !session.profileId && !implicitBrowserProfile(profiles)) {
           const error = new Error(profiles.length > 1 ? "Multiple profiles are connected; pass the user-named profile on open." : "No browser profile is connected.");
           Object.assign(error, { code: profiles.length > 1 ? "PROFILE_SELECTION_REQUIRED" : "NO_BROWSER_PROFILE", profiles: publicProfiles(profiles) });
           throw error;

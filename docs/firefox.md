@@ -4,6 +4,8 @@ The Firefox MV3 add-on shares the Chromium popup and session lifecycle. Its stab
 
 ## Guided setup
 
+On Linux, setup detects native Zen Browser installations with `zen` or `zen-browser` on PATH and the standard `/opt` locations. For a separately extracted build, set `OPENCODE_BROWSER_ZEN_EXECUTABLE` to its executable before running setup. Zen uses Mozilla's native-messaging manifest directory. Use the same Firefox add-on and profile configuration commands below. The BiDi connection checks the Gecko engine version in the browser's handshake. [Zen native-messaging lookup](https://github.com/zen-browser/desktop/issues/10622)
+
 Install the signed add-on and run `npx -y opencode-chromium@latest setup --all`. Connect the extension to register its profile, then copy that profile ID from Profiles.
 
 ```sh

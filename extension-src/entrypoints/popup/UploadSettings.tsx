@@ -1,44 +1,37 @@
-import { useEffect,useState } from "react";
+import { useRef, useState } from "react";
 import { t } from "../../i18n";
-import { sendMessage } from "./api";
+import { clearSharedMessages, sendMessage } from "./api";
+import Icon from "./Icon";
+import usePopupQuery from "./usePopupQuery";
 
-export default function UploadSettings({ compact = false }: { compact?: boolean }) {
-  const [allowed, setAllowed] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let disposed = false;
-    sendMessage<{ result?: { allowWithoutConfirmation: boolean }; error?: string }>({ type: "GET_UPLOAD_SETTINGS" })
-      .then(reply => {
-        if (typeof reply.result?.allowWithoutConfirmation !== "boolean" || reply.error) throw new Error(reply.error ?? t("settingsStatusUnavailable"));
-        if (!disposed) setAllowed(reply.result.allowWithoutConfirmation);
-      })
-      .catch(reason => { if (!disposed) setError(String(reason.message ?? reason)); })
-      .finally(() => { if (!disposed) setBusy(false); });
-    return () => { disposed = true; };
-  }, []);
-  async function change(value: boolean) {
-    if (busy || allowed === null) return;
-    const previous = allowed; setAllowed(value);
-    setBusy(true); setError("");
+export default function UploadSettings() {
+  const query = usePopupQuery<{ allowWithoutConfirmation: boolean }>("GET_UPLOAD_SETTINGS", "result", true);
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  const saving = useRef(false);
+  const allowed = saved ?? query.data?.allowWithoutConfirmation;
+  async function choose(value: boolean) {
+    if (saving.current || typeof allowed !== "boolean" || value === allowed) return;
+    saving.current = true; setBusy(true); setFailed(false);
     try {
       const reply = await sendMessage<{ result?: { allowWithoutConfirmation: boolean }; error?: string }>({ type: "SET_UPLOAD_SETTINGS", allowWithoutConfirmation: value });
-      if (reply.error || typeof reply.result?.allowWithoutConfirmation !== "boolean") throw new Error(reply.error ?? t("uploadSaveFail"));
-      setAllowed(reply.result.allowWithoutConfirmation);
-    } catch (reason) { setAllowed(previous); setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(false); }
+      if (reply.error || typeof reply.result?.allowWithoutConfirmation !== "boolean") throw Error();
+      clearSharedMessages();
+      setSaved(reply.result.allowWithoutConfirmation);
+    } catch { setFailed(true); }
+    finally { saving.current = false; setBusy(false); }
   }
-  const disabled = busy || allowed === null;
-  if (compact) return <section className="setting-row upload-settings compact-upload" aria-labelledby="upload-settings-title" aria-busy={busy}>
-    <div><h2 id="upload-settings-title">{t("fileUploads")}</h2><small id="upload-permission-copy">{t(allowed === null ? busy ? "loadingSettings" : "memoryUnavailableShort" : allowed ? "uploadsWithoutAsking" : "alwaysAskUploads")}</small></div>
-    <button type="button" role="switch" aria-label={t("allowUnconfirmed")} aria-describedby="upload-permission-copy" aria-checked={allowed === true} className={`switch${allowed ? " on" : ""}`} disabled={disabled} onClick={event => { if (event.nativeEvent.isTrusted) void change(!allowed); }}><span /></button>
-    {error && <p role="alert" className="upload-error">{error}</p>}
-  </section>;
-  return <section className="card upload-settings" aria-labelledby="upload-settings-title">
-    <h2 id="upload-settings-title">{t("fileUploads")}</h2>
-    <label className="upload-preference"><input type="checkbox" checked={allowed === true} disabled={disabled} aria-describedby="upload-permission-copy" onChange={event => { if (event.nativeEvent.isTrusted) void change(event.target.checked); }} /> {t("allowUnconfirmed")}</label>
-    <p id="upload-permission-copy">{t("uploadDefault")}</p>
-    <p className="upload-risk">{t("uploadRisk")}</p>
-    {error && <p role="alert" className="upload-error">{error}</p>}
+  return <section className="upload-policy" aria-busy={query.state === "loading" || busy}>
+    <h2 id="upload-question">{t("uploadQuestion")}</h2>
+    {typeof allowed === "boolean" ? <div className="policy-choices" role="radiogroup" aria-labelledby="upload-question">
+      {[false, true].map(value => <label className="policy-choice" key={String(value)}>
+        <input type="radio" name="upload-policy" checked={allowed === value} disabled={busy}
+          onChange={event => { if (event.nativeEvent.isTrusted) void choose(value); }} />
+        <span><strong>{t(value ? "uploadsWithoutAsking" : "alwaysAskUploads")}</strong><small>{t(value ? "uploadRisk" : "uploadDefault")}</small></span>
+        {allowed === value && <Icon name="check" size={16} />}
+      </label>)}
+    </div> : <p role="status">{t(query.state === "error" ? "settingsStatusUnavailable" : "loadingSettings")}
+      {query.state === "error" && <button className="text-button" onClick={query.retry}>{t("retry")}</button>}</p>}
+    {failed && <p role="alert" className="upload-error">{t("uploadSaveFail")}</p>}
   </section>;
 }

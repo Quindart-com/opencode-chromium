@@ -44,6 +44,10 @@ test("only the extension may inspect and disconnect identified bridge sockets, w
   expect(extension.at(-1).result.clients[0].harness).toBe("dsh");
   await relay.handleClientMessage(socket, { method: "connections.disconnect", id: 3, params: { id } });
   expect(client.at(-1).error.message).toContain("restricted"); expect(destroyed).toBe(false);
+  for (const method of ["repositoryStar.status", "repositoryStar.add"]) {
+    await relay.handleClientMessage(socket, { method, id: 8, params: { account: "reader" } });
+    expect(client.at(-1).error.message).toContain("restricted");
+  }
   await relay.handleClientMessage(socket, { method: "getTabs", id: 4, params: { session_id: "fixture" } });
   const command = extension.at(-1);
   await relay.handleExtensionMessage({ method: "connections.disconnect", id: 5, params: { id } });

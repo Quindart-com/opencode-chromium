@@ -1,26 +1,6 @@
 import { embedMemoryTexts } from "../../native-host/src/semantic-search.ts";
-import { EmbedQueue,MemoryStore,embeddingEnabled,memoryRootDir } from "../memory/index.ts";
+import { openLocalMemoryStore } from "../memory/local-store.ts";
 import { formatBytes,record } from "../shared/values.ts";
-
-function openCliStore() {
-  const root = memoryRootDir();
-  let queue = null;
-  if (embeddingEnabled()) {
-    queue = new EmbedQueue({
-      embed: async (texts) => embedMemoryTexts(texts),
-      onResults: (rows, model, dims, embeddingProfile) => {
-        store?.applyEmbeddings(rows, model, dims, embeddingProfile);
-      },
-    });
-    queue.setQueryEmbedder(async (query) => {
-      const result = await embedMemoryTexts([query]);
-      return { vector: result?.vectors?.[0] ?? null, model: result?.model ?? null, dims: result?.dims ?? null, embeddingProfile: result?.embeddingProfile ?? null };
-    });
-  }
-  const store = new MemoryStore({ root, embedQueue: queue });
-  if (queue) queue.onResults = (rows, model, dims, embeddingProfile) => store.applyEmbeddings(rows, model, dims, embeddingProfile);
-  return store;
-}
 
 function parseLimit(value: string | undefined, fallback = 50) {
   if (value === undefined) return fallback;
@@ -67,7 +47,7 @@ function commandUsage(command: string) {
 export async function runMemoryCommand(argv: string[]) {
   const [subcommand = "status", ...rest] = argv;
   const json = rest.includes("--json");
-  const store = openCliStore();
+  const store = openLocalMemoryStore();
   let result;
 
   try {

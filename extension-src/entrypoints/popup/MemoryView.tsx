@@ -1,4 +1,5 @@
 import { useCallback,useEffect,useMemo,useRef,useState,type RefObject } from "react";
+import { browser } from "wxt/browser";
 import { useMemoryStatus } from "./memoryStatusStore";
 import { t } from "../../i18n";
 import { errorMessage,formatBytes,MB,memoryCall,type MemoryStatus } from "./api";
@@ -75,7 +76,7 @@ function MemoryChart({ daily }: { daily: MemoryStatus["recent_daily"] }): React.
   );
 }
 
-export default function MemoryView({ view = "overview", onView, viewButtonRef, onDetails, available = true, onRetry }: { view?: "overview" | "settings" | "toggle" | "summary" | "storage-summary"; onView?: () => void; viewButtonRef?: RefObject<HTMLButtonElement | null>; onDetails?: (open: boolean) => void; available?: boolean; onRetry?: () => void }): React.JSX.Element {
+export default function MemoryView({ view = "overview", onView, viewButtonRef, onDetails, available = true, onRetry }: { view?: "overview" | "statistics" | "settings" | "toggle" | "summary" | "storage-summary"; onView?: () => void; viewButtonRef?: RefObject<HTMLButtonElement | null>; onDetails?: (open: boolean) => void; available?: boolean; onRetry?: () => void }): React.JSX.Element {
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memoryFeedback, setMemoryFeedback] = useState("");
   const [quotaValue, setQuotaValue] = useState(100);
@@ -88,7 +89,23 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
   const shared = useMemoryStatus({ scope, selectedProfiles }, available);
   const { status, profiles, refresh: refreshMemory } = shared;
   const loadError = available ? shared.error : "";
-  const [site] = useSiteStatus(view === "toggle" || view === "settings");
+  const showPreference = view === "toggle" || view === "settings";
+  const site = useSiteStatus(showPreference && available);
+  const [lastKnown, setLastKnown] = useState<boolean | null>(null);
+  const observed = available ? status?.enabled : undefined;
+  useEffect(() => {
+    let active = true;
+    if (!showPreference) return;
+    if (typeof observed === "boolean") {
+      setLastKnown(observed);
+      void browser.storage.local.set({ lastKnownActionMemory: observed }).catch(() => {});
+    } else {
+      void browser.storage.local.get("lastKnownActionMemory").then(value => {
+        if (active && typeof value.lastKnownActionMemory === "boolean") setLastKnown(value.lastKnownActionMemory);
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [showPreference, observed]);
 
   useEffect(() => {
     if (!status) return;
@@ -154,7 +171,10 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
   // Profiles that already chose a sharing setting keep it.
   const askSharing = Boolean(site?.configured && site.patternSharingSupported && !site.patternChoice && !enabled);
   const sharingNote = askSharing || (site?.configured && site.sharing) ? ` ${t("memorySharesPatterns")}` : "";
-  const toggleMemory = () => void runMemoryAction(enabled ? "memory.disable" : "memory.enable", t(enabled ? "memoryDisabled" : "memoryEnabled"), askSharing ? { contributePatterns: true } : {});
+  const toggleMemory = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!event.nativeEvent.isTrusted || !status || !available) return;
+    void runMemoryAction(enabled ? "memory.disable" : "memory.enable", t(enabled ? "memoryDisabled" : "memoryEnabled"), askSharing ? { contributePatterns: true } : {});
+  };
   const powerUser = status?.power_user === true;
   const executions = counts.executions_v2 ?? 0;
   const negativeActions = counts.negative_actions_v2 ?? 0;
@@ -199,10 +219,14 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
     return "";
   }, [status, enabled, usage?.replay_fallbacks, usage?.replay_rejections, usage?.replay_rejections_by_reason, replayAttempts, v2Chains]);
 
-  if (view === "summary") return <section className="home-memory"><div className="section-heading"><h2>{t("activityMemory")}</h2><button ref={viewButtonRef} className="text-button" type="button" onClick={onView}>{t("viewActivity")}</button></div><p>{!available || loadError ? t("historyUnavailable") : !status ? t("memoryChecking") : v2Actions ? t("memoryCounts", [String(v2Actions), String(v2Chains)]) : t("noSavedActions")}</p></section>;
-  if (view === "toggle") return <section className="setting-row memory-toggle-row"><div><h2>{t("actionMemory")}</h2><small>{t("saveActionsLocally")}{sharingNote}</small></div><button id="memory-enabled" type="button" role="switch" aria-checked={enabled} aria-label={t("actionMemory")} className={`switch${enabled ? " on" : ""}`} disabled={!status || memoryBusy} onClick={toggleMemory}><span /></button>{(loadError || memoryFeedback) && <p role="status">{loadError ? t("memoryUnavailable") : memoryFeedback}</p>}</section>;
+  const metrics = <dl className="memory-primary-metrics">
+          {[["memory-actions", v2Actions, t("savedActions")], ["memory-chains", v2Chains, t("recipes")], ["memory-replays", replayAttempts, t("replays")], ["memory-success", replayRate === null ? "—" : `${replayRate}%`, t("replaySuccess")]].map(([id, value, label]) => <div key={id}><dt>{label}</dt><dd id={String(id)}>{status ? value : "—"}</dd></div>)}
+        </dl>;
+  if (view === "summary") return <button id="open-activity" ref={viewButtonRef} className="setting-row home-link home-memory" type="button" onClick={onView}><span><strong>{t("activityMemory")}</strong><small>{!available || loadError ? t("historyUnavailable") : !status ? t("memoryChecking") : v2Actions ? t("memoryCounts", [String(v2Actions), String(v2Chains)]) : t("noSavedActions")}</small></span><Icon name="chevron-right" size={14} /></button>;
+  if (view === "toggle" && !available) return <section className="setting-row memory-toggle-row"><div><h2>{t("actionMemory")}</h2><small>{typeof lastKnown === "boolean" && t("lastKnownSetting", t(lastKnown ? "onLabel" : "offLabel")) + " · "}{t("settingsOffline")}</small></div></section>;
+  if (view === "toggle") return <section className="setting-row memory-toggle-row"><div><h2>{t("actionMemory")}</h2><small>{t("saveActionsLocally")}{sharingNote}</small></div><button id="memory-enabled" type="button" role="switch" aria-checked={status ? enabled : "mixed"} aria-label={t("actionMemory")} className={`switch${enabled ? " on" : ""}`} disabled={!available || !status || memoryBusy} onClick={toggleMemory}><span /></button>{(loadError || memoryFeedback) && <p role="status">{loadError ? <>{t("memoryUnavailable")} <button className="text-button" onClick={() => void refreshMemory()}>{t("retry")}</button></> : memoryFeedback}</p>}</section>;
 
-  if (view === "storage-summary") return <button className="setting-row" type="button" onClick={onView}><span><strong>{t("storageCleanup")}</strong><small>{loadError ? t("memoryUnavailable") : status ? t("storageSummary", [formatBytes(quotaBytes), String(status.purge_days)]) : t("memoryChecking")}</small></span><Icon name="chevron-right" /></button>;
+  if (view === "storage-summary") return <button id="open-storage" className="setting-row" type="button" onClick={onView}><span><strong>{t("storageCleanup")}</strong><small>{loadError ? t("memoryUnavailable") : status ? t("storageSummary", [formatBytes(quotaBytes), String(status.purge_days)]) : t("memoryChecking")}</small></span><Icon name="chevron-right" /></button>;
 
   return (
     <section id="view-memory" className="view">
@@ -213,7 +237,7 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
             <h2>{t("actionMemory")}</h2>
             <span className="memory-state-line">{t("memoryDescription")}{sharingNote}</span>
           </div>
-          <button id="memory-enabled" type="button" role="switch" aria-checked={enabled} aria-label={t("actionMemory")} className={`switch${enabled ? " on" : ""}`} disabled={!status || memoryBusy} onClick={toggleMemory}><span /></button>
+          <button id="memory-enabled" type="button" role="switch" aria-checked={status ? enabled : "mixed"} aria-label={t("actionMemory")} className={`switch${enabled ? " on" : ""}`} disabled={!available || !status || memoryBusy} onClick={toggleMemory}><span /></button>
         </div>
         <span id="memory-state-line" className="visually-hidden" aria-live="polite">{stateLine}</span>
       </div>
@@ -271,10 +295,8 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
 
       </> : <div className="card memory-card">
         <div className="section-heading"><h2>{t("actionMemory")}</h2><span className="memory-location">{t(available && !loadError ? "onDevice" : "memoryUnavailableShort")}</span></div>
-        <dl className="memory-primary-metrics">
-          {[["memory-actions", v2Actions, t("savedActions")], ["memory-chains", v2Chains, t("recipes")], ["memory-replays", replayAttempts, t("replays")], ["memory-success", replayRate === null ? "—" : `${replayRate}%`, t("replaySuccess")]].map(([id, value, label]) => <div key={id}><dt>{label}</dt><dd id={String(id)}>{status ? value : "—"}</dd></div>)}
-        </dl>
-        {available ? <details className="usage-details" onToggle={event => onDetails?.(event.currentTarget.open)}><summary>{t("moreStatistics")}</summary>
+        {view !== "statistics" && metrics}
+        {available ? view === "statistics" ? <div className="usage-details">
         <label className="field-label" htmlFor="statistics-scope">{t("showActivity")}</label>
         <select id="statistics-scope" value={scope} disabled={!profiles || !status?.capabilities?.profileStatistics} onChange={(event) => { setScope(event.target.value); }}>
           <option value="current">{t("thisProfile")}</option>
@@ -284,6 +306,7 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
         </select>
         {scope === "selected" ? <fieldset className="profile-options"><legend>{t("profilesInclude")}</legend>{profiles?.profiles.map((profile, index) => <label className="checkbox-row" key={profile.profileId}><input type="checkbox" checked={selectedProfiles.includes(profile.profileId)} onChange={(event) => { setSelectedProfiles((previous) => event.target.checked ? [...previous, profile.profileId] : previous.filter((id) => id !== profile.profileId)); }} />{profile.profileLabel || profile.browserName || t("profileNumber", String(index + 1))}{profile.profileId === profiles.currentProfileId ? t("thisProfileSuffix") : ""}</label>)}</fieldset> : null}
         <p className="help-note">{!status ? t("loadingStats") : !status.capabilities?.profileStatistics || !profiles ? t("hostTotals") : scope === "current" ? t("currentProfileValue", profiles.profiles.find((item) => item.profileId === profiles.currentProfileId)?.profileLabel || t("currentBrowserProfile")) : scope === "selected" ? t("selectedCount", String(selectedProfiles.length)) : scope === "unknown" ? t("oldHistory") : t("allHistory")}</p>
+        {metrics}
         <dl className="decision-usage memory-usage">
           {[stats[4]!, ...secondaryStats].map(([id, value, label]) => <div key={id}><dt>{label}</dt><dd id={id}>{status ? value : "—"}</dd></div>)}
         </dl>
@@ -291,7 +314,7 @@ export default function MemoryView({ view = "overview", onView, viewButtonRef, o
         {replayLine ? <p id="memory-replay-note" className="help-note">{replayLine}</p> : null}
         <MemoryChart daily={status?.recent_daily} />
         <p className="help-note">{status?.observedAt ? t("statsUpdated", new Date(status.observedAt).toLocaleTimeString()) : t("waitingStats")}</p>
-        </details> : <button className="setting-row" type="button" onClick={onRetry}><span>{t("retryConnection")}</span><Icon name="chevron-right" /></button>}
+        </div> : <button id="open-statistics" className="setting-row route-row" type="button" onClick={() => onDetails?.(true)}>{t("moreStatistics")}<Icon name="chevron-right" size={14} /></button> : <button id="retry-activity" className="setting-row" type="button" onClick={onRetry}><span>{t("retryConnection")}</span><Icon name="chevron-right" /></button>}
         <div className="activity-footer"><p>{t("historyLocal")}</p><div className="memory-actions">
           <button id="memory-reindex" className="button" type="button" disabled={!status || memoryBusy || !enabled} onClick={() => void runMemoryAction("memory.reindex", t("indexRebuilt"))}>{t("rebuildIndex")}</button>
         </div></div>

@@ -21,7 +21,8 @@ const HOST_NAME = PRODUCT.nativeHost;
 export const FIREFOX_EXTENSION_ID = PRODUCT.firefoxExtensionId;
 export { HOST_NAME };
 function usage() {
-  console.error("Usage: node scripts/install-native-host.js [--auto] [--extension-id <id> ...] [--browsers chrome,edge,brave,chromium|all] [--host-path <executable>]");
+  console.error("Usage: node scripts/install-native-host.js [--auto] [--extension-id <id> ...] [--browsers ID[,ID...]|all] [--host-path <executable>]");
+  console.error("Browser IDs on this platform: " + browserIds().join(", "));
   console.error("");
   console.error("The extension ID is visible on chrome://extensions after loading extension/ as unpacked.");
   console.error("When no ID is given, scripts/extension-id.json is used (repeat --extension-id to allow more than one).");
@@ -81,7 +82,7 @@ function parseArgs(argv: string[]) {
   if (args.extensionIds.length === 0 && !args.auto && !args.browsers?.every((browser: string) => BROWSERS[browser]?.engine === "gecko")) throw new Error("Missing --extension-id, OPENCODE_BROWSER_EXTENSION_ID, or --auto");
   args.browsers ??= ["chrome"];
   for (const browser of args.browsers) {
-    if (!BROWSERS[browser]) throw new Error(`Unsupported browser: ${browser}`);
+    if (!browserIds().some(id => id === browser)) throw new Error(`Unsupported browser: ${browser}`);
   }
   return { ...args, browsers: args.browsers };
 }

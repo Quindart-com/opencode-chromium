@@ -121,7 +121,7 @@ export async function manageSetup(argv: string[], remove = false, environment: S
     pendingReload: dryRun ? [] : rows.filter(row => selected.includes(row.id)).map(row => ({ id: row.id,
       instruction: row.restart === "desktop" ? "Quit and reopen the desktop application to reload MCP configuration." : "Reconnect MCP or relaunch the terminal session to reload tools." })),
     warnings: hosts?.warnings ?? [],
-    browserSetup: hosts ? `${dryRun ? "Will register" : "Registered"} native hosts for installed browsers. Install the browser extension; Firefox and LibreWolf also need remote debugging configured (see docs/firefox.md).` :
+    browserSetup: hosts ? `${dryRun ? "Will register" : "Registered"} native hosts for installed browsers. Install the browser extension. Firefox-based browsers also need their loopback Remote Agent configured (see docs/firefox.md).` :
       "Browser extension and native host registration were left in place." };
 }
 

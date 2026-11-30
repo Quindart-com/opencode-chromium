@@ -8,7 +8,7 @@ const ctx = {
   tools: { add: async (name, definition) => calls.push({ name, definition }) },
   logger: { info() {}, warn() {}, error() {} },
 };
-const cleanup = await createOpenCodeSetup(ctx);
+const cleanup = await createOpenCodeSetup(ctx, { memory: false });
 try {
   assert.equal(typeof plugin, "object");
   assert.equal(typeof plugin.server, "function");
@@ -21,7 +21,7 @@ try {
   await cleanup();
 }
 
-const legacyHooks = await plugin.server({});
+const legacyHooks = await plugin.server({}, { memory: false });
 try {
   assert.deepEqual(Object.keys(legacyHooks.tool ?? {}), ["browser_run", "browser_observe", "browser_session", "browser_finalize"]);
 } finally {

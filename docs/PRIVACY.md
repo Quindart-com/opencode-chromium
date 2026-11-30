@@ -136,6 +136,17 @@ database. Confirmed actions are never auto-purged; stale failed lessons are
 cleaned up automatically per the quota and purge settings shown in the Action
 Memory dashboard (extension popup → Action Memory).
 
+## GitHub star button
+
+When you open the connected extension's Home view, the local native host uses
+your signed-in GitHub CLI to ask GitHub whether that account has starred this
+public repository. If GitHub confirms it has not, the popup offers a star button.
+Pressing it asks GitHub to add the star and checks the result. GitHub controls
+the visibility of your stars. Your GitHub credentials stay with the CLI. The
+popup can remember the account in browser session storage to show the confirmation
+when you return within 15 minutes. This feature sends no browsing history
+and its results are excluded from plugin diagnostics.
+
 ## Permissions and why they exist
 
 The extension requests the permissions it needs to operate as a general-purpose

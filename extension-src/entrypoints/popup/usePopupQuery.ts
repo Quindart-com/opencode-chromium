@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { sendMessageShared } from "./api";
 
 /** Small read-only summaries must distinguish missing data from loading. */
@@ -17,5 +17,6 @@ export default function usePopupQuery<T>(type: string, field: "result" | "semant
     }).catch(() => { window.clearTimeout(timer); if (active) setState("error"); });
     return () => { active = false; window.clearTimeout(timer); };
   }, [type, field, enabled, revision]);
-  return { data, state, retry: () => setRevision(value => value + 1) };
+  const retry = useCallback(() => setRevision(value => value + 1), []);
+  return { data, state, retry };
 }

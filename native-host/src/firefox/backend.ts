@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Commands,Event,Input,Script } from "webdriver-bidi-protocol";
 import WebSocket from "ws";
 import { beforeDeadline } from "../../../src/shared/deadline.ts";
-import type { ProfileRegistration } from "../../../src/shared/profile-registry.ts";
+import { isFirefoxRegistration,type ProfileRegistration } from "../../../src/shared/profile-registry.ts";
 import { isRecord,record } from "../../../src/shared/values.ts";
 import { resolveFirefoxFrame,translateFirefoxPoint,verifyFirefoxContext } from "./frame-operations.ts";
 import { bridgedFrameTree } from "./frames.ts";
@@ -31,6 +31,22 @@ export function firefoxConfigPath(profileId: string) {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(profileId ?? "")) throw new Error("Invalid Firefox profile ID");
   const base = process.env.OPENCODE_BROWSER_RUNTIME_DIR ?? (process.platform === "win32" ? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "OpenCode", "browser") : path.join(os.homedir(), ".config", "opencode", "browser"));
   return path.join(base, "firefox", `${profileId}.json`);
+}
+export function firefoxEngineVersion(capabilities: unknown): string {
+  const { browserName, browserVersion, userAgent } = record(capabilities);
+  // Forks report their own release in browserVersion. BiDi's userAgent is
+  // supplied by the browser during session.new, before touching any page.
+  const engine = typeof userAgent === "string" && /\bGecko\/\d+/.test(userAgent)
+    ? /\brv:(\d+(?:\.\d+)*)\b/.exec(userAgent)?.[1] ?? /\bFirefox\/(\d+(?:\.\d+)*)\b/.exec(userAgent)?.[1] : undefined;
+  const stock = typeof browserName === "string" && browserName.toLowerCase() === "firefox" && typeof browserVersion === "string"
+    ? /^(\d+(?:\.\d+)*)(?:esr|[ab]\d+)?$/i.exec(browserVersion)?.[1] : undefined;
+  // Stock Firefox can mask its UA for fingerprinting resistance. Its own
+  // product version is authoritative when the handshake identifies Firefox.
+  const version = stock ?? engine;
+  if (!version || Number.parseInt(version, 10) < 140) {
+    throw new Error("Firefox 140 or later is required; the Remote Agent reported " + (version ? "Gecko " + version : "no verifiable Gecko version") + ". Update the selected browser before configuring automation.");
+  }
+  return version;
 }
 export function validateEndpoint(value: unknown) {
   const u = new URL(text(value, "Firefox endpoint"));
@@ -94,9 +110,7 @@ export class FirefoxBackend {
       });
       const session = await this.send("session.new", { capabilities: { alwaysMatch: { acceptInsecureCerts: false, unhandledPromptBehavior: { default: "ignore" } } } });
       this.sessionId = session.sessionId;
-      const version = Number.parseInt(session.capabilities?.browserVersion ?? "0", 10);
-      if (version < 140) throw new Error("Firefox 140 or later is required; update the selected browser before configuring automation");
-      this.browserVersion = session.capabilities.browserVersion;
+      this.browserVersion = firefoxEngineVersion(session.capabilities);
       await this.send("session.subscribe", { events: ["log.entryAdded", "network.beforeRequestSent", "network.responseCompleted", "network.fetchError", "browsingContext.userPromptOpened", "browsingContext.userPromptClosed", "browsingContext.contextDestroyed"] });
       // These events arrived after the minimum supported Firefox version. Probe
       // individually so unavailable download completion never breaks browsing.
@@ -278,8 +292,10 @@ export class FirefoxBackend {
   }
   async detach(tabId: number) {
     const context = this.contexts.get(tabId);
-    const deadlineAt = Date.now() + 1250;
-    const cleanup = async <K extends keyof Commands>(method: K, params: BidiParams<K>) => { await beforeDeadline(() => this.send(method, params, 1500), deadlineAt, { tabId, method, phase: "Firefox detach" }).catch(error => { if (record(error).code === "TIMEOUT") throw error; }); };
+    // Waterfox 6.6.17 takes over 1.25s to release a completed click in a
+    // background tab. Stay within the extension's three-second detach deadline.
+    const deadlineAt = Date.now() + 2400;
+    const cleanup = async <K extends keyof Commands>(method: K, params: BidiParams<K>) => { await beforeDeadline(() => this.send(method, params, 2600), deadlineAt, { tabId, method, phase: "Firefox detach" }).catch(error => { if (record(error).code === "TIMEOUT") throw error; }); };
     if (context) {
       await cleanup("input.releaseActions", { context });
       await cleanup("script.evaluate", { target: { context }, awaitPromise: false, expression: "document.removeEventListener('click',globalThis.__opencodeFileGuard,true);delete globalThis.__opencodeFileGuard" });
@@ -293,24 +309,24 @@ export class FirefoxBackend {
     this.dialogs.delete(tabId);
     for (const [child, owner] of this.frameTabs) if (owner === tabId) { this.frameTabs.delete(child); for (const [id, object] of this.objects) if (object.context === child) this.objects.delete(id); }
     for (const [id, r] of this.objects) if (r.context === context) this.objects.delete(id);
-    if (!this.contexts.size) await this.close();
+    if (!this.contexts.size) await this.close(Math.max(1, Math.min(1000, deadlineAt - Date.now())));
     return {};
   }
-  async close() {
-    if (this.sessionId && this.socket?.readyState === 1) await this.send("session.end", {}, 1000).catch(() => {});
+  async close(timeoutMs = 1000) {
+    if (this.sessionId && this.socket?.readyState === 1) await this.send("session.end", {}, timeoutMs).catch(() => {});
     this.sessionId = null;
     this.downloadCapabilities = { started: false, completed: false };
     this.socket?.close(); this.ready = null;
     this.contexts.clear(); this.frameTabs.clear(); this.dialogs.clear(); this.objects.clear(); this.preloads.clear(); this.environmentPreloads.clear();
   }
 }
-export function createFirefoxHost({ getProfile, onEvent }: { getProfile(): Pick<ProfileRegistration, "profileId" | "browserName"> | null; onEvent: EventSink }) {
+export function createFirefoxHost({ getProfile, onEvent }: { getProfile(): Pick<ProfileRegistration, "profileId" | "browserName"> & { extensionId?: string | null } | null; onEvent: EventSink }) {
   let backend: FirefoxBackend | undefined, endpoint: string | undefined;
   const handle = async (method: string, input: unknown) => {
     if (!method.startsWith("firefox.")) return undefined;
     const params = record(input);
     const profile = getProfile();
-    if (!profile || !/Firefox|LibreWolf/i.test(profile.browserName ?? "")) throw new Error("Firefox transport requires a registered Firefox profile");
+    if (!profile || !isFirefoxRegistration(profile)) throw new Error("Firefox transport requires a registered Firefox profile");
     const file = firefoxConfigPath(profile.profileId);
     if (!fs.existsSync(file)) throw new Error(`Firefox setup required: run opencode-chromium firefox configure --profile ${profile.profileId} --port PORT; launch that profile with --remote-debugging-port PORT`);
     const configured = validateEndpoint(record((JSON.parse(fs.readFileSync(file, "utf8")) as unknown)).endpoint);

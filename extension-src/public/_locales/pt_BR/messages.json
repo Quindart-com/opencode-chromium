@@ -1,4 +1,38 @@
 {
+  "localCaptureOnly": { "message": "Desativado · Captura local disponível" },
+  "installedComponents": { "message": "Componentes instalados" },
+  "unsavedPreference": { "message": "Salve para aplicar as alterações." },
+  "lastKnownSetting": { "message": "Última configuração conhecida · $1" },
+  "settingsOffline": { "message": "As configurações locais ficam indisponíveis sem conexão." },
+  "connectionsTitle": { "message": "Conexões" },
+  "bridgeSetupTitle": { "message": "Configurar a ponte" },
+  "assistanceMemory": { "message": "Assistência e memória" },
+  "maintenance": { "message": "Manutenção" },
+  "returnToView": { "message": "Voltar para $1" },
+  "localCapture": { "message": "Captura local" },
+  "screenshotSharing": { "message": "Compartilhamento de capturas" },
+  "screenshotsEnabledHelp": { "message": "A assistência pode receber capturas ao usar este perfil." },
+  "screenshotsDisabledHelp": { "message": "A assistência não pode receber capturas deste perfil." },
+  "bridgeReadyHelp": { "message": "Os agentes podem usar este navegador." },
+  "onlineAgents": { "message": "$1 online" },
+  "addConnection": { "message": "Adicionar conexão" },
+  "profilePrivacy": { "message": "Os IDs dos perfis ficam ocultos até você revelá-los." },
+  "permissionsTitle": { "message": "Permissões" },
+  "assistanceSummary": { "message": "Auxílio à decisão, modelos e ações salvas" },
+  "maintenanceSummary": { "message": "Armazenamento, atualizações e ajuda de conexão" },
+  "uploadQuestion": { "message": "Quando os agentes podem enviar arquivos?" },
+  "diagnosticsLocalOnly": { "message": "Os diagnósticos ficam neste dispositivo. A preferência vale para todos os perfis e agentes." },
+  "diagnosticsEnvironment": { "message": "O ambiente de execução desativou o envio de diagnósticos." },
+  "componentExtension": { "message": "Extensão do navegador" },
+  "componentCli": { "message": "CLI global" },
+  "componentController": { "message": "Controlador de atualizações" },
+  "componentDesired": { "message": "Ambiente selecionado" },
+  "componentWorker": { "message": "Processo ativo" },
+  "componentAdapter": { "message": "Adaptador do agente" },
+  "componentCurrent": { "message": "Atualizado" },
+  "componentDraining": { "message": "Concluindo sessões ativas" },
+  "componentApproval": { "message": "Aprovação necessária" },
+  "componentFailed": { "message": "Falha na atualização" },
   "anonymousDiagnostics": { "message": "Diagnósticos anônimos" },
   "diagnosticsDescription": { "message": "Compartilhar resultados e erros das ferramentas pelo Google Analytics. Sem conteúdo de navegação. Desative quando quiser." },
   "diagnosticsLoadFail": { "message": "Reconecte a ponte do navegador para carregar as configurações de diagnóstico." },
@@ -45,6 +79,18 @@
   },
   "setupGuide": {
     "message": "Guia de configuração"
+  },
+  "githubStarAction": {
+    "message": "Dar estrela"
+  },
+  "githubStarAs": {
+    "message": "Dar uma estrela ao repositório no GitHub como $1"
+  },
+  "githubStarThanks": {
+    "message": "Valeu pela estrela!"
+  },
+  "githubStarOpen": {
+    "message": "Abrir GitHub"
   },
   "sourceGithub": {
     "message": "Código no GitHub"
@@ -365,7 +411,7 @@
     "message": "Abra a extensão na barra do navegador para verificar a conexão."
   },
   "runtimeConnected": {
-    "message": "Ponte local conectada"
+    "message": "Ponte conectada"
   },
   "checkingConnection": {
     "message": "Verificando conexão"
@@ -1409,7 +1455,7 @@
     "message": "Indisponível sem conexão local"
   },
   "availableToAgent": {
-    "message": "Disponível para seu agente"
+    "message": "Ferramentas do agente"
   },
   "bridgeVersion": {
     "message": "Versão da ponte"

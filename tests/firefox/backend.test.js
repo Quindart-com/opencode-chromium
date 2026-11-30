@@ -1,5 +1,19 @@
 import { test, expect } from "bun:test";
-import { FirefoxBackend, remoteValue, validateEndpoint } from "../../native-host/src/firefox/backend.ts";
+import { FirefoxBackend, firefoxEngineVersion, remoteValue, validateEndpoint } from "../../native-host/src/firefox/backend.ts";
+
+test("BiDi accepts supported Gecko engines independently of fork product versions", () => {
+  const userAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:160.0) Gecko/20100101 Firefox/160.0";
+  expect(firefoxEngineVersion({ browserName: "zen", browserVersion: "1.24.2b", userAgent })).toBe("160.0");
+  expect(firefoxEngineVersion({ browserName: "Waterfox", browserVersion: "6.6.17", userAgent })).toBe("160.0");
+  expect(firefoxEngineVersion({ browserName: "firefox", browserVersion: "140.9.0esr" })).toBe("140.9.0");
+  expect(firefoxEngineVersion({ browserName: "firefox", browserVersion: "157.0.1", userAgent: userAgent.replace("rv:160.0", "rv:128.0") })).toBe("157.0.1");
+  expect(firefoxEngineVersion({ browserName: "firefox", browserVersion: "1.24.2b", userAgent })).toBe("160.0");
+  for (const capabilities of [
+    { browserName: "Waterfox", browserVersion: "200", userAgent: userAgent.replace("rv:160.0", "rv:128.0") },
+    { browserName: "Firefox", browserVersion: "139.0", userAgent }, { browserName: "unknown", browserVersion: "999" },
+    { browserVersion: "unknown", userAgent: "Mozilla/5.0 (KHTML, like Gecko) Chrome/160.0" },
+  ]) expect(() => firefoxEngineVersion(capabilities)).toThrow("Firefox 140 or later");
+});
 
 test("remote transport rejects non-loopback, authenticated, or ambiguous endpoints", () => {
   expect(validateEndpoint("ws://127.0.0.1:9223/session")).toBe("ws://127.0.0.1:9223/session");

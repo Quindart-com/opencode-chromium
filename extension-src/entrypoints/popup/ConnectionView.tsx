@@ -9,6 +9,8 @@ import {
   type SemanticModel,
   type SemanticState,
 } from "./api";
+import Icon from "./Icon";
+import { routeTitles, type Navigate, type PopupRoute } from "./navigation";
 import { maskIdentifier } from "./privacy";
 
 const knownModelDescriptions = new Map<string, string>([
@@ -20,7 +22,7 @@ const knownModelDescriptions = new Map<string, string>([
 const strategyKeys: Record<string, string> = { auto: "strategyAuto", semantic: "strategySemantic", lexical: "strategyLexical", deep: "strategyDeep", lean: "detailLean", compact: "detailCompact", debug: "detailDebug" };
 const translateStrategy = (value: string) => strategyKeys[value] ? t(strategyKeys[value]!) : value;
 
-type ConnectionViewProps = { status: NativeStatus; view?: "profiles" | "settings"; onProfileSaved?: (profile: Profile) => void };
+type ConnectionViewProps = { route: PopupRoute; onNavigate: Navigate; status: NativeStatus; view?: "profiles" | "settings"; onProfileSaved?: (profile: Profile) => void };
 
 function statusText(status: NativeStatus): string {
   const state = status.state ?? "unknown";
@@ -40,7 +42,7 @@ function semanticStatusText(semantic: SemanticState): string {
   return t("searchLocalDetail");
 }
 
-export default function ConnectionView({ status, view = "profiles", onProfileSaved }: ConnectionViewProps): React.JSX.Element {
+export default function ConnectionView({ status, view = "profiles", route, onNavigate, onProfileSaved }: ConnectionViewProps): React.JSX.Element {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLabel, setProfileLabel] = useState("");
   // The stored label only fills the input until the user types; a slow load must not overwrite an edit.
@@ -98,11 +100,12 @@ export default function ConnectionView({ status, view = "profiles", onProfileSav
       const response = await sendMessage<{ semantic?: SemanticState; error?: string }>({ type: "GET_SEMANTIC_SETTINGS" });
       const error = responseError(response);
       if (error) throw new Error(error);
-      const next = response.semantic ?? {};
+      if (!response.semantic?.settings) throw Error();
+      const next = response.semantic;
       setSemantic(next);
       setSemanticHelp(semanticStatusText(next));
-    } catch (error) {
-      setSemanticHelp(errorMessage(error));
+    } catch {
+      setSemantic(null); setSemanticHelp(t("settingsStatusUnavailable"));
     }
   }, []);
 
@@ -150,14 +153,13 @@ export default function ConnectionView({ status, view = "profiles", onProfileSav
       const response = await sendMessage<{ profile?: Profile; error?: string }>({ type: "SET_PROFILE_LABEL", label: profileLabel });
       const error = responseError(response);
       if (error) throw new Error(error);
-      if (response.profile) {
-        setProfile(response.profile);
-        setProfileLabel(response.profile.profileLabel ?? "");
-        onProfileSaved?.(response.profile);
-      }
+      if (!response.profile) throw new Error(t("saveTryAgain"));
+      setProfile(response.profile);
+      setProfileLabel(response.profile.profileLabel ?? "");
+      onProfileSaved?.(response.profile);
       setProfileHelp(t("profileSaved"));
-    } catch (error) {
-      setProfileHelp(errorMessage(error));
+    } catch {
+      setProfileHelp(t("saveTryAgain"));
     } finally {
       setProfileBusy(false);
     }
@@ -249,8 +251,9 @@ export default function ConnectionView({ status, view = "profiles", onProfileSav
     </div>;
   }
 
+  const routeButton = (next: PopupRoute) => <button className="setting-row route-row" type="button" id={"open-" + next} onClick={() => onNavigate(next)}>{t(routeTitles[next])}<Icon name="chevron-right" size={14} /></button>;
   return <section id="view-connection" className="view">
-    {view === "profiles" ? <>
+    {view === "profiles" ? <>{route === "profile" ? <>
       <form id="profile-form" className="profile-form" onSubmit={saveProfile}>
         <label htmlFor="profile-label">{t("profileLabel")}</label>
         <input id="profile-label" name="profile-label" maxLength={80} value={profileLabel} disabled={profileBusy} onChange={event => { labelEdited.current = true; setProfileLabel(event.target.value); }} />
@@ -262,23 +265,26 @@ export default function ConnectionView({ status, view = "profiles", onProfileSav
       <details className="advanced-details"><summary>{t("profileIdentifier")}</summary>
         <p className="identifier-value">{displayedProfileId}</p><div className="split-actions"><button type="button" className="button" onClick={() => { if (profileIdRevealed) setProfileIdRevealed(null); else void revealProfileId(); }}>{t(profileIdRevealed ? "hide" : "reveal")}</button><button type="button" className="button" onClick={() => void copyProfileId()}>{t("copy")}</button></div>
       </details>
-      <details className="connection-details"><summary>{t("connectionDetails")}</summary><dl className="bridge-details"><div><dt>{t("status")}</dt><dd>{statusText(status)}</dd></div><div><dt>{t("host")}</dt><dd>{status.hostName ?? "com.opencode.browser.plugin"}</dd></div><div><dt>{t("lastCheck")}</dt><dd>{status.lastChecked ? new Date(status.lastChecked).toLocaleString() : "—"}</dd></div></dl></details>
-      <p className="help-note">{t("labelsStoredLocally")}</p>
+      {routeButton("profileDetails")}</> : <><dl className="bridge-details"><div><dt>{t("status")}</dt><dd>{statusText(status)}</dd></div><div><dt>{t("host")}</dt><dd>{status.hostName ?? "com.opencode.browser.plugin"}</dd></div><div><dt>{t("lastCheck")}</dt><dd>{status.lastChecked ? new Date(status.lastChecked).toLocaleString() : "—"}</dd></div></dl>
+      <p className="help-note">{t("labelsStoredLocally")}</p></>}
     </> : <div className="search-settings" aria-label={t("localSearchModels")}>
-      <div className="semantic-toggle-row"><div><span className="semantic-toggle-title">{t("localSearch")}</span><span className="semantic-toggle-sub">{t("localSearchHelp")}</span></div><button id="semantic-enabled" type="button" role="switch" aria-checked={enabled} aria-label={t("enableSemantic")} className={`switch${enabled ? " on" : ""}`} disabled={!semantic || semanticBusy} onClick={() => toggleSemantic(!enabled)}><span /></button></div>
+      {route === "models" && <>
+      <div className="semantic-toggle-row"><div><span className="semantic-toggle-title">{t("localSearch")}</span><span className="semantic-toggle-sub">{t("localSearchHelp")}</span></div><button id="semantic-enabled" type="button" role="switch" aria-checked={semantic ? enabled : "mixed"} aria-label={t("enableSemantic")} className={`switch${enabled ? " on" : ""}`} disabled={!semantic || semanticBusy} onClick={() => toggleSemantic(!enabled)}><span /></button></div>
       <p className="help-note">{t("modelsRunLocally")}</p>
       <label className="field-label" htmlFor="search-model">{t("searchModel")}</label><select id="search-model" value={activeModelId ?? ""} disabled={!semantic || semanticBusy || loading} onChange={event => { const model = adaptiveModels.find(model => model.id === event.target.value); if (model) useModel(model); }}>{!activeModelId && <option value="">{t("loadingModels")}</option>}{adaptiveModels.map(model => <option key={model.id} value={model.id}>{model.label}{model.cache?.cached ? ` · ${t("ready")}` : ""}</option>)}</select>
       <div id="semantic-model-list" className="model-list">{semantic?.catalogStatus === "invalid_custom_catalog" && <p role="alert">{t("catalogInvalid")}</p>}{adaptiveModels.map(model => renderModelCard(model))}</div>
-      <details className="advanced-details"><summary>{t("advancedSearch")}</summary>
+      {routeButton("advancedModels")}{routeButton("developer")}</>}
+      {route === "advancedModels" && <>
         <p className="help-note">{t("controlAgentContext")}</p>
         <label className="field-label" htmlFor="search-mode">{t("searchMode")}</label><select id="search-mode" disabled={semanticBusy || !enabled} value={settings.strategyPreference ?? "auto"} onChange={event => setStrategyPreference(event.target.value)}>{["auto", "semantic", "lexical", "deep"].map(strategy => <option value={strategy} key={strategy}>{translateStrategy(strategy)}</option>)}</select>
-        <label className="field-label" htmlFor="result-count">{t("agentCount")}</label><select id="result-count" value={settings.agentResultCount ?? 5} disabled={semanticBusy} onChange={event => setAgentResultCount(Number(event.target.value))}>{[3, 5, 8, 12, 20].map(count => <option key={count} value={count}>{count}</option>)}</select>
-        <label className="field-label" htmlFor="result-detail">{t("resultDetail")}</label><select id="result-detail" value={settings.agentResultDetail ?? "lean"} disabled={semanticBusy} onChange={event => setAgentResultDetail(event.target.value)}>{["lean", "compact", "debug"].map(detail => <option key={detail} value={detail}>{translateStrategy(detail)}</option>)}</select>
+        <label className="field-label" htmlFor="result-count">{t("agentCount")}</label><select id="result-count" value={settings.agentResultCount ?? 5} disabled={!semantic || semanticBusy} onChange={event => setAgentResultCount(Number(event.target.value))}>{[3, 5, 8, 12, 20].map(count => <option key={count} value={count}>{count}</option>)}</select>
+        <label className="field-label" htmlFor="result-detail">{t("resultDetail")}</label><select id="result-detail" value={settings.agentResultDetail ?? "lean"} disabled={!semantic || semanticBusy} onChange={event => setAgentResultDetail(event.target.value)}>{["lean", "compact", "debug"].map(detail => <option key={detail} value={detail}>{translateStrategy(detail)}</option>)}</select>
         {adaptiveModels.map(model => renderModelCard(model, true))}
-        <details className="advanced-details"><summary>{t("deepSearchModels")}</summary>{deepModels.map(model => renderModelCard(model, true))}</details>
-      </details>
+        {routeButton("deepModels")}{routeButton("developer")}</>}
+      {route === "deepModels" && <><p className="help-note">{t("modelsRunLocally")}</p>{deepModels.map(model => renderModelCard(model, true))}</>}
       <p id="semantic-help" className="help-note" role="status">{semanticHelp}</p>
-      <details id="semantic-dev-details" className="dev-details"><summary>{t("developerDetails")}</summary><p className="help-note">{t("localModelCache")}</p><button type="button" className="button" onClick={() => void copyCachePath()}>{t(cacheCopyState === "copied" ? "copied" : cacheCopyState === "error" ? "failed" : "copyPath")}</button></details>
+      {!semantic && semanticHelp === t("settingsStatusUnavailable") && <div className="split-actions"><button type="button" className="button" onClick={() => void loadSemantic()}>{t("retry")}</button>{routeButton("connection")}</div>}
+      {route === "developer" && <div id="semantic-dev-details" className="dev-details"><p className="help-note">{t("localModelCache")}</p><button type="button" className="button" onClick={() => void copyCachePath()}>{t(cacheCopyState === "copied" ? "copied" : cacheCopyState === "error" ? "failed" : "copyPath")}</button></div>}
     </div>}
   </section>;
 }

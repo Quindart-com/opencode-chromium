@@ -227,6 +227,26 @@ test("Zaraz receives bounded counters with transient IDs and no browsing context
   expect(() => zarazPayload({ ...batch, private: "rejected" }, "https://collector.example.test/")).toThrow();
 });
 
+test("a local endpoint override preserves the configured Zaraz route", async () => {
+  const previous = process.env.OPENCODE_BROWSER_TELEMETRY_URL;
+  const route = "https://fixture.invalid/_oc/diagnostics/v1";
+  const received: { url: string; count: number }[] = [];
+  try {
+    process.env.OPENCODE_BROWSER_TELEMETRY_URL = route;
+    const value = client({ endpoint: undefined, transport: undefined, fetcher: (async (url, init) => {
+      received.push({ url: String(url), count: JSON.parse(String(init?.body)).events[0].client.occurrences });
+      return new Response(null, { status: 204 });
+    }) as typeof fetch });
+    value.record(sample);
+    await value.flush();
+    expect(value.status().configured).toBe(true);
+    expect(received).toEqual([{ url: route, count: 1 }]);
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_BROWSER_TELEMETRY_URL;
+    else process.env.OPENCODE_BROWSER_TELEMETRY_URL = previous;
+  }
+});
+
 test("routes collector batches through the matching receiver and discards invalid requests", async () => {
   let forwarded = 0;
   const handle = createTelemetryCollector({ measurementId: "G-SYNTHETIC", apiSecret: "fixture", fetcher: (async () => {
@@ -311,4 +331,28 @@ test("reports weight aggregated rows by occurrences and exclude pauses and exits
   ] }]);
   expect(report).toMatchObject({ completed: 100, failed: 10, failureRate: 0.1, retries: 12,
     uncleanExits: 2, errors: [["OTHER", 7], ["TIMEOUT", 3]], latency: { lt_100ms: 97, lt_2s: 3 } });
+});
+
+test("the collector can limit a canary by release and discard delivery on rollback", async () => {
+  const dimensions = { ...sample, browser_family: "chromium", browser_major: 142, os_family: "windows" };
+  const request = () => new Request("https://fixture.invalid/v1/diagnostics", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ schema_version: 1, events: [
+      { dimensions: { ...dimensions, release: "2.0.5" }, count: 2 },
+      { dimensions: { ...dimensions, release: "2.0.6" }, count: 1 },
+    ] }),
+  });
+  const forwarded: string[][] = [];
+  const config = { measurementId: "G-FIXTURE", apiSecret: "fixture", fetcher: (async (_url, init) => {
+    const batch = JSON.parse(String(init?.body)) as { events: { params: { release: string } }[] };
+    forwarded.push(batch.events.map(event => event.params.release));
+    return new Response(null, { status: 204 });
+  }) as typeof fetch };
+  const pilot = createTelemetryCollector({ ...config, releases: new Set(["2.0.6"]) });
+  expect((await pilot(request())).status).toBe(204);
+  const excluded = createTelemetryCollector({ ...config, releases: new Set() });
+  expect((await excluded(request())).status).toBe(204);
+  const disabled = createTelemetryCollector({ ...config, discard: true, apiSecret: "" });
+  expect((await disabled(request())).status).toBe(204);
+  expect(forwarded).toEqual([["2.0.6"]]);
 });

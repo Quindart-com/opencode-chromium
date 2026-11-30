@@ -3,14 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { readJsonIfPresent } from "../../shared/node-files.ts";
 import { PRODUCT } from "../../shared/product.ts";
-import { record } from "../../shared/values.ts";
+import { normalizeProfileLabel,record } from "../../shared/values.ts";
 
 export const LADYBIRD_PROFILE = "ladybird";
 export const LADYBIRD_LABEL = "Ladybird (Experimental)";
-export const LADYBIRD_PLATFORM_SUPPORTED = process.platform === "linux" || process.platform === "darwin";
+export const LADYBIRD_PLATFORM_SUPPORTED = process.platform === "linux" || (process.platform === "darwin" && process.arch === "arm64");
 
 export interface LadybirdConfig {
   driver: string;
+  profileLabel?: string;
 }
 
 export function ladybirdConfigPath() {
@@ -21,25 +22,30 @@ export function ladybirdConfigPath() {
 
 export function validateLadybirdConfig(input: unknown): LadybirdConfig {
   if (!LADYBIRD_PLATFORM_SUPPORTED) {
-    throw new Error("Ladybird support is available on Linux and macOS.");
+    throw new Error("Ladybird support is available on Linux and Apple silicon macOS.");
   }
-  const { driver } = record(input);
+  const { driver, profileLabel } = record(input);
   if (typeof driver !== "string" || !path.posix.isAbsolute(driver) || [...driver].some(char => char.charCodeAt(0) < 32)) {
     throw new Error("Provide the absolute path to Ladybird's WebDriver executable.");
   }
-  fs.accessSync(driver, fs.constants.X_OK);
-  return { driver };
+  try {
+    fs.accessSync(driver, fs.constants.X_OK);
+    if (!fs.statSync(driver).isFile()) throw new Error();
+  } catch { throw new Error("Ladybird WebDriver is missing or not executable at " + driver + ". Use ladybird configure --driver with its executable path."); }
+  if (profileLabel != null && typeof profileLabel !== "string") throw new Error("Ladybird profile label must be text.");
+  const label = normalizeProfileLabel(profileLabel);
+  return { driver, ...(label ? { profileLabel: label } : {}) };
+}
+
+export function inspectLadybirdConfig(): { config: LadybirdConfig | null; reason?: string } {
+  try {
+    const file = ladybirdConfigPath();
+    const defaults = { driver: process.platform === "linux" ? "/opt/ladybird/bin/WebDriver" : "/Applications/Ladybird.app/Contents/MacOS/WebDriver" };
+    const config = validateLadybirdConfig(fs.existsSync(file) ? readJsonIfPresent(file) : defaults);
+    return { config };
+  } catch (error) { return { config: null, reason: error instanceof Error ? error.message : "Ladybird WebDriver is unavailable." }; }
 }
 
 export function readLadybirdConfig(): LadybirdConfig | null {
-  if (!LADYBIRD_PLATFORM_SUPPORTED) return null;
-  try {
-    const file = ladybirdConfigPath();
-    if (fs.existsSync(file)) return validateLadybirdConfig(readJsonIfPresent(file));
-    if (process.platform === "linux") return validateLadybirdConfig({ driver: "/opt/ladybird/bin/WebDriver" });
-    if (process.platform === "darwin" && process.arch === "arm64") {
-      return validateLadybirdConfig({ driver: "/Applications/Ladybird.app/Contents/MacOS/WebDriver" });
-    }
-  } catch { /* A missing or invalid driver is not available for selection. */ }
-  return null;
+  return LADYBIRD_PLATFORM_SUPPORTED ? inspectLadybirdConfig().config : null;
 }

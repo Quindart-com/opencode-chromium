@@ -1,4 +1,3 @@
-import { tool as openCodeTool } from "@opencode-ai/plugin";
 import { Buffer } from "node:buffer";
 import { z } from "zod";
 import { markBrowserClientUsed,startBrowserClientPresence } from "../../browser/client-identity.ts";
@@ -110,10 +109,10 @@ function nativeTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
 }
 
 function legacyTool(name: string, definition: RuntimeTool, runtime: AgentBrowserRuntime) {
-  return openCodeTool({
+  return {
     description: definition.description,
     args: definition.inputSchema instanceof z.ZodObject ? definition.inputSchema.shape : {},
-    async execute(args, context) {
+    async execute(args: unknown, context: BrowserContext) {
       const result = await trackRuntime(runtime).call(() => dispatchBrowserTool({ [name]: definition }, name, args, {
         ...context,
         agent: "opencode",
@@ -125,7 +124,7 @@ function legacyTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
         metadata: { ...contractMetadata(), tool: name, sessionId: record(result).sessionId ?? null },
       };
     },
-  });
+  };
 }
 
 function createLegacyOpenCodeHooks(options: OpenCodeOptions = {}) {

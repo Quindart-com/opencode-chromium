@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { BrowserRuntimeError } from "../core/errors.ts";
-import { ProfileSelectionError,type BrowserProfile } from "../core/profiles.ts";
+import { implicitBrowserProfile,ProfileSelectionError,type BrowserProfile } from "../core/profiles.ts";
 import { PLUGIN_VERSION } from "../core/versions.ts";
 import { defaultIpcPath } from "../shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../shared/node-framing.ts";
@@ -236,8 +236,8 @@ export function chooseBrowserProfile<T extends BrowserProfile>(profiles: T[], pr
     if (!profile) throw new ProfileSelectionError("PROFILE_DISCONNECTED", "Browser profile is not connected: " + profileId);
     return profile;
   }
-  const first = profiles[0];
-  if (profiles.length === 1 && first) return first;
+  const single = implicitBrowserProfile(profiles);
+  if (single) return single;
   if (!profiles.length) throw new ProfileSelectionError("NO_BROWSER_PROFILE", "No browser profiles are connected. Open a browser profile with the extension installed, then retry.");
   const labels = new Map<string, T[]>();
   for (const profile of profiles) { const label = profile.profileLabel?.toLocaleLowerCase(); if (label) labels.set(label, [...(labels.get(label) ?? []), profile]); }
@@ -292,9 +292,10 @@ export async function listBrowserProfiles(options: ProfileOptions = {}) {
       if (result?.status === "fulfilled") profiles.push(result.value);
       // A busy live host can miss a probe; only the owner removes its registration.
     }
-    if (readLadybirdConfig()) {
+    const ladybird = readLadybirdConfig();
+    if (ladybird) {
       const profile = normalizeProfileRegistration({
-        profileId: LADYBIRD_PROFILE, profileLabel: LADYBIRD_LABEL, browserName: "Ladybird", ipcPath: "managed",
+        profileId: LADYBIRD_PROFILE, profileLabel: ladybird.profileLabel ?? LADYBIRD_LABEL, browserName: "Ladybird", ipcPath: "managed",
       });
       if (profile) profiles.push({
         ...profile, ipcPath: null, experimental: true,

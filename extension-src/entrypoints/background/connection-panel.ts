@@ -10,6 +10,15 @@ export async function connectionPanelMessage(message: { type: string; params?: R
 }) {
   const ownPanelTab = dependencies.panelUrl && sender.url === dependencies.panelUrl && sender.tab?.url === dependencies.panelUrl && sender.frameId === 0;
   if (sender.id !== dependencies.extensionId || sender.tab && !ownPanelTab) throw new Error("Open connection controls from the extension panel");
+  if (message.type === "GET_REPOSITORY_STAR" || message.type === "ADD_REPOSITORY_STAR") {
+    if (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)) {
+      throw new Error("Open repository actions from the extension panel");
+    }
+    if (message.type === "GET_REPOSITORY_STAR") return dependencies.rpc.request("repositoryStar.status", {}, { timeoutMs: 6500 });
+    const account = message.params?.account;
+    if (typeof account !== "string" || !account || account.length > 100) throw new Error("Missing GitHub account");
+    return dependencies.rpc.request("repositoryStar.add", { account }, { timeoutMs: 16500 });
+  }
   if (message.type === "SET_PATTERN_SHARING" && (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)))
     throw Error("Manage task sharing from the extension panel");
   if(message.type==="GET_SITE_SETTINGS") return dependencies.rpc.request("siteSettings.status",{}, {timeoutMs:2500});

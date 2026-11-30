@@ -84,22 +84,84 @@ jobs:
       - run: node scripts/verify-firefox-extension.js --claims-only
       - run: node scripts/verify-firefox-uploads.js
       - run: node scripts/verify-firefox-uploads.js --frames
+      - name: Verify Zen 1.24.2b on Wayland with the signed 2.0.5 add-on
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          curl --fail --location --retry 3 --max-time 180 https://github.com/zen-browser/desktop/releases/download/1.24.2b/zen.linux-x86_64.tar.xz -o "$testdir/zen.tar.xz"
+          curl --fail --location --retry 3 --max-time 60 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$testdir/store.xpi"
+          (cd "$testdir" && echo 'bcf7e43160ecfe5f29953ed2a984e7a8028a58f2ec0e3114d36bb904d5f5ce80  zen.tar.xz' | sha256sum --check && echo '09400523c9463f7a2d6299b93d4e9b0ff4371d01689eb1109524de8ec9495ba2  store.xpi' | sha256sum --check)
+          tar -xf "$testdir/zen.tar.xz" -C "$testdir"
+          export OPENCODE_BROWSER_ZEN_EXECUTABLE="$testdir/zen/zen"
+          unset OPENCODE_FIREFOX_TEST_EXECUTABLE
+          export MOZ_ENABLE_WAYLAND=1 GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-zen
+          export XDG_RUNTIME_DIR="$testdir/runtime"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends weston
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 > "$testdir/weston.log" 2>&1 &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true' EXIT
+          for i in {1..50}; do [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break; sleep .1; done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          node scripts/verify-firefox-extension.js --zen --wayland --read-only
+          OPENCODE_FIREFOX_TEST_SIGNED_XPI="$testdir/store.xpi" node scripts/verify-firefox-extension.js --zen --wayland --read-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: firefox-parity-results
           path: reports/*parity.json
 
-  ladybird-integration:
-    name: Ladybird / experimental WebDriver / Ubuntu 24.04
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
+  waterfox-reading:
+    name: Waterfox 6.6.17 / Windows x64 / reading and finalize
+    runs-on: windows-2022
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: "1.3.6"
       - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run build && bun run build:extension:firefox
+      - name: Run the original deep-read regression on the pinned Windows distribution
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'waterfox-6.6.17.exe'
+          $unpacked = Join-Path $env:RUNNER_TEMP 'waterfox-6.6.17'
+          curl.exe --fail --location --retry 3 --max-time 300 --output $archive 'https://cdn.waterfox.com/waterfox/releases/6.6.17/WINNT_x86_64/Waterfox%20Setup%206.6.17.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne 'F59DF2FD152AFD476AD941A886A61878FEC17B70D224197B229230A12E50C468') { throw 'Waterfox digest differs' }
+          7z x -bd -y "-o$unpacked" $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:OPENCODE_FIREFOX_TEST_EXECUTABLE = Join-Path $unpacked 'core/waterfox.exe'
+          node scripts/verify-firefox-extension.js --waterfox --read-only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: waterfox-windows-reading
+          path: reports/waterfox-reading-parity.json
+
+  ladybird-integration:
+    name: Ladybird / experimental WebDriver / Ubuntu 24.04
+    needs: package-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: package-candidate
+          path: candidate
+      - name: Install the verified consumer tarball
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./candidate/*.tgz
+          echo "LADYBIRD_TEST_PACKAGE=$RUNNER_TEMP/ladybird-consumer/node_modules/opencode-chromium" >> "$GITHUB_ENV"
       - name: Install pinned Ladybird alpha
         shell: bash
         run: |
@@ -109,21 +171,29 @@ jobs:
           echo '67e33f0a234b672734b8965ea7dd5c63c8f0b616313b91d43522c53ad686b1d4  ladybird.deb' | sha256sum --check
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ./ladybird.deb
-      - run: bun scripts/verify-ladybird.js
+      - run: node scripts/verify-ladybird.js
         env:
           LADYBIRD_TEST_DRIVER: /opt/ladybird/bin/WebDriver
           QT_QPA_PLATFORM: offscreen
 
   ladybird-macos-integration:
     name: Ladybird / experimental WebDriver / Apple silicon macOS
+    needs: package-smoke
     runs-on: macos-15
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
-          bun-version: "1.3.6"
-      - run: bun install --frozen-lockfile --ignore-scripts
+          node-version: "24"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: package-candidate
+          path: candidate
+      - name: Install the verified consumer tarball
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./candidate/*.tgz
+          echo "LADYBIRD_TEST_PACKAGE=$RUNNER_TEMP/ladybird-consumer/node_modules/opencode-chromium" >> "$GITHUB_ENV"
       - name: Test pinned Ladybird alpha
         shell: bash
         run: |
@@ -137,7 +207,7 @@ jobs:
           ditto ladybird-mount/Ladybird.app "Ladybird Test/Ladybird.app"
           export LADYBIRD_TEST_DRIVER="$PWD/Ladybird Test/Ladybird.app/Contents/MacOS/WebDriver"
           test -x "$LADYBIRD_TEST_DRIVER"
-          bun "$GITHUB_WORKSPACE/scripts/verify-ladybird.js"
+          node "$GITHUB_WORKSPACE/scripts/verify-ladybird.js"
 
   verify:
     name: Verify / Ubuntu / Node 24
@@ -198,3 +268,8 @@ jobs:
       - run: bun run pack
       - run: python3 scripts/check-public-artifacts.py ./*.tgz
       - run: bun run test:tarball
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-candidate
+          path: ./*.tgz
+          if-no-files-found: error

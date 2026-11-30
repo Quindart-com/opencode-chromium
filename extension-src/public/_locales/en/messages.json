@@ -1,4 +1,38 @@
 {
+  "localCaptureOnly": { "message": "Off · Local capture available" },
+  "installedComponents": { "message": "Installed components" },
+  "unsavedPreference": { "message": "Save to apply your changes." },
+  "lastKnownSetting": { "message": "Last known setting · $1" },
+  "settingsOffline": { "message": "Local settings are unavailable while disconnected." },
+  "connectionsTitle": { "message": "Connections" },
+  "bridgeSetupTitle": { "message": "Bridge setup" },
+  "assistanceMemory": { "message": "Assistance & memory" },
+  "maintenance": { "message": "Maintenance" },
+  "returnToView": { "message": "Back to $1" },
+  "localCapture": { "message": "Local capture" },
+  "screenshotSharing": { "message": "Screenshot sharing" },
+  "screenshotsEnabledHelp": { "message": "Decision assistance can receive screenshots when it uses this profile." },
+  "screenshotsDisabledHelp": { "message": "Decision assistance cannot receive screenshots from this profile." },
+  "bridgeReadyHelp": { "message": "Agents can use this browser." },
+  "onlineAgents": { "message": "$1 connected" },
+  "addConnection": { "message": "Add a connection" },
+  "profilePrivacy": { "message": "Profile IDs stay hidden until you reveal them." },
+  "permissionsTitle": { "message": "Permissions" },
+  "assistanceSummary": { "message": "Decision help, models & saved actions" },
+  "maintenanceSummary": { "message": "Storage, updates & connection help" },
+  "uploadQuestion": { "message": "When can agents send files?" },
+  "diagnosticsLocalOnly": { "message": "Diagnostics stay on this device. This preference applies to all profiles and agents." },
+  "diagnosticsEnvironment": { "message": "Remote reporting is disabled by the runtime environment." },
+  "componentExtension": { "message": "Browser extension" },
+  "componentCli": { "message": "Global CLI" },
+  "componentController": { "message": "Update controller" },
+  "componentDesired": { "message": "Selected runtime" },
+  "componentWorker": { "message": "Active worker" },
+  "componentAdapter": { "message": "Agent adapter" },
+  "componentCurrent": { "message": "Up to date" },
+  "componentDraining": { "message": "Finishing active sessions" },
+  "componentApproval": { "message": "Approval required" },
+  "componentFailed": { "message": "Update failed" },
   "anonymousDiagnostics": { "message": "Anonymous diagnostics" },
   "diagnosticsDescription": { "message": "Share tool outcomes and errors through Google Analytics. No browsing content. Turn off anytime." },
   "diagnosticsLoadFail": { "message": "Reconnect the browser bridge to load diagnostics settings." },
@@ -45,6 +79,18 @@
   },
   "setupGuide": {
     "message": "Setup guide"
+  },
+  "githubStarAction": {
+    "message": "Star on GitHub"
+  },
+  "githubStarAs": {
+    "message": "Star the repository as $1 on GitHub"
+  },
+  "githubStarThanks": {
+    "message": "Starred. Thanks!"
+  },
+  "githubStarOpen": {
+    "message": "Open GitHub"
   },
   "sourceGithub": {
     "message": "Source on GitHub"
@@ -365,7 +411,7 @@
     "message": "Open the extension from your browser toolbar to check the connection."
   },
   "runtimeConnected": {
-    "message": "Local bridge connected"
+    "message": "Bridge connected"
   },
   "checkingConnection": {
     "message": "Checking connection"
@@ -1409,7 +1455,7 @@
     "message": "Unavailable until the bridge connects"
   },
   "availableToAgent": {
-    "message": "Available to your agent"
+    "message": "Agent tools"
   },
   "bridgeVersion": {
     "message": "Bridge version"

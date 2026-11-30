@@ -40,6 +40,11 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
     const { summarizeLocalDiagnostics } = await import("../telemetry/local.ts");
     console.log(JSON.stringify(await summarizeLocalDiagnostics(), null, 2)); return;
   }
+  if (command === "diagnostics" && rest.length === 1 && ["on", "off", "status"].includes(rest[0] ?? "")) {
+    const { setTelemetryPreference,telemetryPreference } = await import("../telemetry/settings.ts");
+    const { enabled } = rest[0] === "status" ? telemetryPreference() : setTelemetryPreference(rest[0] === "on");
+    console.log(JSON.stringify({ enabled, scope: "runtime" }, null, 2)); return;
+  }
   if (command === "harness" && rest[0] === "reconnect") {
     const { reconnectHarness } = await import("../management/harness-reconnect.ts");
     console.log(JSON.stringify(await reconnectHarness(rest[1], runtimeDir()), null, 2)); return;

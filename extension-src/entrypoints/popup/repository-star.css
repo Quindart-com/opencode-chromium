@@ -1,0 +1,42 @@
+.compact-popup #app-footer .repository-star {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 550;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+}
+.repository-star-glyph { flex: none; fill: transparent; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; }
+.compact-popup #app-footer .repository-star:is(button,a):hover,
+.compact-popup #app-footer .repository-star:is(button,a):focus-visible { background: var(--surface-raised); color: var(--text); border-color: var(--surface-border); }
+.compact-popup #app-footer .repository-star[aria-busy=true] { opacity: .65; }
+.compact-popup #app-footer .repository-star-thanks { color: var(--accent); }
+.repository-star-thanks .repository-star-glyph { fill: currentColor; }
+.repository-star-confetti { pointer-events: none; position: absolute; inset-inline-start: 12px; top: 50%; }
+.repository-star-confetti i { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .repository-star-glyph { transition: transform 140ms ease-out; }
+  .repository-star:hover .repository-star-glyph { transform: rotate(-9deg); }
+  .repository-star:active .repository-star-glyph { transform: scale(.9); }
+  .repository-star-thanks .repository-star-glyph { animation: repository-star-pop 380ms cubic-bezier(.2,.7,.3,1); }
+  .repository-star-confetti i { display: block; position: absolute; width: 2px; height: 4px; border-radius: 1px; background: var(--accent); opacity: 0; animation: repository-star-spark 480ms ease-out both; }
+  .repository-star-confetti i:nth-child(1) { --angle: -70deg; }
+  .repository-star-confetti i:nth-child(2) { --angle: -32deg; }
+  .repository-star-confetti i:nth-child(3) { --angle: 9deg; }
+  .repository-star-confetti i:nth-child(4) { --angle: 55deg; }
+  .repository-star-confetti i:nth-child(5) { --angle: 105deg; }
+  .repository-star-confetti i:nth-child(6) { --angle: -114deg; }
+  .repository-star-confetti i:nth-child(even) { background: var(--warn); }
+  @keyframes repository-star-pop { 0% { transform: scale(.82) rotate(-12deg); } 55% { transform: scale(1.18) rotate(5deg); } 100% { transform: none; } }
+  @keyframes repository-star-spark { 0% { transform: rotate(var(--angle)) translateY(-5px) scale(.5); opacity: 0; } 22% { opacity: 1; } 100% { transform: rotate(var(--angle)) translateY(-18px) scale(.65); opacity: 0; } }
+}

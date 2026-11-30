@@ -1,4 +1,38 @@
 {
+  "localCaptureOnly": { "message": "已关闭 · 本地截图可用" },
+  "installedComponents": { "message": "已安装的组件" },
+  "unsavedPreference": { "message": "保存以应用更改。" },
+  "lastKnownSetting": { "message": "上次已知设置 · $1" },
+  "settingsOffline": { "message": "未连接时无法访问本地设置。" },
+  "connectionsTitle": { "message": "连接" },
+  "bridgeSetupTitle": { "message": "配置连接桥" },
+  "assistanceMemory": { "message": "辅助与记忆" },
+  "maintenance": { "message": "维护" },
+  "returnToView": { "message": "返回$1" },
+  "localCapture": { "message": "本地截图" },
+  "screenshotSharing": { "message": "共享截图" },
+  "screenshotsEnabledHelp": { "message": "辅助决策在使用此配置时可接收截图。" },
+  "screenshotsDisabledHelp": { "message": "辅助决策无法接收此配置的截图。" },
+  "bridgeReadyHelp": { "message": "智能体可以使用此浏览器。" },
+  "onlineAgents": { "message": "已连接 $1 个" },
+  "addConnection": { "message": "添加连接" },
+  "profilePrivacy": { "message": "配置标识符默认隐藏，可手动显示。" },
+  "permissionsTitle": { "message": "权限" },
+  "assistanceSummary": { "message": "辅助决策、模型及已保存的操作" },
+  "maintenanceSummary": { "message": "存储、更新和连接帮助" },
+  "uploadQuestion": { "message": "何时允许智能体发送文件？" },
+  "diagnosticsLocalOnly": { "message": "诊断信息保留在此设备上。此偏好适用于所有配置和智能体。" },
+  "diagnosticsEnvironment": { "message": "运行环境已禁用远程诊断报告。" },
+  "componentExtension": { "message": "浏览器扩展" },
+  "componentCli": { "message": "全局 CLI" },
+  "componentController": { "message": "更新控制器" },
+  "componentDesired": { "message": "选定的运行时" },
+  "componentWorker": { "message": "活动工作进程" },
+  "componentAdapter": { "message": "智能体适配器" },
+  "componentCurrent": { "message": "已是最新" },
+  "componentDraining": { "message": "正在完成活动会话" },
+  "componentApproval": { "message": "需要批准" },
+  "componentFailed": { "message": "更新失败" },
   "anonymousDiagnostics": { "message": "匿名诊断" },
   "diagnosticsDescription": { "message": "通过 Google Analytics 分享工具结果和错误。不包含浏览内容，可随时关闭。" },
   "diagnosticsLoadFail": { "message": "请重新连接浏览器桥接程序以加载诊断设置。" },
@@ -45,6 +79,18 @@
   },
   "setupGuide": {
     "message": "设置指南"
+  },
+  "githubStarAction": {
+    "message": "在 GitHub 加星"
+  },
+  "githubStarAs": {
+    "message": "以 GitHub 用户 $1 的身份为仓库加星"
+  },
+  "githubStarThanks": {
+    "message": "感谢加星！"
+  },
+  "githubStarOpen": {
+    "message": "打开 GitHub"
   },
   "sourceGithub": {
     "message": "GitHub 源代码"
@@ -365,7 +411,7 @@
     "message": "请从浏览器工具栏打开扩展程序以检查连接。"
   },
   "runtimeConnected": {
-    "message": "本地桥接已连接"
+    "message": "连接桥已连接"
   },
   "checkingConnection": {
     "message": "正在检查连接"
@@ -1409,7 +1455,7 @@
     "message": "本地桥接连接后可用"
   },
   "availableToAgent": {
-    "message": "代理可用功能"
+    "message": "智能体工具"
   },
   "bridgeVersion": {
     "message": "桥接版本"

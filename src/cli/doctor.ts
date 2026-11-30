@@ -5,7 +5,7 @@ import { createBrowserAgent } from "../adapters/sdk/index.ts";
 import { participantActive,participantBusy,participants,reapParticipants } from "../control/leases.ts";
 import { errorMessage } from "../core/errors.ts";
 import { inspectBrowserMarketplace } from "../management/marketplace.ts";
-import { readProfileRegistrations } from "../shared/profile-registry.ts";
+import { isFirefoxRegistration,readProfileRegistrations } from "../shared/profile-registry.ts";
 import { inspectProjectBrowserPlugin } from "./codex-marketplace.ts";
 import { connectionDoctor } from "./connection-doctor.ts";
 import { firefoxHealth } from "./firefox.ts";
@@ -44,7 +44,7 @@ export async function runDoctor({ json = false, repairRuntime = false } = {}) {
     check("schema-budget", Buffer.byteLength(JSON.stringify(tools)) < MAX_SCHEMA_BYTES, { bytes: Buffer.byteLength(JSON.stringify(tools)), maxBytes: MAX_SCHEMA_BYTES }),
     check("stale-client-paths", !fs.existsSync(path.join(info.root, ["opencode", "plugin"].join("-"))) && !fs.existsSync(path.join(info.root, ["codex", "adapter"].join("-"))), {}),
   ];
-  for (const profile of readProfileRegistrations().filter(item => /Firefox|LibreWolf/i.test(item.browserName ?? ""))) {
+  for (const profile of readProfileRegistrations().filter(isFirefoxRegistration)) {
     try {
       const health = await firefoxHealth(profile.profileId);
       checks.push(check("firefox-remote-agent", health.configured && health.reachable, health));

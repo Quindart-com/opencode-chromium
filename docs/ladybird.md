@@ -14,11 +14,24 @@ For an unpacked package, a source build, or a custom installation directory, poi
 
     npx -y opencode-chromium@latest ladybird configure --driver "/absolute/path/to/WebDriver"
 
+Add `--dry-run` to preview a change. Use `ladybird configure --label "Layout QA"` to name the profile. Its ID stays `ladybird`. When one connected extension and Ladybird are available, opening a session without a profile selects the extension.
+
 Select the profile by the ID `ladybird` or its displayed label. For example, send this to `browser_session` to open the profile, then use `new-tab` or start `browser_run` with a navigation step.
 
     {"action":"open","profile":"ladybird","sessionId":"ladybird-check"}
 
 The first managed tab launches the driver on an OS-assigned loopback port. If startup fails, check the driver path and the browser's runtime libraries. The headless launcher uses CPU painting for screenshot compatibility.
+
+## Runtime settings
+
+These CLI commands apply to the runtime shared by the agent apps and browser profiles.
+
+| Setting | Commands |
+| --- | --- |
+| Diagnostics | `diagnostics status`, `diagnostics on`, `diagnostics off` and `diagnostics summary` control and inspect the local tool journal. |
+| Managed runtime updates | `updates status`, `updates on` and `updates off` inspect or change automatic updates after setup. Install Ladybird itself through its distributor. |
+| Action Memory | `memory enable`, `memory pause`, `memory resume`, `memory disable` and `memory status` use the same local store as the extension. Ladybird records eligible steps under the `ladybird` profile. |
+| Decision provider | `providers status` and `providers configure --help` show the runtime-wide provider and text-sharing settings used for eligible saved-recipe selection. Ladybird page search uses the local lexical implementation. |
 
 ## What works in this implementation
 
@@ -33,6 +46,7 @@ Keep the driver on loopback. The plugin starts its own local process, and a Lady
 
 ## Verify on a pinned build
 
-    LADYBIRD_TEST_DRIVER=/opt/ladybird/bin/WebDriver bun scripts/verify-ladybird.js
+    bun run build
+    LADYBIRD_TEST_DRIVER=/opt/ladybird/bin/WebDriver node scripts/verify-ladybird.js
 
-The integration check runs the four public tools against a local form fixture and removes the temporary configuration and browser session after the run. The PR workflow uses Ladybird 2026.47.7 on Ubuntu 24.04 and Apple silicon macOS.
+The integration check previews and persists CLI settings, opens the named profile and runs the four public tools against a local form fixture. It removes the temporary configuration and browser session after the run. The PR workflow installs the candidate npm tarball and runs the check on Ladybird 2026.47.7 for Ubuntu 24.04 amd64 and Apple silicon macOS.

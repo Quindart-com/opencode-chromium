@@ -1,4 +1,38 @@
 {
+  "localCaptureOnly": { "message": "Выкл. · Локальные снимки доступны" },
+  "installedComponents": { "message": "Установленные компоненты" },
+  "unsavedPreference": { "message": "Сохраните изменения, чтобы применить их." },
+  "lastKnownSetting": { "message": "Последнее известное состояние · $1" },
+  "settingsOffline": { "message": "Локальные настройки недоступны без подключения." },
+  "connectionsTitle": { "message": "Подключения" },
+  "bridgeSetupTitle": { "message": "Настройка моста" },
+  "assistanceMemory": { "message": "Помощь и память" },
+  "maintenance": { "message": "Обслуживание" },
+  "returnToView": { "message": "Назад к $1" },
+  "localCapture": { "message": "Локальный снимок" },
+  "screenshotSharing": { "message": "Передача снимков" },
+  "screenshotsEnabledHelp": { "message": "При использовании этого профиля помощник может получать снимки экрана." },
+  "screenshotsDisabledHelp": { "message": "Передача снимков этого профиля помощнику отключена." },
+  "bridgeReadyHelp": { "message": "Агенты могут использовать этот браузер." },
+  "onlineAgents": { "message": "Подключено: $1" },
+  "addConnection": { "message": "Добавить подключение" },
+  "profilePrivacy": { "message": "Идентификаторы профилей скрыты, пока вы их не откроете." },
+  "permissionsTitle": { "message": "Разрешения" },
+  "assistanceSummary": { "message": "Помощь в решениях, модели и сохранённые действия" },
+  "maintenanceSummary": { "message": "Хранилище, обновления и помощь с подключением" },
+  "uploadQuestion": { "message": "Когда агенты могут отправлять файлы?" },
+  "diagnosticsLocalOnly": { "message": "Диагностика хранится на этом устройстве. Настройка действует для всех профилей и агентов." },
+  "diagnosticsEnvironment": { "message": "Среда выполнения отключила отправку диагностики." },
+  "componentExtension": { "message": "Расширение браузера" },
+  "componentCli": { "message": "Глобальный CLI" },
+  "componentController": { "message": "Контроллер обновлений" },
+  "componentDesired": { "message": "Выбранная среда" },
+  "componentWorker": { "message": "Активный процесс" },
+  "componentAdapter": { "message": "Адаптер агента" },
+  "componentCurrent": { "message": "Актуальная версия" },
+  "componentDraining": { "message": "Завершение активных сеансов" },
+  "componentApproval": { "message": "Требуется подтверждение" },
+  "componentFailed": { "message": "Сбой обновления" },
   "anonymousDiagnostics": { "message": "Анонимная диагностика" },
   "diagnosticsDescription": { "message": "Передавать результаты и ошибки инструментов через Google Analytics. Без содержимого страниц. Можно отключить в любое время." },
   "diagnosticsLoadFail": { "message": "Подключите мост браузера заново, чтобы загрузить настройки диагностики." },
@@ -45,6 +79,18 @@
   },
   "setupGuide": {
     "message": "Руководство по настройке"
+  },
+  "githubStarAction": {
+    "message": "Поставить звезду"
+  },
+  "githubStarAs": {
+    "message": "Поставить звезду репозиторию на GitHub от имени $1"
+  },
+  "githubStarThanks": {
+    "message": "Спасибо за звезду!"
+  },
+  "githubStarOpen": {
+    "message": "Открыть GitHub"
   },
   "sourceGithub": {
     "message": "Исходный код на GitHub"
@@ -365,7 +411,7 @@
     "message": "Откройте расширение на панели браузера, чтобы проверить подключение."
   },
   "runtimeConnected": {
-    "message": "Локальный мост подключён"
+    "message": "Мост подключён"
   },
   "checkingConnection": {
     "message": "Проверка подключения"
@@ -1409,7 +1455,7 @@
     "message": "Недоступно без локального соединения"
   },
   "availableToAgent": {
-    "message": "Доступно вашему агенту"
+    "message": "Инструменты агента"
   },
   "bridgeVersion": {
     "message": "Версия моста"

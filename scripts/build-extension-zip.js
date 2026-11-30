@@ -29,7 +29,7 @@ const zip = new yazl.ZipFile();
 const entries = [];
 
 function collect(directory, prefix) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     if (entry.name === ".DS_Store" || entry.name === "node_modules" || entry.name === ".git") continue;
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
     const absolute = path.join(directory, entry.name);
@@ -37,7 +37,7 @@ function collect(directory, prefix) {
       collect(absolute, relative);
     } else {
       entries.push(relative);
-      zip.addFile(absolute, relative);
+      zip.addFile(absolute, relative, { mtime: new Date("2020-01-01T00:00:00Z"), mode: 0o100644 });
     }
   }
 }

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import { firefoxConfigPath,validateEndpoint } from "../../native-host/src/firefox/backend.ts";
 import { atomicWrite } from "../management/transaction.js";
-import { readProfileRegistrations } from "../shared/profile-registry.ts";
+import { isFirefoxRegistration,readProfileRegistrations } from "../shared/profile-registry.ts";
 import { record } from "../shared/values.ts";
 
 export async function firefoxHealth(profileId: string) {
@@ -31,7 +31,7 @@ export async function runFirefoxCommand(argv: string[]) {
   const endpoint = validateEndpoint(`ws://127.0.0.1:${port}/session`);
   const profile = readProfileRegistrations().find(item => item.profileId === profileId);
   if (!profile) throw new Error("Connect the Firefox extension first, then copy its profile ID from Profiles");
-  if (!/Firefox|LibreWolf/i.test(profile.browserName ?? "")) throw new Error("The selected profile is not registered by a Firefox-based browser");
+  if (!isFirefoxRegistration(profile)) throw new Error("The selected profile is not registered by a Firefox-based browser");
   if (!argv.includes("--dry-run")) atomicWrite(file, JSON.stringify({ endpoint }, null, 2) + "\n");
   return { profileId, endpoint, dryRun: argv.includes("--dry-run"), launchArguments: ["--remote-debugging-port", String(port)], instruction: "Add these arguments when launching the selected profile. Configuration does not restart your browser. The extension verifies tab identity before attaching." };
 }
