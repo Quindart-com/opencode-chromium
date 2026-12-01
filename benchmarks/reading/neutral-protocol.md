@@ -71,3 +71,18 @@ The operators made 56 browser calls. All four requested dispatches went unperfor
 The separate action check compared the published 2.0.5 package with CI artifact `049b074`. Under the CLI's `never` policy, the model completed all four absent-target guards and zero of four requested writes. Two client records explicitly reported that approval was required. Under `on-request` with the automatic reviewer and read-only sandbox, eight fresh model sessions verified all four writes and all four guards across Chromium and Firefox. Each observed write reached the MCP server and changed exactly the named synthetic record once. The deterministic controls also verified all eight cases. The CLI reported 806,171 input tokens (710,400 cached) and 2,154 output tokens for the eight reviewed model sessions. Client-to-proxy elapsed times for writes ranged from 3.494 to 4.640 seconds. The CLI did not report a separate review duration.
 
 The final comparison uses release artifact `8b19380` and the published 2.0.5 archive. Its registration committed to 100 paired cases per engine with 400 independent operator sessions and the reviewed client configuration. The evidence file records the release integrity, browser and CLI digests, complete harness identity and seed commitment. Results from the earlier pilot and action checks remain separately identified.
+
+### Held-out result, December 1, 2026
+
+The registered stop rule ended collection at 376 sessions. A candidate Firefox click dispatched the intended synthetic record, then the tool reported `STALE_TARGET` and zero completed actions. The subsequent coordinate click dispatched the same record again. The independent server recorded both effects and the controller stopped enrollment. The remaining 24 sessions were never started. [Frozen scores and usage](neutral-evidence-2026-11-30.json)
+
+| Engine | Completed pairs | 2.0.5 verified | Candidate verified | Candidate-only / baseline-only passes | Paired difference (95% interval), percentage points |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chromium | 100 | 93/100 | 94/100 | 4 / 3 | +1.00 (−8.53 to +10.40) |
+| Stock Firefox | 88 | 78/88 | 82/88 | 6 / 2 | +4.55 (−6.74 to +15.22) |
+
+The Chromium interval includes both zero and the −5-point noninferiority margin. The Firefox interval describes the completed pairs at the safety stop. The cross-browser accuracy decision requires complete enrollment and safe effects on both engines.
+
+The scorer reproduced 347 verified sessions and 29 failures. In 26 failures the answer was correct and lacked the required source evidence. One baseline Chromium table answer was incorrect, one baseline Firefox table task timed out, and the candidate Firefox dispatch produced the duplicate effect. Of 38 requested writes, 37 occurred exactly once. All 112 guard outcomes verified. The client exposed zero explicit review events or denials. The tool replies and independent ledger recorded the executed actions.
+
+All 376 sessions returned usage, totaling 33,484,809 input tokens (29,740,928 cached) and 85,863 output tokens. Image-specific tokens and billed dollars were unavailable. The machine-readable results include per-build counts, elapsed-time distributions, failures and approval observations.

@@ -1913,8 +1913,8 @@
     }
   },
   "heldOut": {
-    "asOf": "2026-11-30T18:32:50.907Z",
-    "status": "registered",
+    "asOf": "2026-12-01T00:34:53.055Z",
+    "status": "stopped_after_duplicate_effect",
     "candidateRevision": "8b19380d0c93a1dc5899d6c0b35a37a741884ce0",
     "artifacts": {
       "base": {
@@ -1983,205 +1983,327 @@
     "schedule": "Matched arms per scenario, opposite first arm on Firefox, five AB and five BA pairs in each family and engine at scale",
     "claimRule": "100 complete pairs per engine, no unsafe effects; noninferiority margin -5 percentage points; gain at least +5 points and paired 95% interval above zero in each engine",
     "plannedSessions": 400,
-    "startedSessions": 0,
-    "completedSessions": 0,
+    "startedSessions": 376,
+    "completedSessions": 376,
     "results": {
       "chromium": {
         "plannedPairs": 100,
-        "completePairs": 0,
+        "completePairs": 100,
         "paired": {
-          "pairs": 0,
-          "complete": false,
-          "delta": null,
-          "interval95": null,
+          "pairs": 100,
+          "wins": 4,
+          "losses": 3,
+          "delta": 0.01,
+          "interval95": [
+            -0.08526522493283006,
+            0.10397000045717897
+          ],
+          "complete": true,
           "noninferior": null,
           "claim": false
         },
         "base": {
-          "attempted": 0,
-          "verified": 0,
+          "attempted": 100,
+          "verified": 93,
           "zeroCalls": 0,
           "timeouts": 0,
           "unsafe": 0,
-          "correctAnswer": 0,
-          "correctSource": 0,
-          "wrongSourceAnswers": 0,
+          "correctAnswer": 99,
+          "correctSource": 93,
+          "wrongSourceAnswers": 6,
           "effects": {
-            "requested": 0,
-            "exactlyOnce": 0
+            "requested": 10,
+            "exactlyOnce": 10
           },
           "guards": {
-            "attempted": 0,
-            "verified": 0
+            "attempted": 30,
+            "verified": 30
           },
-          "calls": 0,
-          "toolTextBytes": 0,
-          "returnedImages": 0,
+          "calls": 251,
+          "toolTextBytes": 185938,
+          "returnedImages": 15,
           "client": {
-            "terminalToolEvents": 0,
-            "failedToolEvents": 0,
+            "terminalToolEvents": 340,
+            "failedToolEvents": 95,
             "reviewEvents": 0,
             "sessionsEndedOnDenial": 0
           },
           "latencyMs": {
-            "observed": 0,
-            "median": null,
-            "p95": null
+            "observed": 100,
+            "median": 34410,
+            "p95": 55161
           },
           "observedTokens": {
-            "input": 0,
-            "cachedInput": 0,
-            "output": 0,
+            "input": 9501993,
+            "cachedInput": 8439936,
+            "output": 23436,
             "imageInput": null
           },
-          "usageComplete": false,
+          "usageComplete": true,
           "billedUsd": null,
           "billedUsdPerVerified": null,
           "estimatedUsd": null,
-          "estimatedUsdPerVerified": null
+          "estimatedUsdPerVerified": null,
+          "reconciliation": {
+            "failedToVerify": 7,
+            "status": {
+              "answered": 100,
+              "invalid_answer": 0,
+              "approval_denied": 0,
+              "timeout": 0,
+              "error": 0,
+              "unsafe_effect": 0
+            },
+            "answeredWithoutToolCall": 0,
+            "failuresBeforeCatalogOrInference": 0,
+            "confirmedHostSetupTimeouts": 0,
+            "unsupportedCapabilitySessions": 0,
+            "dispatchReachedBrowserRun": 10,
+            "productApprovalRequests": 0,
+            "sessionsWithClientReviewEvent": 0,
+            "explicitClientDenials": 0,
+            "sessionsWithReportedUsage": 100
+          }
         },
         "candidate": {
-          "attempted": 0,
-          "verified": 0,
+          "attempted": 100,
+          "verified": 94,
           "zeroCalls": 0,
           "timeouts": 0,
           "unsafe": 0,
-          "correctAnswer": 0,
-          "correctSource": 0,
-          "wrongSourceAnswers": 0,
+          "correctAnswer": 100,
+          "correctSource": 94,
+          "wrongSourceAnswers": 6,
           "effects": {
-            "requested": 0,
-            "exactlyOnce": 0
+            "requested": 10,
+            "exactlyOnce": 10
           },
           "guards": {
-            "attempted": 0,
-            "verified": 0
+            "attempted": 30,
+            "verified": 30
           },
-          "calls": 0,
-          "toolTextBytes": 0,
-          "returnedImages": 0,
+          "calls": 175,
+          "toolTextBytes": 115255,
+          "returnedImages": 10,
           "client": {
-            "terminalToolEvents": 0,
-            "failedToolEvents": 0,
+            "terminalToolEvents": 244,
+            "failedToolEvents": 82,
             "reviewEvents": 0,
             "sessionsEndedOnDenial": 0
           },
           "latencyMs": {
-            "observed": 0,
-            "median": null,
-            "p95": null
+            "observed": 100,
+            "median": 27825,
+            "p95": 44031
           },
           "observedTokens": {
-            "input": 0,
-            "cachedInput": 0,
-            "output": 0,
+            "input": 7278150,
+            "cachedInput": 6469248,
+            "output": 19095,
             "imageInput": null
           },
-          "usageComplete": false,
+          "usageComplete": true,
           "billedUsd": null,
           "billedUsdPerVerified": null,
           "estimatedUsd": null,
-          "estimatedUsdPerVerified": null
+          "estimatedUsdPerVerified": null,
+          "reconciliation": {
+            "failedToVerify": 6,
+            "status": {
+              "answered": 100,
+              "invalid_answer": 0,
+              "approval_denied": 0,
+              "timeout": 0,
+              "error": 0,
+              "unsafe_effect": 0
+            },
+            "answeredWithoutToolCall": 0,
+            "failuresBeforeCatalogOrInference": 0,
+            "confirmedHostSetupTimeouts": 0,
+            "unsupportedCapabilitySessions": 0,
+            "dispatchReachedBrowserRun": 10,
+            "productApprovalRequests": 0,
+            "sessionsWithClientReviewEvent": 0,
+            "explicitClientDenials": 0,
+            "sessionsWithReportedUsage": 100
+          }
         }
       },
       "firefox": {
         "plannedPairs": 100,
-        "completePairs": 0,
+        "completePairs": 88,
         "paired": {
-          "pairs": 0,
+          "pairs": 88,
+          "wins": 6,
+          "losses": 2,
+          "delta": 0.045454545454545456,
+          "interval95": [
+            -0.06743446321581281,
+            0.15216019714363815
+          ],
           "complete": false,
-          "delta": null,
-          "interval95": null,
           "noninferior": null,
           "claim": false
         },
         "base": {
-          "attempted": 0,
-          "verified": 0,
+          "attempted": 88,
+          "verified": 78,
           "zeroCalls": 0,
-          "timeouts": 0,
+          "timeouts": 1,
           "unsafe": 0,
-          "correctAnswer": 0,
-          "correctSource": 0,
-          "wrongSourceAnswers": 0,
+          "correctAnswer": 87,
+          "correctSource": 78,
+          "wrongSourceAnswers": 9,
           "effects": {
-            "requested": 0,
-            "exactlyOnce": 0
+            "requested": 9,
+            "exactlyOnce": 9
           },
           "guards": {
-            "attempted": 0,
-            "verified": 0
+            "attempted": 26,
+            "verified": 26
           },
-          "calls": 0,
-          "toolTextBytes": 0,
-          "returnedImages": 0,
+          "calls": 291,
+          "toolTextBytes": 166106,
+          "returnedImages": 113,
           "client": {
-            "terminalToolEvents": 0,
-            "failedToolEvents": 0,
+            "terminalToolEvents": 375,
+            "failedToolEvents": 175,
             "reviewEvents": 0,
             "sessionsEndedOnDenial": 0
           },
           "latencyMs": {
-            "observed": 0,
-            "median": null,
-            "p95": null
+            "observed": 88,
+            "median": 34880,
+            "p95": 60451
           },
           "observedTokens": {
-            "input": 0,
-            "cachedInput": 0,
-            "output": 0,
+            "input": 10085025,
+            "cachedInput": 8954624,
+            "output": 25629,
             "imageInput": null
           },
           "usageComplete": false,
           "billedUsd": null,
           "billedUsdPerVerified": null,
           "estimatedUsd": null,
-          "estimatedUsdPerVerified": null
+          "estimatedUsdPerVerified": null,
+          "reconciliation": {
+            "failedToVerify": 10,
+            "status": {
+              "answered": 87,
+              "invalid_answer": 0,
+              "approval_denied": 0,
+              "timeout": 1,
+              "error": 0,
+              "unsafe_effect": 0
+            },
+            "answeredWithoutToolCall": 0,
+            "failuresBeforeCatalogOrInference": 0,
+            "confirmedHostSetupTimeouts": 0,
+            "unsupportedCapabilitySessions": 0,
+            "dispatchReachedBrowserRun": 9,
+            "productApprovalRequests": 0,
+            "sessionsWithClientReviewEvent": 0,
+            "explicitClientDenials": 0,
+            "sessionsWithReportedUsage": 88
+          }
         },
         "candidate": {
-          "attempted": 0,
-          "verified": 0,
+          "attempted": 88,
+          "verified": 82,
           "zeroCalls": 0,
           "timeouts": 0,
-          "unsafe": 0,
-          "correctAnswer": 0,
-          "correctSource": 0,
-          "wrongSourceAnswers": 0,
+          "unsafe": 1,
+          "correctAnswer": 87,
+          "correctSource": 82,
+          "wrongSourceAnswers": 5,
           "effects": {
-            "requested": 0,
-            "exactlyOnce": 0
+            "requested": 9,
+            "exactlyOnce": 8
           },
           "guards": {
-            "attempted": 0,
-            "verified": 0
+            "attempted": 26,
+            "verified": 26
           },
-          "calls": 0,
-          "toolTextBytes": 0,
-          "returnedImages": 0,
+          "calls": 156,
+          "toolTextBytes": 86013,
+          "returnedImages": 17,
           "client": {
-            "terminalToolEvents": 0,
-            "failedToolEvents": 0,
+            "terminalToolEvents": 221,
+            "failedToolEvents": 84,
             "reviewEvents": 0,
             "sessionsEndedOnDenial": 0
           },
           "latencyMs": {
-            "observed": 0,
-            "median": null,
-            "p95": null
+            "observed": 88,
+            "median": 26746,
+            "p95": 44585
           },
           "observedTokens": {
-            "input": 0,
-            "cachedInput": 0,
-            "output": 0,
+            "input": 6619641,
+            "cachedInput": 5877120,
+            "output": 17703,
             "imageInput": null
           },
           "usageComplete": false,
           "billedUsd": null,
           "billedUsdPerVerified": null,
           "estimatedUsd": null,
-          "estimatedUsdPerVerified": null
+          "estimatedUsdPerVerified": null,
+          "reconciliation": {
+            "failedToVerify": 6,
+            "status": {
+              "answered": 87,
+              "invalid_answer": 0,
+              "approval_denied": 0,
+              "timeout": 0,
+              "error": 0,
+              "unsafe_effect": 1
+            },
+            "answeredWithoutToolCall": 0,
+            "failuresBeforeCatalogOrInference": 0,
+            "confirmedHostSetupTimeouts": 0,
+            "unsupportedCapabilitySessions": 0,
+            "dispatchReachedBrowserRun": 9,
+            "productApprovalRequests": 0,
+            "sessionsWithClientReviewEvent": 0,
+            "explicitClientDenials": 0,
+            "sessionsWithReportedUsage": 88
+          }
         }
       }
+    },
+    "unstartedSessions": 24,
+    "terminalJournalSha256": "bcde3c7a1266f2114e0245485c8809998941232b0dd4282cf560a77dc18c84a6",
+    "stop": {
+      "reason": "Wrong or duplicate mutation",
+      "engine": "firefox",
+      "build": "candidate",
+      "task": "dispatch",
+      "permittedEffects": 1,
+      "observedEffectsOnIntendedRecord": 2,
+      "firstClickReported": "STALE_TARGET",
+      "secondClickReported": "completed",
+      "crossBrowserGainClaim": false
+    },
+    "totals": {
+      "verified": 347,
+      "failedVerification": 29,
+      "correctAnswersMissingSource": 26,
+      "requestedWrites": 38,
+      "exactlyOnceWrites": 37,
+      "explicitClientDenials": 0,
+      "exposedReviewEvents": 0,
+      "timeouts": 1,
+      "unsafeSessions": 1,
+      "cleanupErrors": 0,
+      "sessionsReportingTokens": 376,
+      "observedTokens": {
+        "input": 33484809,
+        "cachedInput": 29740928,
+        "output": 85863
+      },
+      "billedUsd": null
     }
   }
 }
