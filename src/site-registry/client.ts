@@ -9,6 +9,9 @@ import { runtimeDirectory } from "../control/state.ts";
 import { fieldsForTask } from "./intent.ts";
 import { validPatternBatch } from "./patterns.ts";
 
+export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-read";
+type ReadRoute = "lookup" | "read" | "submit" | "withdraw" | CatalogRoute;
+
 function validOrigin(origin: string) {
   return /^https:\/\/[a-z0-9]+(?:-[a-z0-9]+)*\.convex\.site$/.test(origin) ||
     (/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) && Number(origin.split(":").at(-1)) <= 65535);
@@ -80,16 +83,20 @@ export function configureSite(profile: string, enabled: boolean, includePackages
 }
 export async function registryRequest(
   profile: string,
-  route: "lookup" | "read" | "submit" | "withdraw",
+  route: ReadRoute,
   input: unknown,
+  signal?: AbortSignal,
+  expectedGrant?: string,
 ) {
   const files = identityPaths(profile);
-  const registryOrigin = siteGrant(profile)?.split("\n")[0];
+  const grant = siteGrant(profile);
+  if (expectedGrant !== undefined && grant !== expectedGrant) throw Error("SITE_REGISTRY_DISABLED");
+  const registryOrigin = grant?.split("\n")[0];
   if (!registryOrigin) throw Error("SITE_REGISTRY_DISABLED");
-  return signedRegistryRequest(registryOrigin, route, input, fs.readFileSync(files.key));
+  return signedRegistryRequest(registryOrigin, route, input, fs.readFileSync(files.key), signal);
 }
 
-export async function signedRegistryRequest(registryOrigin: string, route: "lookup" | "read" | "submit" | "withdraw" | "patterns" | "forget-patterns", input: unknown, key: Buffer | string, signal?: AbortSignal) {
+export async function signedRegistryRequest(registryOrigin: string, route: ReadRoute | "patterns" | "forget-patterns", input: unknown, key: Buffer | string, signal?: AbortSignal) {
   // Only a category-free deletion may use the signer's original destination after opt-out.
   if (!validOrigin(registryOrigin)) throw Error("SITE_DESTINATION_CHANGED");
   if (route === "forget-patterns") {

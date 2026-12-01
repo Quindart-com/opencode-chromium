@@ -46,7 +46,7 @@ full URLs or URL paths, and accessibility trees.
 
 ## Contributing task patterns
 
-While Action Memory is recording, successful agent reads on a few supported public sites share their site and task category to improve shared site reads. URLs, page text, typed values and the rest of the memory store stay on your machine. Turning on Action Memory turns this on too, as noted beside the switch; if Action Memory was already on, it starts off. Change it anytime in **Settings → Contribute task patterns**. Turning it off withdraws recent contributions and turns off shared site reads, which need it. See the [privacy policy](PRIVACY.md).
+While Action Memory is recording, successful agent reads on supported public routes can share the site and a coarse usage count or read category. The registry uses them to prioritize which verified public APIs to add. Full URLs, page text, typed values and the rest of the memory store stay on your machine. The sharing note beside the Action Memory switch explains when contributions turn on. If Action Memory was already on, contributions start off. Change the setting anytime under **Contribute task patterns**. Turning it off withdraws recent contributions and turns off shared site reads. See the [privacy policy](PRIVACY.md).
 
 ## Success and failure semantics
 

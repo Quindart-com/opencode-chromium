@@ -40,8 +40,8 @@
   "sharedSiteReads": { "message": "Leituras de sites compartilhadas" },
   "sharedSiteReadsDescription": { "message": "Ler campos públicos de sites compatíveis pelo registro do OpenCode Browser. Somente os campos solicitados e os IDs públicos são enviados. Requer Contribuir com padrões de tarefas ativado." },
   "contributeTaskPatterns": { "message": "Contribuir com padrões de tarefas" },
-  "contributeTaskPatternsDescription": { "message": "Compartilhar quais sites públicos compatíveis e tarefas seu agente conclui enquanto a Memória de ações está ativada. Sem URLs nem texto de páginas. Desative quando quiser." },
-  "memorySharesPatterns": { "message": "Também compartilha quais sites públicos compatíveis e tarefas seu agente conclui, para melhorar as leituras de sites compartilhadas. Sem URLs nem texto de páginas. Altere em Contribuir com padrões de tarefas." },
+  "contributeTaskPatternsDescription": { "message": "Compartilha contagens de uso e categorias de leitura de sites públicos compatíveis enquanto a Memória de ações está ativada. Sem URLs completas nem texto de páginas. Desative quando quiser." },
+  "memorySharesPatterns": { "message": "Também compartilha contagens de uso e categorias de leitura de sites públicos compatíveis para melhorar as leituras compartilhadas. Altere em Contribuir com padrões de tarefas." },
   "siteSettingsSaveFail": { "message": "Não foi possível salvar as configurações de compartilhamento. Tente novamente." },
   "diagnosticsBrowserPermission": { "message": "Permita o compartilhamento de dados técnicos no Firefox para ativar os diagnósticos." },
   "extensionName": {

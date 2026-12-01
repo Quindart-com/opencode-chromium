@@ -456,10 +456,10 @@ export const createBrowserOperations = async () => {
     Object.defineProperty(tools, name, { value: definition });
   }
   const siteOperations = createSiteOperations(async (context, tabId) => {
-    const { result, profileId } = await extensionProfileRequest(context, "getTab", { tabId });
-    const url = record(result).url;
+    const { result, profileId } = await extensionProfileRequest(context, "getTab", { tabId, patternContext: true });
+    const { url, incognito, pendingUrl } = record(result);
     if (typeof url !== "string") throw Error("SITE_TAB_UNAVAILABLE");
-    return { profile: profileId, url };
+    return { profile: profileId, url, incognito: typeof incognito === "boolean" ? incognito : undefined, pending: Boolean(pendingUrl) };
   });
   for (const [name, definition] of Object.entries(siteOperations)) Object.defineProperty(tools, name, { value: definition });
   return { tool: tools };

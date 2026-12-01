@@ -8,6 +8,8 @@ import {
   siteGrant,
   storyId,
 } from "../site-registry/client.ts";
+import { createCatalogClient } from "../site-registry/catalog-client.ts";
+import { publicCatalogTab, type CatalogOperation } from "../site-registry/catalog.ts";
 import { fieldsForTask } from "../site-registry/intent.ts";
 import { packageField, packageResource, readPackage, type PackageField } from "../site-registry/package-read.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
@@ -20,11 +22,16 @@ export const readArgs = {
   handle: z.string().uuid().optional(),
   task: resolveArgs.task.optional(),
 };
-type TabBinding = { profile: string; url: string };
+type TabBinding = { profile: string; url: string; incognito?: boolean; pending?: boolean };
+type Handle = { scope: string; until: number } & (
+  { kind: "legacy"; version: number; key: string; fields: string[] } |
+  { kind: "catalog"; operation: CatalogOperation }
+);
 export function createSiteOperations(
   getTab: (context: BrowserContext, tabId: number) => Promise<TabBinding>,
 ) {
   const resolve = createSiteResolver();
+  const catalog = createCatalogClient();
   // Cache only verified capability metadata. Public package values are always fetched fresh.
   const packages = new Map<string, { revision: number | null; until: number }>();
   const packageStarts: number[] = [];
@@ -53,26 +60,51 @@ export function createSiteOperations(
     packages.set(key, { revision, until: Date.now() + (revision ? 60000 : 5000) });
     return { revision, cached: false };
   }
-  const handles = new Map<string, { scope: string; version: number; key: string; fields: string[]; until: number }>();
+  const handles = new Map<string, Handle>();
+  function storeHandle(entry: Handle) {
+    const id = randomUUID();
+    if (handles.size >= 256) handles.delete(handles.keys().next().value!);
+    handles.set(id, entry);
+    return id;
+  }
   async function binding(context: BrowserContext, tabId: number) {
-    const { profile, url } = await getTab(context, tabId);
+    const { profile, url, incognito, pending } = await getTab(context, tabId);
+    if (incognito || pending) throw Error("SITE_TAB_UNAVAILABLE");
     const grant = siteGrant(profile);
     if (grant === null) throw Error("SITE_REGISTRY_DISABLED");
     assertNavigationAllowed(url, context.urlPolicy);
     const name = packageResource(url);
     if (name && !grant.endsWith("\npublic-packages-v1")) throw Error("SITE_REGISTRY_DISABLED");
-    const item = name ? undefined : storyId(url),
-      session = context.sessionId ?? context.sessionID;
+    const session = context.sessionId ?? context.sessionID;
     if (!session) throw Error("SITE_SESSION_REQUIRED");
-    return { profile, grant, item, name, scope: JSON.stringify([session, profile, grant, tabId, name ?? item]) };
+    const scope = JSON.stringify([session, profile, grant, tabId, url]);
+    if (name) return { kind: "legacy" as const, profile, grant, name, item: undefined, scope };
+    if (new URL(url).origin === "https://news.ycombinator.com")
+      return { kind: "legacy" as const, profile, grant, name, item: storyId(url), scope };
+    const publicTab = publicCatalogTab(url);
+    if (!publicTab || incognito !== false) throw Error("SITE_UNSUPPORTED_RESOURCE");
+    return { kind: "catalog" as const, profile, grant, url: publicTab, scope };
   }
   return {
     browser_site_resolve: defineObjectOperation({
       capabilityOnly: true,
       args: resolveArgs,
-      description: "Find verified public reads for this story or supported npm package.",
+      description: "Find verified public reads for the current site and resource.",
       async execute({ tabId, task }, context) {
-        const { profile, grant, scope, item, name } = await binding(context, tabId);
+        const current = await binding(context, tabId);
+        const { scope } = current;
+        const until = Date.now() + 60000;
+        if (current.kind === "catalog") {
+          const operations = await catalog.resolve(current, task);
+          if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+          return { matches: operations.slice(0, 3).map(operation => ({
+            handle: storeHandle({ kind: "catalog", operation, scope, until }),
+            key: operation.id,
+            version: operation.revision,
+            title: operation.aliases[0],
+          })) };
+        }
+        const { profile, grant, item, name } = current;
         const field = name ? packageField(task) : null;
         const { revision, cached: packageCached } = field ? await packageRevision(profile, grant, field) : { revision: null, cached: false };
         const { matches, cached } = name
@@ -82,9 +114,7 @@ export function createSiteOperations(
         return {
           cached,
           matches: matches.map(({ key, version, title }) => {
-            const handle = randomUUID();
-            if (handles.size >= 256) handles.delete(handles.keys().next().value!);
-            handles.set(handle, { scope, key, version, fields, until: Date.now() + 60000 });
+            const handle = storeHandle({ kind: "legacy", scope, key, version, fields, until });
             return { handle, key, title, version };
           }),
         };
@@ -95,15 +125,26 @@ export function createSiteOperations(
       args: readArgs,
       description: "Invoke a verified read using a task or its session-bound handle.",
       async execute({ tabId, handle, task }, context) {
-        const { profile, grant, scope, item, name } = await binding(context, tabId);
+        const current = await binding(context, tabId);
+        const { scope } = current;
         if (Boolean(task) === Boolean(handle)) throw Error("Pass exactly one of task or handle.");
         const hit = handle ? handles.get(handle) : undefined;
-        if (handle && (!hit || hit.scope !== scope || hit.until <= Date.now())) throw Error("SITE_HANDLE_MISMATCH");
+        if (handle && (!hit || hit.kind !== current.kind || hit.scope !== scope || hit.until <= Date.now())) throw Error("SITE_HANDLE_MISMATCH");
+        if (current.kind === "catalog") {
+          const operations = hit?.kind === "catalog" ? [hit.operation] : await catalog.resolve(current, task!);
+          if (operations.length !== 1) throw Error("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
+          if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+          const data = await catalog.read(current, operations[0]!);
+          if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+          return { data, source: "Verified public API for " + current.url.hostname, retrievedAt: new Date().toISOString() };
+        }
+        const { profile, grant, item, name } = current;
+        const legacy = hit?.kind === "legacy" ? hit : undefined;
         if (name) {
-          const field = packageField(task ?? hit!.key);
+          const field = packageField(task ?? legacy!.key);
           if (!field) throw Error("SITE_TASK_UNSUPPORTED");
           const { revision } = await packageRevision(profile, grant, field);
-          if (!revision || (hit && revision !== hit.version)) throw Error("SITE_REVOKED_OR_MISSING");
+          if (!revision || (legacy && revision !== legacy.version)) throw Error("SITE_REVOKED_OR_MISSING");
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
           const data = await fetchPackage(name, field);
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
@@ -112,9 +153,9 @@ export function createSiteOperations(
         if (item === undefined) throw Error("SITE_UNSUPPORTED_RESOURCE");
         const response = task
           ? await readSiteTask(profile, task, item)
-          : await registryRequest(profile, "read", { key: hit!.key, version: hit!.version, item });
+          : await registryRequest(profile, "read", { key: legacy!.key, version: legacy!.version, item });
         if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
-        const { data } = validateSiteRead(response, item, task ? fieldsForTask(task, item) : hit!.fields);
+        const { data } = validateSiteRead(response, item, task ? fieldsForTask(task, item) : legacy!.fields);
         return { data, source: "Hacker News public API", retrievedAt: new Date().toISOString() };
       },
     }),

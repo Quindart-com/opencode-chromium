@@ -32,9 +32,10 @@ and configured registry.
 - **Contribute task patterns** turns on when you turn on Action Memory, as noted
   beside that switch, unless you already chose a setting. If Action Memory was
   already on, it starts off. While Action Memory is recording, it shares the site
-  and task category of successful agent reads on supported public sites to
-  improve shared site reads. No URLs, package names, page text or credentials
-  are sent. Contribution records expire within about two weeks. Turning it off
+  and either the read category or a coarse usage count for successful agent reads
+  on supported public routes. This helps prioritize and improve shared site reads.
+  Contributions exclude full URLs, resource IDs, package names, page text and
+  credentials. Contribution records expire within about two weeks. Turning it off
   stops sharing and shared reads immediately. If offline, the native host keeps
   a signed withdrawal pending and retries at the original registry while the
   contribution is within its retention window. Removing or changing the
@@ -42,8 +43,10 @@ and configured registry.
   opt-outs. Grants from older pilot builds require a fresh choice in Settings.
 - **Shared site reads** (off by default, available while task patterns are on)
   let agents read public fields on supported sites through the OpenCode Browser
-  registry, hosted on Convex. For Hacker News it receives the requested fields
-  and the public story ID. Supported npm packages are read directly from npm.
+  registry, hosted on Convex. A read sends the site, operation or requested
+  fields, and public resource parameters such as a story ID. The registry
+  executes verified reads against the provider's public API. Supported npm
+  packages in the original pilot are read directly from npm.
 
 Each contribution carries the reporting week. The host uses a different
 pseudonymous signing key for each site, grant and week. Shared reads use a

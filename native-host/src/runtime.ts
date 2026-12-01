@@ -212,9 +212,9 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
     return { ...state, ...(patternGrant ? { patternGrant } : {}) };
   }
   if (method === "memory.beginReadPattern") {
-    if (!activeProfileId || !patterns || !params.sessionId || !params.tabId || !params.query) return null;
+    if (!activeProfileId || !patterns || !params.sessionId || !params.tabId || typeof params.query !== "string") return null;
     const grant = patterns.grant(activeProfileId);
-    return grant ? patterns.begin(activeProfileId, grant, params.sessionId, params.tabId, params.query) : null;
+    return grant ? patterns.beginRead(activeProfileId, grant, params.sessionId, params.tabId, params.query) : null;
   }
   if (method === "memory.confirmReadPattern") {
     const store = memoryStore, profileId = activeProfileId;

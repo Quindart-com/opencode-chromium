@@ -5,8 +5,6 @@ import { record } from "../shared/values.ts";
 import { BrowserRuntimeError } from "./errors.ts";
 import { errorDetails,stopsBrowserChain } from "./failure-context.ts";
 import { screenshotResultSchema } from "./operation-results.ts";
-import { packageField } from "../site-registry/package-read.ts";
-import { fieldsForTask } from "../site-registry/intent.ts";
 import type { ObserveInput,RunInput,Step } from "./registry.ts";
 import { replayGateRejection } from "./replay-gate.ts";
 import { requiresApproval } from './run-validation.ts';
@@ -18,15 +16,19 @@ import { measureTelemetryStage,noteTelemetryDispatch,noteTelemetryRetry } from "
 
 export class RuntimeMemory extends RuntimeInteraction {
   async observeWithMemory(args: ObserveInput, tabId: number, session: RuntimeSession) {
-    const label = args.query;
-    if (args.mode !== "read" || args.source === "public" || args.target || !label ||
-        (!packageField(label) && !fieldsForTask(label).length))
+    if (args.mode !== "read" || args.source === "public" || args.target)
       return this.observeValue(args, tabId, session);
     const binding = { sessionId: session.sessionId, tabId };
-    const ticket = await this.requestHost("memory.beginReadPattern", { ...binding, query: label }, session).catch(() => null);
-    const value = await this.observeValue(args, tabId, session, undefined, typeof ticket === "string");
+    const label = args.query && args.query.length <= 120 ? args.query : "";
+    const reply = await this.requestHost("memory.beginReadPattern", { ...binding, query: label }, session).catch(() => null);
+    const decision = record(reply);
+    const demand = decision.demand === true && typeof decision.ticket === "string" ? decision.ticket : null;
+    const pattern = typeof reply === "string" ? reply : null;
+    const value = await this.observeValue(args, tabId, session, undefined, pattern !== null);
     const { matched, ...view } = record(value);
-    if (typeof ticket === "string" && typeof matched === "number" && matched > 0 && typeof view.url === "string")
+    const ticket = demand && typeof view.view === "string" && view.view.length ? demand :
+      pattern && typeof matched === "number" && matched > 0 ? pattern : null;
+    if (ticket && typeof view.url === "string")
       await this.requestHost("memory.confirmReadPattern", { ...binding, patternTicket: ticket, observedUrl: view.url }, session).catch(() => {});
     return matched === undefined ? value : view;
   }

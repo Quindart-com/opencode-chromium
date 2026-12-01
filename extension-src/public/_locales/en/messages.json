@@ -40,8 +40,8 @@
   "sharedSiteReads": { "message": "Shared site reads" },
   "sharedSiteReadsDescription": { "message": "Read public fields on supported sites through the OpenCode Browser registry. Only the requested fields and public IDs are sent. Needs Contribute task patterns on." },
   "contributeTaskPatterns": { "message": "Contribute task patterns" },
-  "contributeTaskPatternsDescription": { "message": "Share which supported public sites and tasks your agent completes while Action memory is on. No URLs or page text. Turn off anytime." },
-  "memorySharesPatterns": { "message": "Also shares which supported public sites and tasks your agent completes, to improve shared site reads. No URLs or page text. Change this under Contribute task patterns." },
+  "contributeTaskPatternsDescription": { "message": "Share usage counts and read categories for supported public sites while Action Memory is on. No full URLs or page text. Turn off anytime." },
+  "memorySharesPatterns": { "message": "Also shares usage counts and read categories for supported public sites to improve shared reads. Change this under Contribute task patterns." },
   "siteSettingsSaveFail": { "message": "Could not save sharing settings. Try again." },
   "diagnosticsBrowserPermission": { "message": "Allow technical data sharing in Firefox to enable diagnostics." },
   "extensionName": {

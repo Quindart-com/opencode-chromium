@@ -26,6 +26,45 @@ function fixture() {
 }
 
 describe("Action Memory pattern sharing", () => {
+  test("demand sends coarse counts for an admitted site and withdraws after destination removal", async () => {
+    const { db, deps, state, sent, service } = fixture();
+    service.close();
+    const publisher = "catalog.example";
+    state.tab.url = "https://catalog.example/items/1744";
+    const sharing = new PatternSharing(db, { ...deps, demandSite: async () => publisher });
+    const read = async () => {
+      const ticket = await sharing.begin("fixture", sharing.grant("fixture") ?? "", "session", 1, "local search text", true);
+      if (ticket) await sharing.confirm("fixture", ticket, "session", 1, {
+        url: state.tab.url, record: () => { throw Error("A demand signal cannot record the original task"); },
+      });
+    };
+    try {
+      await read();
+      await sharing.flush();
+      expect(sent).toHaveLength(0);
+      sharing.configure("fixture", true);
+      await read();
+      await sharing.flush();
+      expect(sent).toHaveLength(0);
+      await read();
+      await sharing.flush();
+      for (let index = 0; index < 4; index++) await read();
+      await sharing.flush();
+      expect(sent.map(entry => entry.input)).toEqual([
+        { v: 2, site: publisher, window: 3000, weight: 2 },
+        { v: 2, site: publisher, window: 3000, weight: 5 },
+      ]);
+      expect(sent[0]!.key).toEqual(sent[1]!.key);
+      state.origin = "";
+      await sharing.flush();
+      expect(sent.at(-1)).toEqual({ route: "forget-patterns", origin: "dev",
+        input: { v: 2, site: publisher, window: 3000 }, key: sent[0]!.key });
+      await read();
+      await sharing.flush();
+      expect(sent).toHaveLength(3);
+    } finally { sharing.close(); db.close(); }
+  });
+
   test("turning on Action Memory grants once per profile and destination, preserves opt-outs across restarts and emits only new reads", async () => {
     const { db, service, deps, state, capture, sent } = fixture();
     try {
