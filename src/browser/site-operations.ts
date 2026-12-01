@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   createSiteResolver,
+  pilotSite,
   validateSiteRead,
   readSiteTask,
   registryRequest,
@@ -79,9 +80,11 @@ export function createSiteOperations(
     if (!session) throw Error("SITE_SESSION_REQUIRED");
     const scope = JSON.stringify([session, profile, grant, tabId, url]);
     if (name) return { kind: "legacy" as const, profile, grant, name, item: undefined, scope };
-    if (new URL(url).origin === "https://news.ycombinator.com")
-      return { kind: "legacy" as const, profile, grant, name, item: storyId(url), scope };
     const publicTab = publicCatalogTab(url);
+    if (new URL(url).origin === "https://" + pilotSite) {
+      if (!publicTab || incognito !== false || !(await catalog.admits({ profile, grant, url: publicTab })))
+        return { kind: "legacy" as const, profile, grant, name, item: storyId(url), scope };
+    }
     if (!publicTab || incognito !== false) throw Error("SITE_UNSUPPORTED_RESOURCE");
     return { kind: "catalog" as const, profile, grant, url: publicTab, scope };
   }

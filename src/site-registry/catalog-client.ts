@@ -29,15 +29,25 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
     return pending;
   }
 
+  async function admits(target: Target) {
+    try {
+      const { sites } = catalogIndex.parse(await load(target, "catalog-index"));
+      return sites.includes(target.url.hostname);
+    } catch (error) {
+      if (error instanceof Error && [404, 405].includes(Number(Reflect.get(error, "status")))) return false;
+      throw error;
+    }
+  }
+
   async function manifest(target: Target) {
-    const { sites } = catalogIndex.parse(await load(target, "catalog-index"));
-    if (!sites.includes(target.url.hostname)) return null;
+    if (!(await admits(target))) return null;
     const value = catalogManifest.parse(await load(target, "catalog-site", target.url.hostname));
     if (value.site !== target.url.hostname) throw Error("SITE_CATALOG_MISMATCH");
     return value;
   }
 
   return {
+    admits,
     async resolve(target: Target, task: string) {
       const current = await manifest(target);
       return current ? matchCatalogTask(current, target.url, task).map(({ operation }) => operation) : [];

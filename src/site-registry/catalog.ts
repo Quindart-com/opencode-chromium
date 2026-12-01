@@ -12,8 +12,24 @@ const segment = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("slug"), name: identifier }),
   z.strictObject({ kind: z.literal("integer"), name: identifier }),
 ]);
-export const catalogPublicRoute = z.array(segment).min(1).max(8).refine(route => {
-  const names = route.flatMap(part => part.kind === "literal" ? [] : [part.name]);
+const pathSegments = z.array(segment).min(1).max(8);
+const queryBinding = z.strictObject({ key: identifier, name: identifier, kind: z.enum(["slug", "integer"]) });
+const routeShape = z.union([
+  pathSegments,
+  z.strictObject({
+    path: pathSegments,
+    query: z.array(queryBinding).min(1).max(3).refine(query => new Set(query.map(part => part.key)).size === query.length),
+  }),
+]);
+
+export function catalogRouteParameters(route: z.infer<typeof routeShape>) {
+  const path = Array.isArray(route) ? route : route.path;
+  const parameters = path.filter(part => part.kind !== "literal");
+  return Array.isArray(route) ? parameters : [...parameters, ...route.query];
+}
+
+export const catalogPublicRoute = routeShape.refine(route => {
+  const names = catalogRouteParameters(route).map(part => part.name);
   return names.length > 0 && names.length <= 3 && new Set(names).size === names.length;
 });
 const alias = z.string().max(80).regex(/^[a-z0-9]+(?: [a-z0-9]+)*$/);
@@ -62,23 +78,34 @@ export function publicCatalogTab(value: string) {
   try {
     const url = new URL(value);
     if (url.protocol === "https:" && !url.username && !url.password && !url.port &&
-        !url.search && !url.hash && catalogSite.safeParse(url.hostname).success) return url;
+        url.search.length <= 512 && !url.hash && catalogSite.safeParse(url.hostname).success) return url;
   } catch { /* A non-web tab has no catalog resource. */ }
   return null;
 }
 
 export function publicCatalogResource(url: URL, route: CatalogOperation["route"]) {
+  const routePath = Array.isArray(route) ? route : route.path;
+  const query = Array.isArray(route) ? [] : route.query;
+  const rawQuery = url.search.slice(1);
+  if (rawQuery && rawQuery.split("&").length !== query.length) return null;
+  if (url.searchParams.size !== query.length) return null;
   const parts = url.pathname.slice(1).split("/");
-  if (parts.length !== route.length) return null;
+  if (parts.length !== routePath.length) return null;
   const resource: Record<string, string> = Object.create(null);
-  for (const [index, part] of route.entries()) {
+  function bind(part: { kind: "slug" | "integer"; name: string }, value: string | null) {
+    if (value === null || !segmentValue.safeParse(value).success ||
+        (part.kind === "integer" && !/^[1-9]\d{0,14}$/.test(value))) return false;
+    resource[part.name] = value;
+    return true;
+  }
+  for (const [index, part] of routePath.entries()) {
     const value = parts[index]!;
     if (part.kind === "literal") {
       if (value !== part.value) return null;
-    } else {
-      if (!segmentValue.safeParse(value).success || (part.kind === "integer" && !/^[1-9]\d{0,14}$/.test(value))) return null;
-      resource[part.name] = value;
-    }
+    } else if (!bind(part, value)) return null;
+  }
+  for (const part of query) {
+    if (!bind(part, url.searchParams.get(part.key))) return null;
   }
   return resource;
 }

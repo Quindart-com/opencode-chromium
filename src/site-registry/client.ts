@@ -154,16 +154,20 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
     }
     chunks.push(bytes);
   }
-  const data: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const bodyText = Buffer.concat(chunks).toString("utf8");
   if (response.statusCode !== 200) {
-    const { error: code } = z.object({ error: z.string() }).parse(data);
+    let code = "SITE_REGISTRY_UNAVAILABLE";
+    try {
+      const parsed = z.object({ error: z.string().regex(/^SITE_[A-Z0-9_]{1,64}$/) }).safeParse(JSON.parse(bodyText));
+      if (parsed.success) code = parsed.data.error;
+    } catch { /* Older deployments can return plain text for a missing route. */ }
     throw Object.assign(new Error(code), {
       code,
       status: response.statusCode,
       retryAfter: response.headers["retry-after"],
     });
   }
-  return data;
+  return JSON.parse(bodyText) as unknown;
 }
 
 // Only task vocabulary leaves the machine. Resource identifiers and prose stay local.

@@ -138,8 +138,8 @@ export class PatternSharing {
     const url = await this.page(profile, sessionId, tabId);
     const origin = this.origin();
     if (!url || !origin) return null;
-    const pattern = patternForPage(url, label);
-    const demandSite = allowDemand && !pattern ? await this.deps.demandSite(origin, url) : null;
+    const demandSite = allowDemand ? await this.deps.demandSite(origin, url) : null;
+    const pattern = demandSite ? null : patternForPage(url, label);
     if ((!pattern && !demandSite) || this.grant(profile) !== grant) return null;
     const id = randomUUID();
     if (this.tickets.size >= 128) this.tickets.delete(this.tickets.keys().next().value!);

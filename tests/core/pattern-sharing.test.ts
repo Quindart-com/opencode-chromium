@@ -10,6 +10,7 @@ function fixture() {
     tab: { id: 1, sessionId: "session", controlled: true, incognito: false, url: "https://news.ycombinator.com/item?id=1729", pendingUrl: "" } };
   const sent: { origin: string; route: string; input: unknown; key: string | Buffer }[] = [];
   const deps = { origin: () => state.origin, now: () => state.now, activeProfile: () => state.profile, recording: () => state.recording,
+    demandSite: async () => null,
     tab: async () => { state.calls++; return { ...state.tab }; },
     send: async (origin: string, route: string, input: unknown, key: string | Buffer) => {
       sent.push({ origin, route, input, key });
@@ -29,11 +30,10 @@ describe("Action Memory pattern sharing", () => {
   test("demand sends coarse counts for an admitted site and withdraws after destination removal", async () => {
     const { db, deps, state, sent, service } = fixture();
     service.close();
-    const publisher = "catalog.example";
-    state.tab.url = "https://catalog.example/items/1744";
+    const publisher = "news.ycombinator.com";
     const sharing = new PatternSharing(db, { ...deps, demandSite: async () => publisher });
     const read = async () => {
-      const ticket = await sharing.begin("fixture", sharing.grant("fixture") ?? "", "session", 1, "local search text", true);
+      const ticket = await sharing.begin("fixture", sharing.grant("fixture") ?? "", "session", 1, "headline", true);
       if (ticket) await sharing.confirm("fixture", ticket, "session", 1, {
         url: state.tab.url, record: () => { throw Error("A demand signal cannot record the original task"); },
       });
