@@ -222,7 +222,7 @@ export function createInputOperations(dependencies: Dependencies) {
           await cdp(context, args.tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: args.ref }).catch(() => null);
           const quads = await cdp(context, args.tabId, "DOM.getContentQuads", { backendNodeId: args.ref }).then((result: { quads?: number[][] }) => result.quads ?? [], () => [] as number[][]);
           const quad = quads.find((points: number[]) => points.length >= 8 && Math.abs((points[4]! - points[0]!) * (points[5]! - points[1]!)) > 1);
-          if (!quad) throw Object.assign(new Error(`[${args.ref}] is no longer on the page or has no size; read the page again.`), { code: "STALE_TARGET", retryable: false });
+          if (!quad) throw Object.assign(new Error(`[${args.ref}] is no longer on the page or has no size; read the page again.`), { code: "STALE_TARGET", executionState: "not_started", uncertain: false, retryable: false });
           const xs = [quad[0]!, quad[2]!, quad[4]!, quad[6]!], ys = [quad[1]!, quad[3]!, quad[5]!, quad[7]!];
           // Wide fields are clicked near their start, like the read view's own points.
           const left = Math.min(...xs), right = Math.max(...xs);

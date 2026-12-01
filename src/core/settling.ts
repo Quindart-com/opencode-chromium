@@ -13,7 +13,8 @@ export async function settleBrowserStep(runtime: RuntimePort, step: Step, tabId:
   const spec = step.settle ?? (automatic.has(step.action) ? { condition: "dom-quiet" as const } : null);
   if (!spec) return null;
   const timeoutMs = Math.max(100, Math.min(spec.timeoutMs ?? 2500, 15000));
-  const target = await runtime.resolveTarget({ target: spec.target ?? step.target }, tabId, prior, session.sessionId);
+  const target = await runtime.resolveTarget({ target: spec.target ?? step.target }, tabId, prior, session.sessionId,
+    spec.condition === "dom-quiet" ? "frame" : "element");
   const started = Date.now(), deadlineAt = started + timeoutMs;
   return runtime.operationScope.run({ frameId: target.frameId ?? nodeFrameId(target.nodeId), deadlineAt }, async () => {
     let signature = "", changedAt = started, cheap = true, observedChanges = 0;

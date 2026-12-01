@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import net from 'node:net';
 import http from 'node:http';
 import assert from 'node:assert/strict';
@@ -8,6 +9,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { executableCandidates,nativeMessagingDir } from '../src/cli/browsers.ts';
 import { FirefoxBackend } from '../native-host/src/firefox/backend.ts';
+import { verifyFirefoxDispatch } from './fixtures/firefox-dispatch.js';
 import { verifyFirefoxPatternControls } from './fixtures/firefox-pattern-controls.js';
 
 // This test owns a disposable browser/profile and a unique native-host registration.
@@ -18,6 +20,8 @@ if (signedXpi && (process.platform !== 'linux' || !path.isAbsolute(signedXpi))) 
 const executable = process.env.OPENCODE_FIREFOX_TEST_EXECUTABLE ?? executableCandidates(browser).find(fs.existsSync);
 if (!executable) throw Error('Test browser executable missing');
 const root = process.cwd();
+const packageRoot = path.resolve(process.env.OPENCODE_FIREFOX_TEST_PACKAGE ?? root);
+const dispatchOnly = process.argv.includes('--dispatch-only');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-firefox-extension-'));
 const profile = path.join(fixture, 'profile'); fs.mkdirSync(profile);
 const patternTest = process.argv.includes('--patterns');
@@ -30,7 +34,7 @@ const popupOnly = process.argv.includes('--popup-only');
 // A new Zen profile normally shows a browser-chrome introduction over the tab.
 // This disposable profile represents a user who already finished that introduction.
 if (browser === 'zen') fs.appendFileSync(path.join(profile, 'user.js'), 'user_pref("zen.welcome-screen.seen",true);\n');
-const source = path.join(fixture, 'extension'); fs.cpSync(path.join(root, 'extension-firefox'), source, { recursive: true });
+const source = path.join(fixture, 'extension'); fs.cpSync(path.join(packageRoot, 'extension-firefox'), source, { recursive: true });
 const host = signedXpi ? 'com.opencode.browser.plugin' : 'com.opencode.browser.test' + randomBytes(4).toString('hex');
 const background = path.join(source, 'background.js');
 fs.writeFileSync(background, fs.readFileSync(background, 'utf8').replaceAll('com.opencode.browser.plugin', host));
@@ -43,7 +47,7 @@ if (patternTest) fs.appendFileSync(background, '\nbrowser.runtime.onInstalled.ad
 const registry = path.join(fixture, 'registry'); fs.mkdirSync(registry);
 const runtimeDir = path.join(fixture, 'runtime');
 const env = { ...process.env, OPENCODE_BROWSER_PROFILE_REGISTRY_DIR: registry, OPENCODE_BROWSER_RUNTIME_DIR: runtimeDir, OPENCODE_BROWSER_MEMORY_DIR: path.join(fixture, 'memory'), AGENT_BROWSER_PROVIDER_DIR: path.join(fixture, 'providers'), OPENCODE_BROWSER_SEMANTIC_DIR: path.join(fixture, 'models') };
-const { MemoryStore } = await import('../native-host/dist/memory/index.js');
+const { MemoryStore } = await import(pathToFileURL(path.join(packageRoot, 'native-host/dist/memory/index.js')).href);
 const fixtureMemory = new MemoryStore({ root: env.OPENCODE_BROWSER_MEMORY_DIR }); fixtureMemory.enable(); fixtureMemory.close();
 if (browser === 'librewolf') {
   env.USERPROFILE = fixture; env.HOME = fixture;
@@ -52,7 +56,7 @@ if (browser === 'librewolf') {
 }
 const launcher = path.join(fixture, process.platform === 'win32' ? 'native.cmd' : 'native.sh');
 const variables = ['OPENCODE_BROWSER_PROFILE_REGISTRY_DIR', 'OPENCODE_BROWSER_RUNTIME_DIR', 'OPENCODE_BROWSER_MEMORY_DIR', 'AGENT_BROWSER_PROVIDER_DIR', 'OPENCODE_BROWSER_SEMANTIC_DIR'];
-fs.writeFileSync(launcher, process.platform === 'win32' ? '@echo off\r\n' + variables.map(k => 'set "' + k + '=' + env[k] + '"').join('\r\n') + '\r\n"' + process.execPath + '" "' + path.join(root, 'native-host/dist/runtime.js') + '"\r\n' : '#!/bin/sh\n' + variables.map(k => 'export ' + k + '=' + JSON.stringify(env[k])).join('\n') + '\nexec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(path.join(root, 'native-host/dist/runtime.js')) + '\n', { mode: 0o700 });
+fs.writeFileSync(launcher, process.platform === 'win32' ? '@echo off\r\n' + variables.map(k => 'set "' + k + '=' + env[k] + '"').join('\r\n') + '\r\n"' + process.execPath + '" "' + path.join(packageRoot, 'native-host/dist/runtime.js') + '"\r\n' : '#!/bin/sh\n' + variables.map(k => 'export ' + k + '=' + JSON.stringify(env[k])).join('\n') + '\nexec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(path.join(packageRoot, 'native-host/dist/runtime.js')) + '\n', { mode: 0o700 });
 const manifest = path.join(fixture, 'native.json');
 fs.writeFileSync(manifest, JSON.stringify({ name: host, description: 'Disposable extension verification host', path: launcher, type: 'stdio', allowed_extensions: ['opencode-browser-plugin@quindart.com'] }));
 let nativeKey, nativeFile, child, agent, profileId;
@@ -85,7 +89,7 @@ if (patternTest) {
   await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve)); marionettePort = probe.address().port; await new Promise(resolve => probe.close(resolve));
   fs.appendFileSync(path.join(profile, 'user.js'), 'user_pref("marionette.port",' + marionettePort + ');\n');
 }
-const report = { browser, version: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, checks: [] };
+const report = { browser, version: JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version, checks: [] };
 try {
   if (process.platform === 'win32') {
     const candidateKey = 'HKCU\\Software\\Mozilla\\NativeMessagingHosts\\' + host;
@@ -102,7 +106,7 @@ try {
     nativeFile = path.join(dir, host + '.json');
     if (signedXpi) {
       delete env['OPENCODE_BROWSER_' + browser.toUpperCase() + '_NATIVE_MESSAGING_DIR'];
-      execFileSync(process.execPath, [path.join(root, 'dist/cli/native-host.js'), '--auto', '--browsers', browser, '--host-path', launcher], { env, encoding: 'utf8' });
+      execFileSync(process.execPath, [path.join(packageRoot, 'dist/cli/native-host.js'), '--auto', '--browsers', browser, '--host-path', launcher], { env, encoding: 'utf8' });
       const installed = JSON.parse(fs.readFileSync(nativeFile, 'utf8'));
       assert.deepEqual(installed.allowed_extensions, ['opencode-browser-plugin@quindart.com']);
       assert.equal(installed.path, launcher);
@@ -136,10 +140,10 @@ try {
   assert.equal(registration.extensionId, 'opencode-browser-plugin@quindart.com');
   Object.assign(report, { platform: process.platform, arch: process.arch, node: process.versions.node, browserVersion: registration.browserVersion, extensionVersion: registration.extensionVersion });
   report.checks.push('real extension and native messaging handshake');
-  const configure = JSON.parse(execFileSync(process.execPath, [path.join(root, 'dist/cli/index.js'), 'firefox', 'configure', '--profile', profileId, '--port', String(port)], { env, encoding: 'utf8' }));
+  const configure = JSON.parse(execFileSync(process.execPath, [path.join(packageRoot, 'dist/cli/index.js'), 'firefox', 'configure', '--profile', profileId, '--port', String(port)], { env, encoding: 'utf8' }));
   assert.equal(configure.endpoint, 'ws://127.0.0.1:' + port + '/session');
   Object.assign(process.env, { OPENCODE_BROWSER_PROFILE_REGISTRY_DIR: registry });
-  const { createBrowserAgent } = await import('../src/adapters/sdk/index.ts'); agent = createBrowserAgent();
+  const { createBrowserAgent } = await import(pathToFileURL(path.join(packageRoot, 'dist/adapters/sdk/index.js')).href); agent = createBrowserAgent();
   const sessionId = 'firefox-extension-verification';
   async function call(name, args) { const result = await agent.call(name, { profile: profileId, sessionId, ...args }); if (!result.ok) throw Error(name + ': ' + JSON.stringify(result)); return result; }
   async function verifyClaims() {
@@ -210,7 +214,14 @@ try {
     assert.match(JSON.stringify(inspected.result), /Delivery confirmed/);
     report.checks.push('deep viewport read and trusted ref click with oversized multilingual form text, followed by delta and inspection');
   }
-  if (patternTest) await verifyFirefoxPatternControls({ port: marionettePort, runtimeDir, origin, report });
+  const verifyDispatch = tabId => verifyFirefoxDispatch(
+    (name, args) => agent.call(name, { profile: profileId, sessionId, ...args }), tabId);
+  if (dispatchOnly) {
+    const tab = await call('browser_session', { action: 'new-tab' });
+    report.dispatch = await verifyDispatch(tab.activeTabId);
+    await call('browser_finalize', {});
+  }
+  else if (patternTest) await verifyFirefoxPatternControls({ port: marionettePort, runtimeDir, origin, report });
   else if (process.argv.includes('--claims-only')) await verifyClaims();
   else if (process.argv.includes('--read-only')) {
     const tab = await call('browser_session', { action: 'new-tab' });
@@ -292,6 +303,7 @@ try {
   assert.equal(replayed.status, 'memory_replay'); report.checks.push('local action memory replay through runtime');
   await call('browser_session', { action: 'configure', tabId, environment: { viewport: { width: 800, height: 600 } } }); await call('browser_session', { action: 'configure', tabId, environment: { reset: true } }); report.checks.push('viewport configuration and reset');
   await verifyDeepRead(tabId);
+  report.dispatch = await verifyDispatch(tabId);
   const second = await call('browser_session', { action: 'new-tab', sessionId: 'firefox-second-session' });
   await call('browser_run', { sessionId: 'firefox-second-session', tabId: second.activeTabId, steps: [{ action: 'navigate', url: origin }] });
   const secondDownloads = await call('browser_observe', { sessionId: 'firefox-second-session', tabId: second.activeTabId, mode: 'downloads' });
@@ -380,7 +392,7 @@ try {
     } finally { await visual.close(); }
   }
   fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
-  const suite = patternTest ? 'patterns' : popupOnly ? 'popup' : signedXpi ? 'signed-reading' : process.argv.includes('--claims-only') ? 'claims' : process.argv.includes('--read-only') ? 'reading' : 'extension';
+  const suite = dispatchOnly ? 'dispatch' : patternTest ? 'patterns' : popupOnly ? 'popup' : signedXpi ? 'signed-reading' : process.argv.includes('--claims-only') ? 'claims' : process.argv.includes('--read-only') ? 'reading' : 'extension';
   fs.writeFileSync(path.join(root, 'reports', `${browser}-${suite}-parity.json`), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {

@@ -37,6 +37,9 @@ export type ResolvedTarget = Target & { node_id?: string | number | null; id?: s
 export type MemoryCapture = { patternGrant?: string; enabled: boolean; paused: boolean; embedding_profile?: string | null };
 export const memoryMatchSchema = z.looseObject({ id: z.number().optional(), kind: z.string(), steps: z.array(recipeSchema), embedding_profile: z.string().nullable().optional(), confidence: z.number().optional(), similarity: z.number().optional(), deterministic: z.boolean().optional(), failed_count: z.number().optional() });
 export type RunStepResult = { index: number; action: Step["action"]; id?: string | null; ok: boolean; result?: unknown; error?: ReturnType<typeof errorDetails>; settle?: unknown; observation?: unknown; tabTransition?: TabTransition; warnings?: StepWarning[] };
+export function completedStepCount(results: RunStepResult[]) {
+  return results.filter(result => result.ok || result.error?.executionState === "completed").length;
+}
 export type StepWarning = { code: string; uncertain: boolean; message: string };
 export function summarizeStepResult(item: RunStepResult) { const { result, ...rest } = item; const value = record(result); return { ...rest, ...(value.screenshot ? { artifact: value.screenshot } : value.artifact ? { artifact: value.artifact } : {}) }; }
 type OutcomeExtras = { tabTransition?: TabTransition; warnings?: StepWarning[] };
@@ -425,7 +428,7 @@ export class RuntimeFoundation {
     };
   }
 
-  async resolveTarget(step: Pick<Step, "target"> & Partial<Pick<Step, "action">>, tabId: number, prior: PriorResults, sessionId: string) {
+  async resolveTarget(step: Pick<Step, "target"> & Partial<Pick<Step, "action">>, tabId: number, prior: PriorResults, sessionId: string, scope: "element" | "frame" = "element"): Promise<ResolvedTarget> {
     let target: ResolvedTarget = step.target ?? {};
     const mutating = step.action !== undefined && !READ_ACTIONS.has(step.action);
     if (target.fromStep) {
@@ -434,6 +437,9 @@ export class RuntimeFoundation {
       const candidates = resultCandidates(source);
       target = { ...target, ...record(selectedCandidate(candidates, target.index, mutating) ?? source) };
     }
+    // A document-wide settle uses the frame identity saved with the action.
+    // The clicked element can legitimately be replaced by its own handler.
+    if (scope === "frame") return { frameId: target.frameId ?? nodeFrameId(target.nodeId ?? target.node_id ?? target.id) };
     // A ref from the read view is located fresh, so a scroll since the read cannot misplace the action.
     if (typeof target.ref === "number") {
       const point = record(await this.invoke("browser_ref_point", { tabId, ref: target.ref }, sessionId));

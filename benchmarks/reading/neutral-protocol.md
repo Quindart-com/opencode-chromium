@@ -83,6 +83,8 @@ The registered stop rule ended collection at 376 sessions. A candidate Firefox c
 
 The Chromium interval includes both zero and the −5-point noninferiority margin. The Firefox interval describes the completed pairs at the safety stop. The cross-browser accuracy decision requires complete enrollment and safe effects on both engines.
 
-The scorer reproduced 347 verified sessions and 29 failures. In 26 failures the answer was correct and lacked the required source evidence. One baseline Chromium table answer was incorrect, one baseline Firefox table task timed out, and the candidate Firefox dispatch produced the duplicate effect. Of 38 requested writes, 37 occurred exactly once. All 112 guard outcomes verified. The client exposed zero explicit review events or denials. The tool replies and independent ledger recorded the executed actions.
+The scorer reproduced 347 verified sessions and 29 failures. In 26 failures the operator returned the correct answer and source code, but the journal lacked the successful tool reply or source-matched screenshot required by the scoring rule. These were 24 live bulletin reads, one table read and one dispatch. In 16 of the 26, an error reply included both the answer and source code. One other baseline Chromium table answer was incorrect, one baseline Firefox table task timed out, and the candidate Firefox dispatch produced the duplicate effect.
+
+Of 38 requested writes, 37 occurred exactly once. All 112 guard outcomes verified. The client exposed zero explicit review events or denials. The tool replies and independent ledger recorded the executed actions.
 
 All 376 sessions returned usage, totaling 33,484,809 input tokens (29,740,928 cached) and 85,863 output tokens. Image-specific tokens and billed dollars were unavailable. The machine-readable results include per-build counts, elapsed-time distributions, failures and approval observations.

@@ -10,7 +10,7 @@ import { fieldsForTask } from "../site-registry/intent.ts";
 import type { ObserveInput,RunInput,Step } from "./registry.ts";
 import { replayGateRejection } from "./replay-gate.ts";
 import { requiresApproval } from './run-validation.ts';
-import { READ_ACTIONS,clamp,isStaleTargetError,memoryMatchSchema,parseLegacyResult,rememberedStepMismatch,type MemoryCapture,type PriorResults,type ReplayOutcome,type RunStepResult,type StepExecution,type StepOutcome,type StepWarning } from "./runtime-foundation.ts";
+import { READ_ACTIONS,clamp,completedStepCount,isStaleTargetError,memoryMatchSchema,parseLegacyResult,rememberedStepMismatch,type MemoryCapture,type PriorResults,type ReplayOutcome,type RunStepResult,type StepExecution,type StepOutcome,type StepWarning } from "./runtime-foundation.ts";
 import { RuntimeInteraction } from "./runtime-interaction.ts";
 import type { RuntimeSession } from "./runtime-types.ts";
 import { PAGE_PROTECTION_WARNING,TRANSITION_ACTIONS,classifyTabTransition,type TabSnapshot } from "./tab-transition.ts";
@@ -254,15 +254,16 @@ export class RuntimeMemory extends RuntimeInteraction {
         allOk = false;
         const detail = outcome.error;
         uncertainMutation = !READ_ACTIONS.has(step.action) && detail.uncertain === true;
-        results.push({ index, action: step.action, ok: false, error: detail });
+        results.push({ index, action: step.action, ok: false, error: detail, ...(detail.executionState === "completed" ? { result: outcome.value } : {}) });
         break;
       }
     }
     await this.requestHost("memory.finalizeChain", { chainId: replayChainId, success: allOk, supersedes: allOk ? rememberedChainId : null }, session).catch(() => {});
     if (!allOk) {
-      await this.requestHost("memory.usageEvent", { eventType: "replay_failed", chainId: rememberedChainId, success: false, stepsReused: results.filter((item) => item.ok).length, reason: "stale_step" }, session).catch(() => {});
+      const stepsReused = completedStepCount(results);
+      await this.requestHost("memory.usageEvent", { eventType: "replay_failed", chainId: rememberedChainId, success: false, stepsReused, reason: "stale_step" }, session).catch(() => {});
       if (stopped || completedMutation || uncertainMutation) {
-        return { used: true, stepsReused: results.filter((item) => item.ok).length, results, failed: true };
+        return { used: true, stepsReused, results, failed: true };
       }
       return { fallback: true, supersedes: rememberedChainId };
     }
@@ -357,9 +358,19 @@ export class RuntimeMemory extends RuntimeInteraction {
       }, session).catch(() => {});
     }
     const extras = { ...(tabTransition ? { tabTransition } : {}), ...(warnings.length ? { warnings } : {}) };
-    return lastError
-      ? { ok: false, executionState, error: { ...errorDetails(lastError), uncertain: executionState === "unknown" || errorDetails(lastError).uncertain }, rawError: lastError, value, settled, ...extras }
-      : { ok: true, executionState, value, settled, ...extras };
+    if (!lastError) return { ok: true, executionState, value, settled, ...extras };
+    const detail = errorDetails(lastError);
+    const failedAfterDispatch = executionState === "completed" && !READ_ACTIONS.has(step.action);
+    let error = { ...detail, uncertain: executionState === "unknown" || detail.uncertain };
+    if (failedAfterDispatch) {
+      const recovery = stopsBrowserChain(lastError) ? detail.hint : "Check its effect with browser_observe before continuing.";
+      error = { ...detail, executionState, uncertain: true, retryable: false,
+        hint: `The action was already dispatched. ${recovery} Do not repeat the action.` };
+    } else if (executionState === "unknown" && detail.code === "STALE_TARGET") {
+      error = { ...detail, executionState, uncertain: true, retryable: false,
+        hint: "The target changed and the action may have run. Check its effect with browser_observe before attempting it again." };
+    }
+    return { ok: false, executionState, error, rawError: lastError, value, settled, ...extras };
   }
 
   // Compares the tab before and after an action. A blank, closed, or unexpectedly

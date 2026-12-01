@@ -87,6 +87,73 @@ const staleObservation = () => Object.assign(new Error("Page changed during sear
   code: "STALE_OBSERVATION", retryable: false, uncertain: false, executionState: "not_started",
 });
 
+test("a ref click can replace its target before an explicit document quiet check", async (t) => {
+  const runtime = fixture(t, []);
+  delete runtime.settleStep;
+  let lookups = 0, clicks = 0, quietChecks = 0;
+  runtime.invoke = async (method) => {
+    if (method === "browser_ref_point") {
+      lookups++;
+      if (clicks) throw Object.assign(new Error("The clicked element was removed"), { code: "STALE_TARGET" });
+      return { x: 40, y: 40 };
+    }
+    if (method === "browser_click") { clicks++; return { clicked: true }; }
+    if (method === "browser_dom_quiet") { quietChecks++; return { documentId: "replacement", revision: 1, lastMutationAgeMs: 1000 }; }
+    return {};
+  };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off",
+    steps: [{ action: "click", target: { ref: 9 }, settle: { condition: "dom-quiet" } }] });
+  assert.equal(clicks, 1);
+  assert.equal(lookups, 1);
+  assert.ok(quietChecks >= 2);
+  assert.equal(result.status, "completed");
+  assert.equal(result.results[0].result.clicked, true);
+});
+
+test("a stale mutation without a dispatch acknowledgement requires independent verification", async (t) => {
+  const runtime = fixture(t, []);
+  let attempts = 0;
+  runtime.executeStep = async () => {
+    attempts++;
+    throw Object.assign(new Error("Target was replaced"), { code: "STALE_TARGET", retryable: true });
+  };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off",
+    steps: [{ action: "click", target: { ref: 9 }, onError: "continue" }, { action: "click", target: { x: 40, y: 40 } }] });
+  assert.equal(attempts, 1);
+  assert.equal(result.results[0].error.executionState, "unknown");
+  assert.equal(result.results[0].error.retryable, false);
+  assert.equal(result.results[0].error.uncertain, true);
+  assert.match(result.results[0].error.hint, /may have run.*browser_observe/);
+  assert.match(result.summary, /0\/2 actions confirmed.*state is unknown/);
+});
+
+for (const replay of [false, true]) {
+  test(`failed settle preserves an acknowledged mutation during ${replay ? "memory replay" : "ordinary execution"}`, async (t) => {
+    const step = { action: "click", target: { selector: "#record-entry" }, onError: "continue",
+      settle: { condition: "contains", target: { selector: "#receipt" }, value: "Saved" } };
+    const runtime = fixture(t, [{ action: "click", selector: "#record-entry", hostname: "fixture.test" }]);
+    runtime.memoryHostname = async () => "fixture.test";
+    let clicks = 0;
+    runtime.executeStep = async () => { clicks++; return { clicked: true }; };
+    runtime.settleStep = async () => { throw Object.assign(new Error("The receipt was replaced"), {
+      code: "STALE_TARGET", executionState: "not_started", uncertain: false, retryable: true,
+    }); };
+    const result = await runtime.run({ sessionId: "fixture", memoryMode: replay ? "auto" : "off",
+      ...(replay ? { memoryIntent: "record entry" } : {}), steps: replay ? [step] : [step, step] });
+    assert.equal(clicks, 1);
+    assert.equal(result.status, "partial");
+    assert.equal(result.results[0].ok, false);
+    assert.deepEqual(result.results[0].result, { clicked: true });
+    assert.equal(result.results[0].error.code, "STALE_TARGET");
+    assert.equal(result.results[0].error.executionState, "completed");
+    assert.equal(result.results[0].error.uncertain, true);
+    assert.equal(result.results[0].error.retryable, false);
+    assert.match(result.results[0].error.hint, /already dispatched.*browser_observe.*Do not repeat/);
+    if (replay) assert.deepEqual(result.memory, { used: true, stepsReused: 1, fallback: false });
+    else assert.match(result.summary, /1\/2 actions completed.*state is unknown/);
+  });
+}
+
 for (const keepsChanging of [false, true]) {
   test(`a replayed click is dispatched once when post-observation ${keepsChanging ? "stays stale" : "recovers"}`, async (t) => {
     const runtime = fixture(t, [{ action: "click", selector: "#record-entry", hostname: "fixture.test" }]);

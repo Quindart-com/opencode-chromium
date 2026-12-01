@@ -11,7 +11,7 @@ import { implicitBrowserProfile } from "./profiles.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import type { FinalizeInput,MemoryQueryInput,MemorySearchInput,MemoryStatusInput,ObserveInput,RunInput,SessionInput,Step } from "./registry.ts";
 import { requiresApproval,validateSteps } from './run-validation.ts';
-import { READ_ACTIONS,callerSessionId,clamp,contextSessionId,publicProfiles,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
+import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,publicProfiles,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
 import { RuntimeMemory } from "./runtime-memory.ts";
 import type { RuntimeOptions,RuntimeSession } from "./runtime-types.ts";
 import type { BrowserContext } from "./tool-definition.ts";
@@ -158,7 +158,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
             if (!stopped && mayHaveActed && session.activeTabId) {
               observation = await this.observeValue({ mode: "inspect", target: step.target, detail: "lean", limit: 5 }, tabId, session).catch(() => undefined);
             }
-            results.push({ index, id: step.id ?? null, action: step.action, ok: false, error: detail, ...(observation ? { observation } : {}), ...stepExtras(outcome) });
+            results.push({ index, id: step.id ?? null, action: step.action, ok: false, error: detail,
+              ...(detail.executionState === "completed" ? { result: outcome.value } : {}), ...(observation ? { observation } : {}), ...stepExtras(outcome) });
             if (stopped || detail.uncertain || step.onError !== "continue") { stopped ||= detail.uncertain; break; }
             continue;
           }
@@ -173,12 +174,12 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         await this.invoke("browser_turn_end", {}, sessionId).catch(() => {});
       }
       let postObservation;
-      let stateUnknown = false;
+      let stateUnknown = results.some(item => !item.ok && item.error?.executionState === "completed");
       if (!stopped && request.postObserve && session.activeTabId) {
         const completedMutation = !failed && results.some(item => item.ok && !READ_ACTIONS.has(item.action));
         const observed = await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt);
         postObservation = observed.value;
-        stateUnknown = observed.stateUnknown;
+        stateUnknown ||= observed.stateUnknown;
         failed ||= observed.failed;
       } else if (!stopped && session.activeTabId && request.steps.some(step => !READ_ACTIONS.has(step.action)) && await this.isGuardedTab(session.activeTabId, session)) {
         // On a guarded host the agent gets the script-free change summary for free,
@@ -189,13 +190,14 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const selectedResults = (mode === "all" ? results : mode === "last" ? results.slice(-1) : results.map(summarizeStepResult)).map(leanStepResult);
       const authorization = results.map(result => record(result.error).authorization).find(Boolean);
       const warnings = [...new Map(results.flatMap(result => result.warnings ?? []).map(warning => [warning.code, warning])).values()];
+      const unknownDispatch = results.some(result => !READ_ACTIONS.has(result.action) && result.error?.executionState === "unknown");
       return this.compact({
         ok: !failed,
         status: record(authorization).required === true ? "authorization_required" : failed ? "partial" : "completed",
         sessionId,
         profileId: session.profileId,
         tabId: session.activeTabId,
-        summary: `${results.filter((item) => item.ok).length}/${request.steps.length} actions completed` + (stateUnknown ? UNKNOWN_POST_ACTION_STATE : ""),
+        summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
         results: selectedResults,
         ...(warnings.length ? { warnings } : {}),
         ...(authorization ? { authorization } : {}),
