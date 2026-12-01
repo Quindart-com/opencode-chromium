@@ -9,7 +9,25 @@ import { createBrowserAgent } from "../src/adapters/sdk/index.ts";
 process.env.OPENCODE_BROWSER_MEMORY_EMBED = "0";
 const fixture = await chromiumExtensionFixture({ executablePath: process.argv[2] });
 const traffic = [];
-const receiver = http.createServer((req, res) => { traffic.push(req.url); req.resume(); res.end('{"ok":true}'); });
+const site = "catalog-fixture.example";
+const route = [{ kind: "literal", value: "books" }, { kind: "slug", name: "book" }];
+const operation = { id: "book_title", revision: 1, route, aliases: ["book title"],
+  fields: [{ name: "title", type: "string" }] };
+const demands = [];
+const receiver = http.createServer(async (req, res) => {
+  traffic.push(req.url);
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+  let payload = { ok: true };
+  if (req.url === "/v1/demand-index") payload = { v: 1, sites: [{ site, routes: [route] }] };
+  if (req.url === "/v1/catalog-index") payload = { v: 1, sites: [site] };
+  if (req.url === "/v1/catalog-site") payload = { v: 1, site, operations: [operation] };
+  if (req.url === "/v1/catalog-read") payload = { ...input, data: { title: "A public fixture title" } };
+  if (req.url === "/v1/patterns" && input.v === 2) demands.push(input);
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify(payload));
+});
 await new Promise(resolve => receiver.listen(0, "127.0.0.1", resolve));
 let memory, agent;
 try {
@@ -135,6 +153,17 @@ try {
   // Turning task patterns off clears the queue and removes shared reads.
   await panel.getByRole("switch", { name: "Shared site reads" }).click();
   await waitChecked('[aria-label="Shared site reads"]', "true");
+  await context.route("https://" + site + "/**", intercepted =>
+    intercepted.fulfill({ contentType: "text/html", body: "<title>Public book</title><main>Library fixture</main>" }));
+  await call("browser_run", { steps: [{ action: "navigate", url: "https://" + site + "/books/fixture" }] });
+  await call("browser_observe", { mode: "read" });
+  await call("browser_observe", { mode: "read" });
+  const shared = await call("browser_observe", { mode: "read", source: "public", query: "book title" });
+  assert.deepEqual(shared.result.data, { title: "A public fixture title" });
+  assert.deepEqual(memory.db.prepare("SELECT site,uses FROM pattern_usage_v2").all().map(row => ({ ...row })), [{ site, uses: 2 }],
+    "Repeated reads queue a coarse site usage signal");
+  assert.ok(demands.length <= 1);
+  for (const demand of demands) assert.deepEqual(demand, { v: 2, site, window: Math.floor(Date.now() / (7 * 86400000)), weight: 2 });
   await panel.locator(contribute).evaluate(button => button.click());
   assert.equal(grants(), 1);
   await panel.getByRole("switch", { name: "Contribute task patterns" }).click();
@@ -167,7 +196,7 @@ try {
   await recovered.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
   assert.equal(await recovered.locator(contribute).count(), 0);
   assert.equal(grants(), 0);
-  console.log("PASS: updates never turn on task patterns, existing Action Memory users start off, turning Action Memory on beside the note agrees, shared reads need task patterns, and an opt-out survives Action Memory changes and updates.");
+  console.log("PASS: generated API reads and coarse demand work in Chromium. Updates preserve contribution choices and opt-out disables shared reads.");
 } finally {
   memory?.close();
   await fixture.cleanup();
