@@ -39,11 +39,9 @@ const responseSchema = z.object({
   usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative(), cost: z.number().nonnegative().optional() }),
 });
 const semaphore = Semaphore.makeUnsafe(2);
-// OpenAI uses 429 for both exhausted credits and actual rate limits. Read only
-// a small bounded error body and never expose provider-supplied text.
-async function openAI429Reason(response: Response): Promise<string> {
+async function readDecisionJson(response: Response, maxBytes: number): Promise<unknown> {
   const reader = response.body?.getReader();
-  if (!reader) return "rate_limited";
+  if (!reader) throw new DecisionFailure({ code: "empty_response" });
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   try {
@@ -51,13 +49,24 @@ async function openAI429Reason(response: Response): Promise<string> {
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > 16384) { await reader.cancel(); return "rate_limited"; }
+      if (bytes > maxBytes) {
+        await reader.cancel();
+        throw new DecisionFailure({ code: "oversized_response" });
+      }
       chunks.push(chunk.value);
     }
-    const error = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.error;
-    return ["insufficient_quota", "credit_balance_exhausted"].includes(error?.code) || error?.type === "insufficient_quota" ? "insufficient_credit" : "rate_limited";
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } finally { reader.releaseLock(); }
+}
+
+// OpenAI uses 429 for both exhausted credits and actual rate limits. Read only
+// a small bounded error body and never expose provider-supplied text.
+async function openAI429Reason(response: Response): Promise<string> {
+  try {
+    const payload = await readDecisionJson(response, 16384) as { error?: { code?: string; type?: string } } | null;
+    const error = payload?.error;
+    return ["insufficient_quota", "credit_balance_exhausted"].includes(error?.code ?? "") || error?.type === "insufficient_quota" ? "insufficient_credit" : "rate_limited";
   } catch { return "rate_limited"; }
-  finally { reader.releaseLock(); }
 }
 export class JevProvider implements DecisionProvider {
   constructor(private readonly key: string, private readonly fetcher: typeof fetch = fetch,
@@ -95,24 +104,7 @@ export class JevProvider implements DecisionProvider {
           body: JSON.stringify(body),
         });
         if (!response.ok) throw new DecisionFailure({ code: response.status === 429 && this.route === "openai" ? await openAI429Reason(response) : ({ 401: "invalid_key", 403: "access_denied", 402: "insufficient_credit", 429: "rate_limited" } as Record<number, string>)[response.status] ?? "provider_http_error" });
-        const reader = response.body?.getReader();
-        if (!reader) throw new DecisionFailure({ code: "empty_response" });
-        const chunks: Uint8Array[] = [];
-        let bytes = 0;
-        try {
-          for (;;) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            bytes += chunk.value.byteLength;
-            if (bytes > 128000) {
-              await reader.cancel();
-              throw new DecisionFailure({ code: "oversized_response" });
-            }
-            chunks.push(chunk.value);
-          }
-        } finally { reader.releaseLock(); }
-        const text = Buffer.concat(chunks).toString("utf8");
-        const raw: unknown = JSON.parse(text);
+        const raw = await readDecisionJson(response, 128000);
         const directSchema = z.object({ model: z.string(), answers: z.array(z.object({ type: z.literal("choice"), name: z.literal("decision"), choice: z.string(), probabilities: z.array(z.object({ value: z.string(), probability: z.number().min(0).max(1) })), confidence: z.number().min(0).max(1) })).length(1), usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative() }) });
         const direct = this.route === "openai" ? directSchema.parse(raw) : null;
         if (direct && new Set(direct.answers[0]!.probabilities.map(p => p.value)).size !== direct.answers[0]!.probabilities.length) throw new DecisionFailure({ code: "invalid_decision" });

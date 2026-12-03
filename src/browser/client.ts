@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { BrowserRuntimeError } from "../core/errors.ts";
-import { implicitBrowserProfile,ProfileSelectionError,type BrowserProfile } from "../core/profiles.ts";
+import { implicitBrowserProfile,ProfileSelectionError,publicProfile,type BrowserProfile } from "../core/profiles.ts";
 import { PLUGIN_VERSION } from "../core/versions.ts";
 import { defaultIpcPath } from "../shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../shared/node-framing.ts";
@@ -212,21 +212,13 @@ function profileIdFromParams(params: Record<string, unknown> = {}) {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
-function publicProfile(profile: ConnectedProfile) {
+function publicHostProfile(profile: ConnectedProfile) {
   return {
-    profileId: profile.profileId,
-    profileLabel: profile.profileLabel ?? null,
-    profileFingerprint: profile.profileFingerprint ?? profile.profileId,
-    connectionId: profile.connectionId ?? null,
-    connectionGeneration: profile.connectionGeneration ?? null,
-    browserName: profile.browserName ?? null,
-    browserVersion: profile.browserVersion ?? null,
+    ...publicProfile(profile),
     extensionId: profile.extensionId ?? null,
-    extensionVersion: profile.extensionVersion ?? null,
     hostPid: profile.hostPid ?? null,
     startedAt: profile.startedAt ?? null,
     lastSeenAt: profile.lastSeenAt ?? null,
-    ...(profile.experimental ? { experimental: true as const } : {}),
   };
 }
 
@@ -265,7 +257,7 @@ async function statusForRegistration(registration: ProfileRegistration, timeoutM
 }
 
 export function listBrowserProfiles(options: ProfileOptions & { includeInternal: true }): Promise<ConnectedProfile[]>;
-export function listBrowserProfiles(options?: ProfileOptions): Promise<ReturnType<typeof publicProfile>[]>;
+export function listBrowserProfiles(options?: ProfileOptions): Promise<ReturnType<typeof publicHostProfile>[]>;
 export async function listBrowserProfiles(options: ProfileOptions = {}) {
   const timeoutMs = options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : PROFILE_STATUS_TIMEOUT_MS;
   const includeInternal = options.includeInternal === true;
@@ -314,7 +306,7 @@ export async function listBrowserProfiles(options: ProfileOptions = {}) {
     profiles.sort((first, second) => String(first.profileLabel ?? first.profileId).localeCompare(String(second.profileLabel ?? second.profileId)));
     profileCache.set(cacheKey, { at: Date.now(), profiles });
   }
-  return includeInternal ? profiles : profiles.map(publicProfile);
+  return includeInternal ? profiles : profiles.map(publicHostProfile);
 }
 
 export async function resolveBrowserProfile(profileId: string | null = null, options: ProfileOptions = {}) {
@@ -347,7 +339,7 @@ export async function browserRequest(method: string, params: Record<string, unkn
 
   const profile = options.ipcPath ? null : await resolveBrowserProfile(requestedProfileId, options);
   if (profile?.experimental && profile.profileId === LADYBIRD_PROFILE) {
-    if (method === "host.status") return { connected: true, profile: publicProfile(profile) };
+    if (method === "host.status") return { connected: true, profile: publicHostProfile(profile) };
     throw new BrowserRuntimeError("Ladybird (Experimental) has no browser extension host for " + method + ".", { code: "UNSUPPORTED_CAPABILITY" });
   }
   const ipcPath = options.ipcPath ?? profile?.ipcPath;

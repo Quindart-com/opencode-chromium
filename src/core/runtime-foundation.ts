@@ -24,8 +24,7 @@ import { createLogger } from "./logging.ts";
 import { createObservationOperations } from "./observation-diffs.ts";
 import { candidateSchema,parseOperationResult,type OperationResult } from "./operation-results.ts";
 import type { TabTransition } from "./tab-transition.ts";
-import type { BrowserProfile } from "./profiles.ts";
-import { selectProfile as selectConnectedProfile } from "./profiles.ts";
+import { publicProfile,selectProfile as selectConnectedProfile,type BrowserProfile } from "./profiles.ts";
 import type { RunInput,Step,Target } from "./registry.ts";
 import { runInputSchema } from "./registry.ts";
 import type { PendingApproval,RuntimeOptions,RuntimeSession,SearchPreferences } from "./runtime-types.ts";
@@ -129,20 +128,6 @@ export function rememberedStepMismatch(remembered: RecipeStep, source: Step | un
   const rememberedSelector = normalizedTargetText(remembered.selector);
   if (sourceSelector && rememberedSelector && sourceSelector !== rememberedSelector) return "target_mismatch";
   return null;
-}
-
-export function publicProfiles(profiles: BrowserProfile[]) {
-  return profiles.map(profile => ({
-    profileId: profile.profileId,
-    profileLabel: profile.profileLabel ?? null,
-    profileFingerprint: profile.profileFingerprint ?? profile.profileId,
-    connectionId: profile.connectionId ?? null,
-    connectionGeneration: profile.connectionGeneration ?? null,
-    browserName: profile.browserName ?? null,
-    browserVersion: profile.browserVersion ?? null,
-    extensionVersion: profile.extensionVersion ?? null,
-    ...(profile.experimental ? { experimental: true } : {}),
-  }));
 }
 
 export class RuntimeFoundation {
@@ -337,7 +322,7 @@ export class RuntimeFoundation {
         const freshProfiles = await this.connectedProfiles({ fresh: true });
         profile = selectConnectedProfile(freshProfiles, selector);
       } else {
-        if (error instanceof Error && !record(error).profiles) Object.assign(error, { profiles: publicProfiles(profiles) });
+        if (error instanceof Error && !record(error).profiles) Object.assign(error, { profiles: profiles.map(publicProfile) });
         throw error;
       }
     }

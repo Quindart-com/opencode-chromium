@@ -7,11 +7,11 @@ import { cleanupSessionEnvironment } from "./environment-cleanup.ts";
 import { BrowserRuntimeError } from "./errors.ts";
 import { shouldReobservePage,stopsBrowserChain } from "./failure-context.ts";
 import { summarizeAccessibilitySnapshot } from './observation-projection.ts';
-import { implicitBrowserProfile } from "./profiles.ts";
+import { publicProfile,implicitBrowserProfile } from "./profiles.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import type { FinalizeInput,MemoryQueryInput,MemorySearchInput,MemoryStatusInput,ObserveInput,RunInput,SessionInput,Step } from "./registry.ts";
 import { requiresApproval,validateSteps } from './run-validation.ts';
-import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,publicProfiles,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
+import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
 import { RuntimeMemory } from "./runtime-memory.ts";
 import type { RuntimeOptions,RuntimeSession } from "./runtime-types.ts";
 import type { BrowserContext } from "./tool-definition.ts";
@@ -252,7 +252,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         const profiles = await this.connectedProfiles({ fresh: true });
         if (!args.profile && !session.profileId && !implicitBrowserProfile(profiles)) {
           const error = new Error(profiles.length > 1 ? "Multiple profiles are connected; pass the user-named profile on open." : "No browser profile is connected.");
-          Object.assign(error, { code: profiles.length > 1 ? "PROFILE_SELECTION_REQUIRED" : "NO_BROWSER_PROFILE", profiles: publicProfiles(profiles) });
+          Object.assign(error, { code: profiles.length > 1 ? "PROFILE_SELECTION_REQUIRED" : "NO_BROWSER_PROFILE", profiles: profiles.map(publicProfile) });
           throw error;
         }
       }

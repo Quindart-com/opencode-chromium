@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readJsonIfPresent } from "../shared/node-files.ts";
 import { existingFile,findExecutable,windowsAppPath } from "../management/executable-discovery.ts";
 
 // One browser inventory. Where a browser keeps its profile, its native
@@ -100,6 +101,21 @@ export function browserUserDataRoot(browser: string) {
   const parts = BROWSERS[browser]?.userDataDir[platformKey()];
   if (!parts) return null;
   return process.platform === "win32" ? path.join(BROWSERS[browser]?.engine === "gecko" ? process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming") : localAppData(), ...parts) : process.platform === "linux" && parts[0] === ".config" ? path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), ...parts.slice(1)) : path.join(os.homedir(), ...parts);
+}
+
+/** Stored Chromium profiles in browser preference order, with other profiles as a fallback. */
+export function chromiumProfileDirectories(root: string, compareProfiles?: (first: string, second: string) => number) {
+  const state = readJsonIfPresent<{ profile?: { last_used?: string; last_active_profiles?: string[] } }>(path.join(root, "Local State"));
+  const named = fs.existsSync(root)
+    ? fs.readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory() && /^Profile \d+$/.test(entry.name)).map(entry => entry.name)
+    : [];
+  if (compareProfiles) named.sort(compareProfiles);
+  const recent = state?.profile;
+  return [...new Set([
+    ...(typeof recent?.last_used === "string" ? [recent.last_used] : []),
+    ...(Array.isArray(recent?.last_active_profiles) ? recent.last_active_profiles : []),
+    "Default", ...named,
+  ])].filter(profile => typeof profile === "string" && profile.length > 0 && fs.existsSync(path.join(root, profile, "Preferences")));
 }
 
 export function nativeMessagingDir(browser: string) {

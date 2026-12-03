@@ -1,27 +1,12 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "bun:test";
+import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
 import { MemoryStore } from "../../native-host/src/memory/index.ts";
 import { chainV2Fingerprint, shortFingerprint } from "../../native-host/src/memory/recipe.ts";
 import { candidateRecipes } from "../../native-host/src/memory/recipe-candidates.ts";
 
-function removeRoot(root) {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    try {
-      fs.rmSync(root, { recursive: true, force: true });
-      return;
-    } catch {
-      const start = Date.now();
-      while (Date.now() - start < 40) { /* wait for windows lock release */ }
-    }
-  }
-  try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
-}
-
 function openStore() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "memory-recipe-test-"));
+  const root = createMemoryRoot();
   const store = new MemoryStore({ root });
   store.enable();
   return { root, store };
@@ -43,7 +28,7 @@ test("decision recipe candidates are scoped by profile, host, and step count", (
     assert.equal(candidateRecipes(store, { ...query, profileId: "personal" }).length, 0);
     assert.equal(candidateRecipes(store, { ...query, hostname: "other.com" }).length, 0);
     assert.equal(candidateRecipes(store, { ...query, stepCount: 2 }).length, 0);
-  } finally { store.close(); removeRoot(root); }
+  } finally { store.close(); removeMemoryRoot(root); }
 });
 
 // The canonical JSON is hashed, so a reordered field or a changed
@@ -98,7 +83,7 @@ test("a repeated request resolves deterministically with no embedding call", () 
   assert.equal(found.match?.steps[2].requiresRuntimeValue, true);
   assert.equal(found.match?.steps[0].requiresRuntimeUrl, true);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("deterministic recall never serves failed or superseded recipes", () => {
@@ -118,7 +103,7 @@ test("deterministic recall never serves failed or superseded recipes", () => {
   store.db.prepare("UPDATE memory_chains_v2 SET replaced_by = ? WHERE id = ?").run(successor.id, superseded.id);
   assert.equal(openOn("example.com").match, null);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("deterministic recall rejects any step-level difference", () => {
@@ -142,7 +127,7 @@ test("deterministic recall rejects any step-level difference", () => {
   assert.equal(store.findRecipe({ steps: baseline, hostname: null }).match, null, "unknown host");
   assert.equal(store.findRecipe({ steps: requestSteps({ action: "invalid action" }, { action: "click", target: { selector: "#save" } }), hostname: "example.com" }).match, null, "invalid action");
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("deterministic lookup is a pure read: nothing about the request is persisted", () => {
@@ -173,5 +158,5 @@ test("deterministic lookup is a pure read: nothing about the request is persiste
   assert.equal(text.includes("user"), false);
   assert.equal(text.includes("a typed value"), false);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });

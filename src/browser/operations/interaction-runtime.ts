@@ -277,7 +277,15 @@ async function scrollPoint(context: BrowserContext, tabId: number, x: number | u
   };
 }
 
-function scrollSnapshotExpression(x: number, y: number) {
+function scrollSnapshotExpression(x: number, y: number, offset?: { x: number; y: number }) {
+  const action = offset ? `
+    const before = snapshot();
+    const target = scrollTarget();
+    const options = { left: ${JSON.stringify(offset.x)}, top: ${JSON.stringify(offset.y)}, behavior: "auto" };
+    if (target === root) window.scrollBy(options);
+    else target.scrollBy(options);
+    return { before, after: snapshot() };
+  ` : "return snapshot();";
   return `(() => {
     const point = { x: ${JSON.stringify(x)}, y: ${JSON.stringify(y)} };
     const root = document.scrollingElement || document.documentElement;
@@ -301,43 +309,14 @@ function scrollSnapshotExpression(x: number, y: number) {
       const canX = /(auto|scroll|overlay)/.test(overflowX) && element.scrollWidth > element.clientWidth + 1;
       return canY || canX;
     };
-    let target = document.elementFromPoint(point.x, point.y);
-    for (let element = target; element; element = element.parentElement) {
-      if (isScrollable(element)) {
-        target = element;
-        break;
+    const scrollTarget = () => {
+      for (let element = document.elementFromPoint(point.x, point.y); element; element = element.parentElement) {
+        if (isScrollable(element)) return element;
       }
-    }
-    if (!target || !isScrollable(target)) target = root;
-    return { point, window: metrics(root), target: metrics(target) };
-  })()`;
-}
-
-function scrollFallbackExpression(x: number, y: number, scrollX: number, scrollY: number) {
-  return `(() => {
-    const snapshot = ${scrollSnapshotExpression(x, y)};
-    const root = document.scrollingElement || document.documentElement;
-    const target = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
-    const isScrollable = (element) => {
-      if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
-      const style = getComputedStyle(element);
-      const overflowY = style.overflowY;
-      const overflowX = style.overflowX;
-      const canY = /(auto|scroll|overlay)/.test(overflowY) && element.scrollHeight > element.clientHeight + 1;
-      const canX = /(auto|scroll|overlay)/.test(overflowX) && element.scrollWidth > element.clientWidth + 1;
-      return canY || canX;
+      return root;
     };
-    let scrollTarget = target;
-    for (let element = target; element; element = element.parentElement) {
-      if (isScrollable(element)) {
-        scrollTarget = element;
-        break;
-      }
-    }
-    if (!scrollTarget || !isScrollable(scrollTarget)) scrollTarget = root;
-    if (scrollTarget === root) window.scrollBy({ left: ${JSON.stringify(scrollX)}, top: ${JSON.stringify(scrollY)}, behavior: "auto" });
-    else scrollTarget.scrollBy({ left: ${JSON.stringify(scrollX)}, top: ${JSON.stringify(scrollY)}, behavior: "auto" });
-    return { before: snapshot, after: ${scrollSnapshotExpression(x, y)} };
+    const snapshot = () => ({ point, window: metrics(root), target: metrics(scrollTarget()) });
+    ${action}
   })()`;
 }
 
@@ -359,7 +338,7 @@ async function scrollTab(context: BrowserContext, tabId: number, args: { scrollX
     return { scrolled: false, fallbackUsed: false, tabId, ...point, scrollX: args.scrollX, scrollY: args.scrollY, before, after: before };
   }
 
-  const result = await runtimeEvaluate(context, tabId, scrollFallbackExpression(point.x, point.y, args.scrollX, args.scrollY), {
+  const result = await runtimeEvaluate(context, tabId, scrollSnapshotExpression(point.x, point.y, { x: args.scrollX, y: args.scrollY }), {
     timeoutMs: 3000,
     runtimeTimeoutMs: 1000,
     userGesture: false,

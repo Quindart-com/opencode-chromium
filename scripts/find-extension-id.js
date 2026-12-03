@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readJsonIfPresent } from "../src/shared/node-files.ts";
 
 const BROWSER_ROOTS = {
   brave: {
@@ -41,15 +42,6 @@ if (!fs.existsSync(root)) {
   process.exit(0);
 }
 
-function readJsonIfPresent(filePath) {
-  if (!fs.existsSync(filePath)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 const results = [];
 for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue;
@@ -64,7 +56,6 @@ for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
       const extensionPath = extension?.path ?? "";
       const matches =
         /opencode-browser-plugin/i.test(name) ||
-        /Opencode-Plugins/i.test(extensionPath) ||
         /opencode-browser-plugin/i.test(extensionPath) || /Opencode-Plugins/i.test(extensionPath);
       if (!matches) continue;
 
