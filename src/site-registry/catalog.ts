@@ -33,6 +33,42 @@ export const catalogPublicRoute = routeShape.refine(route => {
   return names.length > 0 && names.length <= 3 && new Set(names).size === names.length;
 });
 const alias = z.string().max(80).regex(/^[a-z0-9]+(?: [a-z0-9]+)*$/);
+const operationKey = z.string().regex(/^[A-Za-z][A-Za-z0-9_./-]{0,95}$/);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+export const catalogProposal = z.strictObject({
+  operationId: operationKey,
+  aliases: z.array(alias).min(1).max(6),
+  fields: z.array(identifier).min(1).max(8),
+});
+export const catalogGenerationJob = z.strictObject({
+  site: catalogSite,
+  source: digest,
+  rank: z.number().int().min(1).max(48),
+  operations: z.array(z.strictObject({
+    operationId: operationKey,
+    aliases: z.array(alias).min(1).max(6),
+    publicFields: z.array(identifier).min(1).max(8),
+  })).min(1).max(16),
+});
+export const catalogGenerationInput = z.strictObject({
+  v: z.literal(1),
+  receipt: z.string().uuid(),
+  site: catalogSite,
+  source: digest,
+  client: z.strictObject({
+    platform: z.enum(["win32", "linux", "darwin", "other"]),
+    arch: z.enum(["x64", "arm64", "ia32", "arm", "other"]),
+    browser: z.enum(["chromium", "firefox", "unknown"]),
+    extensionVersion: z.string().regex(/^\d{1,6}(?:\.\d{1,6}){1,3}$/).nullable(),
+    runtimeVersion: z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/),
+  }),
+  proposals: z.array(catalogProposal).min(1).max(16),
+}).refine(value => new TextEncoder().encode(JSON.stringify(value)).length <= 4096);
+export const catalogGenerationResult = z.strictObject({
+  receipt: z.string().uuid(),
+  outcome: z.enum(["pending", "registered", "unchanged", "unavailable"]),
+  revision: z.number().int().positive().nullable(),
+});
 const revision = z.number().int().positive();
 const field = z.strictObject({
   name: identifier,

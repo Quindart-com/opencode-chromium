@@ -38,7 +38,7 @@
   "diagnosticsLoadFail": { "message": "请重新连接浏览器桥接程序以加载诊断设置。" },
   "diagnosticsSaveFail": { "message": "无法保存诊断设置，请重试。" },
   "sharedSiteReads": { "message": "共享站点读取" },
-  "sharedSiteReadsDescription": { "message": "通过 OpenCode Browser 注册表读取受支持站点的公开字段。仅发送请求的字段和公开 ID。需要开启“贡献任务模式”。" },
+  "sharedSiteReadsDescription": { "message": "通过注册表读取公开字段并生成站点 API。提案包含配置文件标识符、浏览器、系统和软件版本。需要开启“贡献任务模式”。" },
   "contributeTaskPatterns": { "message": "贡献任务模式" },
   "contributeTaskPatternsDescription": { "message": "操作记忆开启时，分享受支持公开站点的使用量和读取类别。不含完整网址或页面文本，可随时关闭。" },
   "memorySharesPatterns": { "message": "还会分享受支持公开站点的使用量和读取类别，以改进共享读取。可在“贡献任务模式”中更改。" },

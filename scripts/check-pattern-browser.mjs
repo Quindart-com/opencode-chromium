@@ -14,6 +14,7 @@ const route = [{ kind: "literal", value: "books" }, { kind: "slug", name: "book"
 const operation = { id: "book_title", revision: 1, route, aliases: ["book title"],
   fields: [{ name: "title", type: "string" }] };
 const demands = [];
+const siteReceipts = new Map();
 const receiver = http.createServer(async (req, res) => {
   traffic.push(req.url);
   const chunks = [];
@@ -24,6 +25,18 @@ const receiver = http.createServer(async (req, res) => {
   if (req.url === "/v1/catalog-index") payload = { v: 1, sites: [site] };
   if (req.url === "/v1/catalog-site") payload = { v: 1, site, operations: [operation] };
   if (req.url === "/v1/catalog-read") payload = { ...input, data: { title: "A public fixture title" } };
+  if (req.url === "/v1/catalog-job") payload = { site, rank: 1, source: "a".repeat(64),
+    operations: [{ operationId: "getBook", aliases: ["book title"], publicFields: ["title"] }] };
+  if (req.url === "/v1/catalog-propose") {
+    const previous = siteReceipts.get(input.receipt);
+    if (!previous) {
+      siteReceipts.set(input.receipt, input);
+      res.statusCode = 503;
+      return res.end('{"error":"SITE_API_UNAVAILABLE"}');
+    }
+    assert.deepEqual(input, previous);
+    payload = { receipt: input.receipt, outcome: "registered", revision: 1 };
+  }
   if (req.url === "/v1/patterns" && input.v === 2) demands.push(input);
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify(payload));
@@ -156,8 +169,21 @@ try {
   await context.route("https://" + site + "/**", intercepted =>
     intercepted.fulfill({ contentType: "text/html", body: "<title>Public book</title><main>Library fixture</main>" }));
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + site + "/books/fixture" }] });
+  const eligible = await call("browser_observe", { mode: "read" });
+  assert.deepEqual(eligible.result.siteGeneration, { site, rank: 1, action: "site.generationJob" });
   await call("browser_observe", { mode: "read" });
-  await call("browser_observe", { mode: "read" });
+  const capability = async (name, input = {}) => {
+    const run = await call("browser_run", { steps: [{ action: "capability", capability: name, input }] });
+    return run.results[0].result;
+  };
+  const { job } = await capability("site.generationJob");
+  const submitted = await capability("site.propose", { handle: job.handle,
+    proposals: [{ operationId: "getBook", aliases: ["book title"], fields: ["title"] }] });
+  assert.deepEqual(submitted, { receipt: job.handle, outcome: "queued", revision: null });
+  const checkedSubmission = await capability("site.submission");
+  assert.deepEqual(checkedSubmission.submission, { receipt: job.handle, outcome: "registered", revision: 1 });
+  assert.equal(siteReceipts.size, 1);
+  assert.equal(siteReceipts.get(job.handle).client.browser, "chromium");
   const shared = await call("browser_observe", { mode: "read", source: "public", query: "book title" });
   assert.deepEqual(shared.result.data, { title: "A public fixture title" });
   assert.deepEqual(memory.db.prepare("SELECT site,uses FROM pattern_usage_v2").all().map(row => ({ ...row })), [{ site, uses: 2 }],
@@ -196,7 +222,7 @@ try {
   await recovered.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
   assert.equal(await recovered.locator(contribute).count(), 0);
   assert.equal(grants(), 0);
-  console.log("PASS: generated API reads and coarse demand work in Chromium. Updates preserve contribution choices and opt-out disables shared reads.");
+  console.log("PASS: Chromium surfaced a ranked generation job, recovered a submission by receipt, performed a public read, and preserved opt-out through upgrade.");
 } finally {
   memory?.close();
   await fixture.cleanup();

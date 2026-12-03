@@ -48,6 +48,10 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
 
   return {
     admits,
+    invalidate(target: Target) {
+      cache.delete(JSON.stringify([target.profile, target.grant, "catalog-site", target.url.hostname]));
+      cache.delete(JSON.stringify([target.profile, target.grant, "catalog-index", undefined]));
+    },
     async resolve(target: Target, task: string) {
       const current = await manifest(target);
       return current ? matchCatalogTask(current, target.url, task).map(({ operation }) => operation) : [];

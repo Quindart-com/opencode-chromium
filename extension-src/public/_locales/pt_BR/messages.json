@@ -38,7 +38,7 @@
   "diagnosticsLoadFail": { "message": "Reconecte a ponte do navegador para carregar as configurações de diagnóstico." },
   "diagnosticsSaveFail": { "message": "Não foi possível salvar as configurações de diagnóstico. Tente novamente." },
   "sharedSiteReads": { "message": "Leituras de sites compartilhadas" },
-  "sharedSiteReadsDescription": { "message": "Ler campos públicos de sites compatíveis pelo registro do OpenCode Browser. Somente os campos solicitados e os IDs públicos são enviados. Requer Contribuir com padrões de tarefas ativado." },
+  "sharedSiteReadsDescription": { "message": "Leia campos públicos e gere APIs de sites pelo registro. As propostas incluem um identificador de perfil, navegador, sistema e versões do software. Requer Contribuir com padrões de tarefas." },
   "contributeTaskPatterns": { "message": "Contribuir com padrões de tarefas" },
   "contributeTaskPatternsDescription": { "message": "Compartilha contagens de uso e categorias de leitura de sites públicos compatíveis enquanto a Memória de ações está ativada. Sem URLs completas nem texto de páginas. Desative quando quiser." },
   "memorySharesPatterns": { "message": "Também compartilha contagens de uso e categorias de leitura de sites públicos compatíveis para melhorar as leituras compartilhadas. Altere em Contribuir com padrões de tarefas." },

@@ -90,6 +90,64 @@ test("demand considers only admitted routes and does not transmit the visited ho
   expect(publicCatalogResource(url, manifest.operations[0]!.route)).toBeNull();
 });
 
+test("the generation receipt survives an accepted submission whose reply was lost", async () => {
+  const siteUrl = "https://" + site + "/projects/example";
+  const proposals = [{ operationId: "readProject", fields: ["stars"], aliases: ["project stars"] }];
+  const uploads: unknown[] = [];
+  const job = { site, source: "a".repeat(64), rank: 2, operations: [{
+    operationId: "readProject", publicFields: ["stars"], aliases: ["project stars"],
+  }] };
+  const server = createServer(async (request, response) => {
+    if (request.url === "/v1/demand-index")
+      return response.end(JSON.stringify({ v: 1, sites: [{ site, routes: [route] }] }));
+    if (request.url === "/v1/catalog-job") return response.end(JSON.stringify(job));
+    const data: Buffer[] = [];
+    for await (const chunk of request) data.push(Buffer.from(chunk));
+    const input = JSON.parse(Buffer.concat(data).toString());
+    uploads.push(input);
+    if (uploads.length === 1) {
+      response.statusCode = 503;
+      return response.end('{"error":"SITE_API_UNAVAILABLE"}');
+    }
+    return response.end(JSON.stringify({ receipt: input.receipt, outcome: "registered", revision: 1 }));
+  });
+  try {
+    await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "generation-receipt-"));
+    temporary.push(dir);
+    process.env.OPENCODE_BROWSER_RUNTIME_DIR = dir;
+    process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    const profile = "generation-test";
+    configureSite(profile, true);
+    let url = "https://" + site + "/private/example";
+    const connect = () => createSiteOperations(async () => ({ profile, incognito: false, url }),
+      async () => ({ browserName: "Firefox", extensionVersion: "2.0.6" }));
+    const first = connect(), context = { sessionId: "first" };
+    expect(JSON.parse(await first.browser_site_generation_job.execute({ tabId: 1 }, context))).toEqual({ job: null });
+    url = siteUrl;
+    const hint = JSON.parse(await first.browser_site_generation_hint.execute({ tabId: 1, observedUrl: url }, context));
+    expect(hint).toEqual({ site, rank: 2, action: "site.generationJob" });
+    const offer = JSON.parse(await first.browser_site_generation_job.execute({ tabId: 1 }, context));
+    const input = { tabId: 1, handle: offer.job.handle, proposals };
+    await expect(first.browser_site_propose.execute({ ...input, proposals: [{ ...proposals[0], fields: ["secret"] }] }, context))
+      .rejects.toThrow("SITE_PROPOSAL_NOT_APPROVED");
+    expect(JSON.parse(await first.browser_site_propose.execute(input, context)))
+      .toEqual({ receipt: input.handle, outcome: "queued", revision: null });
+    const second = connect(), resumed = { sessionId: "new-process-session" };
+    const status = () => second.browser_site_submission.execute({ tabId: 1 }, resumed);
+    expect(JSON.parse(await status())).toEqual({ submission: { receipt: input.handle, outcome: "registered", revision: 1 } });
+    expect(uploads).toHaveLength(2);
+    expect(uploads[0]).toEqual(uploads[1]);
+    expect(uploads[0]).toMatchObject({ receipt: input.handle, client: { browser: "firefox", extensionVersion: "2.0.6" } });
+    expect(JSON.stringify(uploads)).not.toContain(siteUrl);
+    configureSite(profile, false);
+    await expect(status()).rejects.toThrow("SITE_REGISTRY_DISABLED");
+    configureSite(profile, true);
+    expect(JSON.parse(await status())).toEqual({ submission: null });
+    expect(uploads).toHaveLength(2);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
 test("a query-based public catalog takes precedence when advertised and preserves the older pilot", async () => {
   const storyRoute = {
     path: [{ kind: "literal", value: "item" }],

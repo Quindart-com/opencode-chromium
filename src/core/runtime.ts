@@ -107,7 +107,10 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       if (!claimedSession) await this.selectProfile(session, request.profile);
       const tabId = claimedSession?.activeTabId ?? await this.ensureTab(session, request.tab);
       let correctiveCandidate: number | null = null;
-      const memoryRequested = request.memoryMode !== "off";
+      // Site capabilities use live consent and receipts. A learned page recipe
+      // cannot stand in for their results or replay a proposal.
+      const memoryRequested = request.memoryMode !== "off" &&
+        !request.steps.some(step => step.action === "capability" && step.capability?.startsWith("site."));
       const memoryState = memoryRequested ? await this.memoryCaptureState(session) : null;
       if (memoryRequested && (request.steps?.length ?? 0) > 0 && !approved) {
         const replay = await this.tryMemoryReplay(request, session, tabId, memoryState);

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { PLUGIN_VERSION } from "../core/versions.ts";
 import {
   createSiteResolver,
   pilotSite,
@@ -10,7 +11,9 @@ import {
   storyId,
 } from "../site-registry/client.ts";
 import { createCatalogClient } from "../site-registry/catalog-client.ts";
-import { publicCatalogTab, type CatalogOperation } from "../site-registry/catalog.ts";
+import { catalogGenerationInput, catalogGenerationJob, catalogProposal, publicCatalogTab, type CatalogOperation } from "../site-registry/catalog.ts";
+import { createDemandPolicy } from "../site-registry/demand-policy.ts";
+import { generationOutbox } from "../site-registry/generation-outbox.ts";
 import { fieldsForTask } from "../site-registry/intent.ts";
 import { packageField, packageResource, readPackage, type PackageField } from "../site-registry/package-read.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
@@ -26,13 +29,18 @@ export const readArgs = {
 type TabBinding = { profile: string; url: string; incognito?: boolean; pending?: boolean };
 type Handle = { scope: string; until: number } & (
   { kind: "legacy"; version: number; key: string; fields: string[] } |
-  { kind: "catalog"; operation: CatalogOperation }
+  { kind: "catalog"; operation: CatalogOperation } |
+  { kind: "generation"; job: z.infer<typeof catalogGenerationJob> }
 );
 export function createSiteOperations(
   getTab: (context: BrowserContext, tabId: number) => Promise<TabBinding>,
+  getClient: (profile: string) => Promise<{ browserName?: string | null; extensionVersion?: string | null }> = async () => ({}),
 ) {
   const resolve = createSiteResolver();
   const catalog = createCatalogClient();
+  const demandSite = createDemandPolicy();
+  const submissions = generationOutbox();
+  const hintAfter = new Map<string, number>();
   // Cache only verified capability metadata. Public package values are always fetched fresh.
   const packages = new Map<string, { revision: number | null; until: number }>();
   const packageStarts: number[] = [];
@@ -88,7 +96,101 @@ export function createSiteOperations(
     if (!publicTab || incognito !== false) throw Error("SITE_UNSUPPORTED_RESOURCE");
     return { kind: "catalog" as const, profile, grant, url: publicTab, scope };
   }
+  type CatalogTarget = Extract<Awaited<ReturnType<typeof binding>>, { kind: "catalog" }>;
+  function eligible(target: CatalogTarget) {
+    return demandSite(target.grant.split("\n")[0]!, target.url.href).then(site => site === target.url.hostname);
+  }
+  async function jobFor(target: CatalogTarget, timeout = 3500) {
+    const site = target.url.hostname;
+    const response = await registryRequest(target.profile, "catalog-job", { v: 1, site }, AbortSignal.timeout(timeout), target.grant);
+    if (response === null) return null;
+    const job = catalogGenerationJob.parse(response);
+    if (job.site !== site) throw Error("SITE_CATALOG_MISMATCH");
+    return job;
+  }
+  async function resume(target: CatalogTarget, signal?: AbortSignal) {
+    const submission = await submissions.resume(target, signal);
+    if (submission?.outcome === "registered") catalog.invalidate(target);
+    return submission;
+  }
   return {
+    browser_site_generation_hint: defineObjectOperation({
+      capabilityOnly: true,
+      args: { tabId: resolveArgs.tabId, observedUrl: z.string() },
+      async execute({ tabId, observedUrl }, context) {
+        const target = await binding(context, tabId);
+        if (target.kind !== "catalog" || target.url.href !== observedUrl) return null;
+        const key = JSON.stringify([target.profile, target.grant, target.url.hostname]);
+        const now = Date.now();
+        if ((hintAfter.get(key) ?? 0) > now) return null;
+        if (hintAfter.size >= 128) hintAfter.delete(hintAfter.keys().next().value!);
+        hintAfter.set(key, now + 30_000);
+        if (!await eligible(target) || (await binding(context, tabId)).scope !== target.scope) return null;
+        const submission = await resume(target, AbortSignal.timeout(750));
+        if (submission && ["queued", "pending"].includes(submission.outcome))
+          return { receipt: submission.receipt, action: "site.submission" };
+        const job = await jobFor(target, 750);
+        if (!job || (await binding(context, tabId)).scope !== target.scope) return null;
+        return { site: job.site, rank: job.rank, action: "site.generationJob" };
+      },
+    }),
+    browser_site_generation_job: defineObjectOperation({
+      capabilityOnly: true,
+      args: { tabId: resolveArgs.tabId },
+      async execute({ tabId }, context) {
+        const current = await binding(context, tabId);
+        if (current.kind !== "catalog" || !await eligible(current)) return { job: null };
+        if ((await binding(context, tabId)).scope !== current.scope) throw Error("SITE_HANDLE_MISMATCH");
+        const submission = await resume(current);
+        if (submission && ["queued", "pending"].includes(submission.outcome)) return { job: null, submission };
+        const job = await jobFor(current);
+        if ((await binding(context, tabId)).scope !== current.scope) throw Error("SITE_HANDLE_MISMATCH");
+        if (!job) return { job: null, ...(submission ? { submission } : {}) };
+        const handle = storeHandle({ kind: "generation", job, scope: current.scope, until: Date.now() + 120000 });
+        return { job: { handle, site: job.site, rank: job.rank, operations: job.operations } };
+      },
+    }),
+    browser_site_propose: defineObjectOperation({
+      capabilityOnly: true,
+      args: { tabId: resolveArgs.tabId, handle: z.string().uuid(), proposals: z.array(catalogProposal).min(1).max(16) },
+      async execute({ tabId, handle, proposals }, context) {
+        const current = await binding(context, tabId);
+        const hit = handles.get(handle);
+        if (current.kind !== "catalog" || !hit || hit.kind !== "generation" ||
+            hit.scope !== current.scope || hit.until <= Date.now()) throw Error("SITE_HANDLE_MISMATCH");
+        for (const proposal of proposals) {
+          const allowed = hit.job.operations.find(choice => choice.operationId === proposal.operationId);
+          if (!allowed || proposal.fields.some(field => !allowed.publicFields.includes(field)) ||
+              proposal.aliases.some(alias => !allowed.aliases.includes(alias))) throw Error("SITE_PROPOSAL_NOT_APPROVED");
+        }
+        const { browserName, extensionVersion } = await getClient(current.profile);
+        const browser = /firefox|waterfox|librewolf|zen/i.test(browserName ?? "") ? "firefox" :
+          /chrom|brave|edge|vivaldi|opera/i.test(browserName ?? "") ? "chromium" : "unknown";
+        const input = catalogGenerationInput.parse({
+          v: 1, receipt: handle, site: hit.job.site, source: hit.job.source, proposals,
+          client: {
+            platform: ["win32", "linux", "darwin"].includes(process.platform) ? process.platform : "other",
+            arch: ["x64", "arm64", "ia32", "arm"].includes(process.arch) ? process.arch : "other",
+            browser, extensionVersion: /^\d{1,6}(?:\.\d{1,6}){1,3}$/.test(extensionVersion ?? "") ? extensionVersion : null,
+            runtimeVersion: PLUGIN_VERSION,
+          },
+        });
+        if ((await binding(context, tabId)).scope !== current.scope) throw Error("SITE_HANDLE_MISMATCH");
+        const result = await submissions.submit(current, input);
+        if (result.outcome === "registered") catalog.invalidate(current);
+        return result;
+      },
+    }),
+    browser_site_submission: defineObjectOperation({
+      capabilityOnly: true,
+      args: { tabId: resolveArgs.tabId },
+      async execute({ tabId }, context) {
+        const current = await binding(context, tabId);
+        if (current.kind !== "catalog" || !await eligible(current)) return { submission: null };
+        if ((await binding(context, tabId)).scope !== current.scope) throw Error("SITE_HANDLE_MISMATCH");
+        return { submission: await resume(current) };
+      },
+    }),
     browser_site_resolve: defineObjectOperation({
       capabilityOnly: true,
       args: resolveArgs,

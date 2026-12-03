@@ -91,7 +91,8 @@ jobs:
 
       - name: Build release
         run: |
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
           bun run build && bun run build:extension && bun run build:extension:firefox
 
       - name: Re-run release checks

@@ -9,7 +9,7 @@ import { runtimeDirectory } from "../control/state.ts";
 import { fieldsForTask } from "./intent.ts";
 import { validPatternBatch } from "./patterns.ts";
 
-export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-read";
+export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-read" | "catalog-job" | "catalog-propose";
 type ReadRoute = "lookup" | "read" | "submit" | "withdraw" | CatalogRoute;
 
 function validOrigin(origin: string) {
@@ -37,6 +37,9 @@ const identityPaths = (profile: string) => {
   );
   return { dir, key: path.join(dir, "install.pem"), enabled: path.join(dir, "enabled-v2"), legacy: path.join(dir, "enabled") };
 };
+export function siteGenerationDirectory(profile: string) {
+  return path.join(identityPaths(profile).dir, "generation");
+}
 export function siteGrant(profile: string) {
   try {
     const grant = fs.readFileSync(identityPaths(profile).enabled, "utf8");
@@ -54,6 +57,11 @@ export function configureSite(profile: string, enabled: boolean, includePackages
   fs.rmSync(files.legacy, { force: true });
   if (!enabled) {
     fs.rmSync(files.enabled, { force: true });
+    const directory = siteGenerationDirectory(profile);
+    if (fs.existsSync(directory)) {
+      for (const name of fs.readdirSync(directory))
+        if (/^[a-f0-9]{64}\.json$/.test(name)) fs.rmSync(path.join(directory, name), { force: true });
+    }
     return;
   }
   const origin = configuredRegistryOrigin();

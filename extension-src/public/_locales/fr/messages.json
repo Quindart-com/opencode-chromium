@@ -38,7 +38,7 @@
   "diagnosticsLoadFail": { "message": "Reconnectez la passerelle du navigateur pour charger les paramètres de diagnostic." },
   "diagnosticsSaveFail": { "message": "Impossible d’enregistrer les paramètres de diagnostic. Réessayez." },
   "sharedSiteReads": { "message": "Lectures de sites partagées" },
-  "sharedSiteReadsDescription": { "message": "Lire les champs publics des sites pris en charge via le registre OpenCode Browser. Seuls les champs demandés et les identifiants publics sont envoyés. Nécessite Contribuer aux modèles de tâches." },
+  "sharedSiteReadsDescription": { "message": "Lire des champs publics et générer des API de sites via le registre. Les propositions incluent un identifiant de profil, le navigateur, le système et les versions des logiciels. Nécessite de contribuer aux modèles de tâches." },
   "contributeTaskPatterns": { "message": "Contribuer aux modèles de tâches" },
   "contributeTaskPatternsDescription": { "message": "Partage les volumes d’utilisation et les catégories de lecture des sites publics pris en charge lorsque la mémoire des actions est activée. Sans URL complète ni texte de page. Désactivable à tout moment." },
   "memorySharesPatterns": { "message": "Partage aussi les volumes d’utilisation et les catégories de lecture des sites publics pris en charge pour améliorer les lectures partagées. Modifiable dans Contribuer aux modèles de tâches." },

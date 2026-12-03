@@ -45,8 +45,19 @@ and configured registry.
   let agents read public fields on supported sites through the OpenCode Browser
   registry, hosted on Convex. A read sends the site, operation or requested
   fields, and public resource parameters such as a story ID. The registry
-  executes verified reads against the provider's public API. Supported npm
-  packages in the original pilot are read directly from npm.
+  executes verified reads against the provider's public API. Agents can also
+  request a ranked generation job and send a proposal using the operation IDs,
+  fields and aliases offered by the registry. The registry validates the proposal
+  against independent public resources. Supported npm packages in the original
+  pilot are read directly from npm.
+
+For proposals, the registry keeps a private receipt for up to two weeks with
+the submitting browser profile's pseudonymous signing identity, browser family,
+OS family, CPU architecture, extension and runtime versions, submission time,
+and verification result. Shared catalogs omit this information. The local
+runtime saves a pending proposal so it can resume after a disconnect. Disabling
+sharing clears the local queue and stops new submissions. A proposal the
+registry already received can finish verification under the existing receipt.
 
 Each contribution carries the reporting week. The host uses a different
 pseudonymous signing key for each site, grant and week. Shared reads use a

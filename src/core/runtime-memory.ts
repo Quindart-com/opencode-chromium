@@ -30,6 +30,10 @@ export class RuntimeMemory extends RuntimeInteraction {
       pattern && typeof matched === "number" && matched > 0 ? pattern : null;
     if (ticket && typeof view.url === "string")
       await this.requestHost("memory.confirmReadPattern", { ...binding, patternTicket: ticket, observedUrl: view.url }, session).catch(() => {});
+    if (ticket && demand && typeof view.url === "string") {
+      const hint = await this.invoke("browser_site_generation_hint", { tabId, observedUrl: view.url }, session.sessionId).catch(() => null);
+      if (record(hint).action) return { ...view, siteGeneration: hint };
+    }
     return matched === undefined ? value : view;
   }
 
