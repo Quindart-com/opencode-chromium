@@ -1,5 +1,5 @@
 import { t } from "../../i18n";
-import { type NativeStatus, type SemanticState } from "./api";
+import { type NativeStatus, type SemanticState, type DecisionSettings } from "./api";
 import ConnectionView from "./ConnectionView";
 import HarnessConnections from "./HarnessConnections";
 import Icon from "./Icon";
@@ -9,7 +9,6 @@ import RuntimeUpdates from "./RuntimeUpdates";
 import UploadSettings from "./UploadSettings";
 import TelemetrySettings from "./TelemetrySettings";
 import SiteSettings from "./SiteSettings";
-import type { DecisionSettings } from "./decision-types";
 import { routeTitles, type Navigate, type PopupRoute } from "./navigation";
 import usePopupQuery from "./usePopupQuery";
 

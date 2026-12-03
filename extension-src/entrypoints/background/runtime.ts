@@ -25,7 +25,7 @@ import { createCursorRuntime } from "./runtime-cursor.ts";
 import { registerRuntimeMethods } from "./runtime-methods.ts";
 import { createPopupRuntime } from "./runtime-popup.ts";
 import { createProfileRuntime } from "./runtime-profile.ts";
-import { assignSessionGroup,releaseSessionGroup } from "./session-groups.ts";
+import { assignSessionGroup,releaseSessionGroup } from "./tab-groups.ts";
 import { createSessionStorage } from "./session-storage.ts";
 import { browserGroupId,createTabClaims } from "./tab-claims.ts";
 import { assertTabAccess,isBrowserInternalUrl,ownershipError,TabOwnershipTransitions } from "./tab-ownership.ts";

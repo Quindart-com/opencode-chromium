@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { t } from "../../i18n";
-import { sendMessage, type NativeStatus, type SemanticState } from "./api";
-import type { DecisionSettings } from "./decision-types";
+import { sendMessage, type NativeStatus, type SemanticState, type DecisionSettings } from "./api";
 import Icon from "./Icon";
 import { type Navigate, type PopupRoute } from "./navigation";
 import usePopupQuery from "./usePopupQuery";

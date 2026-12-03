@@ -7,7 +7,7 @@ import { finalizeOwnedTabs } from "./finalize-session.ts";
 import { registerDecisionImageCapture } from "./firefox-bridge.ts";
 import { NativeRpc } from "./native-rpc.ts";
 import { reconcileAbandonedSessions } from "./reconcile-sessions.ts";
-import { groupReviewTabs } from "./review-group.ts";
+import { groupReviewTabs } from "./tab-groups.ts";
 import { isBrowserInternalUrl } from "./tab-ownership.ts";
 import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
 

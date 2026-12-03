@@ -3,8 +3,7 @@ import Icon from "./Icon";
 import { createPortal } from "react-dom";
 import { decisionChoice,decisionChoices,decisionFamilies,decisionServices } from "../../../src/shared/decision-catalog.ts";
 import { t } from "../../i18n";
-import { clearSharedMessages,sendMessage } from "./api";
-import type { DecisionSettings } from "./decision-types";
+import { clearSharedMessages,sendMessage,type DecisionSettings } from "./api";
 
 const providerMessages = new Map<string, string>([
   ["Connected. API key and decision model verified.", "providerSuccess"],

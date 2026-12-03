@@ -398,7 +398,6 @@
   "bridgeReady": "CLI доступен",
   "connectNamed": "Подключить $1",
   "connectionUpgrade": "Обновите CLI для просмотра статуса агентов.",
-  "updateCli": "Обновить CLI",
   "runConnectionChecks": "Диагностика",
   "actionQueued": "Запуск…",
   "actionRunning": "Выполняется…",

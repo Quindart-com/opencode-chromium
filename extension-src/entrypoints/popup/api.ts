@@ -1,6 +1,17 @@
+import type { UsageReport } from "../../../src/shared/decision-usage.ts";
 import { browser } from "wxt/browser";
 import type { VersionStatus } from "../../version-status";
 export { formatBytes } from "../../../src/shared/values";
+
+export type DecisionSettings = {
+  provider: "off" | "jev" | "openai-decisions"; route: "typesafe" | "openrouter" | "openai";
+  textModel?: string; imageModelOverride?: string; model?: string | null; imageModel?: string | null;
+  shareText: boolean; shareImages: boolean; keyEnv: string; ready?: boolean; credentialConfigured?: boolean;
+  credentialRoutes?: string[];
+  usage?: UsageReport;
+  efficiency?: { skipped: number; cacheHits: number; coalesced: number; budgetSkipped: number; called: number;
+    lastSkipReason: string | null; cacheEntries: number; inFlight: number };
+};
 
 export type NativeStatus = VersionStatus & {
   state?: string;

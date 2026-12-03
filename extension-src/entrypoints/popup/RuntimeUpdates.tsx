@@ -1,6 +1,8 @@
 import { useEffect,useRef,useState } from "react";
 import { t } from "../../i18n";
-import { sendMessage } from "./api";
+import { browser } from "wxt/browser";
+import { versionNotice } from "../../version-status";
+import { sendMessage,sendMessageShared,type NativeStatus } from "./api";
 import useLocalAction from "./useLocalAction";
 import { requiresRuntimeSetup } from "../../runtime-update";
 import RuntimeSetup from "./RuntimeSetup";
@@ -77,4 +79,30 @@ export default function RuntimeUpdates() {
     {local.feedback && <p role="status" className={"action-feedback " + (local.error || local.action?.state === "failed" ? "is-error" : local.action?.state === "waiting" ? "is-waiting" : "")}>{local.feedback}</p>}
     <a className="release-notes-link" href="https://quindart-com.github.io/opencode-chromium/updates/" target="_blank" rel="noopener noreferrer">{t("whatsNew")}</a>
   </section>;
+}
+
+export function VersionNotice({ status }: { status: NativeStatus }) {
+  const extension = browser.runtime.getManifest().version;
+  const notice = versionNotice(extension, status);
+  const [dismissed, setDismissed] = useState<string | null>(null), [feedback, setFeedback] = useState("");
+  const [setupRequired, setSetupRequired] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    setSetupRequired(false);
+    if (!notice || notice.kind === "extension") return;
+    void sendMessageShared<{ result?: { state?: string; controllerSupported?: boolean } }>({ type: "GET_RUNTIME_UPDATES" }).then(response => {
+      if (!disposed) setSetupRequired(requiresRuntimeSetup(response.result));
+    }).catch(() => {});
+    return () => { disposed = true; };
+  }, [notice?.kind, notice?.host]);
+  if (!notice) return null;
+  return <aside className="card version-notice" aria-label={t("versionNotice")}>
+    <h2>{notice.kind === "extension" ? t("versionBehind") : t("updateTools")}</h2>
+    <p className="help-note">{t("extensionLabel")} {extension} · {t("localHost")} {notice.host ?? t("memoryUnknown")}</p>
+    {notice.kind === "extension" ? <><p>{t("storeAutoUpdate")}</p><a href="https://quindart-com.github.io/opencode-chromium/updates/" target="_blank" rel="noopener noreferrer">{t("whatsNew")}</a></> : <>
+      <p>{t(setupRequired ? "runtimeSetupHelp" : "updateAutomaticHelp")}</p>
+    </>}
+    {!notice.snoozed && dismissed !== notice.key ? <button type="button" className="button-mini" onClick={() => void sendMessage<{ ok: boolean }>({ type: "SNOOZE_VERSION_NOTICE" }).then(response => { if (response.ok) setDismissed(notice.key); else setFeedback(t("reminderFail")); }, () => setFeedback(t("reminderFail")))}>{t("remindWeek")}</button> : null}
+    {feedback && <p role="status" className="action-feedback ">{feedback}</p>}
+  </aside>;
 }

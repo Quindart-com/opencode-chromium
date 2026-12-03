@@ -398,7 +398,6 @@
   "bridgeReady": "CLI 已就绪",
   "connectNamed": "连接 $1",
   "connectionUpgrade": "更新 CLI 以查看代理状态。",
-  "updateCli": "更新 CLI",
   "runConnectionChecks": "运行诊断",
   "actionQueued": "正在启动…",
   "actionRunning": "正在处理…",

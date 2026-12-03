@@ -13,7 +13,7 @@ import MemoryView from "./MemoryView";
 import ProfileMenu from "./ProfileMenu";
 import RepositoryStar from "./RepositoryStar";
 import SettingsView from "./SettingsView";
-import VersionNotice from "./VersionNotice";
+import { VersionNotice } from "./RuntimeUpdates";
 
 function useNativeStatus(): NativeStatus {
   const [status, setStatus] = useState<NativeStatus>({ state: "unknown" });
@@ -140,7 +140,7 @@ export default function App(): React.JSX.Element {
       {["find", "fill", "capture", "tools"].includes(route) && <CapabilityDetail route={route} status={status} onNavigate={navigate} />}
       {["settings", "uploads", "assistance", "maintenance", "decision", "models", "storage", "updates", "connection", "advancedDecision", "advancedModels", "deepModels", "developer"].includes(route) &&
         <SettingsView route={route} profileLabel={profile?.profileLabel} status={status} onNavigate={navigate} />}
-      {route === "updates" && <VersionNotice status={status} showSnoozed />}
+      {route === "updates" && <VersionNotice status={status} />}
     </div>
     <div id="popup-feedback" />
     <footer id="app-footer">

@@ -398,7 +398,6 @@
   "bridgeReady": "CLI prêt",
   "connectNamed": "Connecter $1",
   "connectionUpgrade": "Mettez le CLI à jour pour afficher les agents.",
-  "updateCli": "Mettre à jour le CLI",
   "runConnectionChecks": "Diagnostiquer",
   "actionQueued": "Démarrage…",
   "actionRunning": "En cours…",

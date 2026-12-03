@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { groupReviewTabs } from "../../extension-src/entrypoints/background/review-group.ts";
-import { assignSessionGroup,releaseSessionGroup } from "../../extension-src/entrypoints/background/session-groups.ts";
+import { assignSessionGroup,groupReviewTabs,releaseSessionGroup } from "../../extension-src/entrypoints/background/tab-groups.ts";
 import { createSessionStorage } from "../../extension-src/entrypoints/background/session-storage.ts";
 
 function fixture(tabs) {

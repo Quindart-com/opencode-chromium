@@ -398,7 +398,6 @@
   "bridgeReady": "CLI ready",
   "connectNamed": "Connect $1",
   "connectionUpgrade": "Update the CLI to show agent status.",
-  "updateCli": "Update CLI",
   "runConnectionChecks": "Run checks",
   "actionQueued": "Starting…",
   "actionRunning": "Working…",
