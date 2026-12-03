@@ -7,6 +7,7 @@ export interface BrowserProfile {
   browserName?: string | null;
   browserVersion?: string | null;
   extensionVersion?: string | null;
+  experimental?: true;
 }
 
 export class ProfileSelectionError extends Error {
@@ -30,7 +31,14 @@ export function publicProfile(profile: BrowserProfile) {
     connectionId: profile.connectionId ?? null, connectionGeneration: profile.connectionGeneration ?? null,
     browserName: profile.browserName ?? null, browserVersion: profile.browserVersion ?? null,
     extensionVersion: profile.extensionVersion ?? null,
+    ...(profile.experimental ? { experimental: true as const } : {}),
   };
+}
+
+export function implicitBrowserProfile<T extends BrowserProfile>(profiles: readonly T[]): T | undefined {
+  if (profiles.length === 1) return profiles[0];
+  const connected = profiles.filter(profile => !profile.experimental);
+  return connected.length === 1 ? connected[0] : undefined;
 }
 
 export function selectProfile<T extends BrowserProfile>(profiles: readonly T[], requested: string | null = null): T {
@@ -44,8 +52,8 @@ export function selectProfile<T extends BrowserProfile>(profiles: readonly T[], 
     if (match) return match;
     throw new ProfileSelectionError("PROFILE_DISCONNECTED", `Connected browser profile not found: ${requested}`, profiles.map(publicProfile));
   }
-  const single = profiles[0];
-  if (profiles.length === 1 && single) return single;
+  const single = implicitBrowserProfile(profiles);
+  if (single) return single;
   throw new ProfileSelectionError("PROFILE_SELECTION_REQUIRED", "Multiple browser profiles are connected; provide an exact profile ID or label.", profiles.map(publicProfile));
 }
 

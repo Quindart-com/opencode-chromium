@@ -3,7 +3,7 @@ import type { BrowserContext } from "../../core/tool-definition.ts";
 import type { BrowserOperationDependencies as Dependencies } from "../operation-definition.ts";
 import { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
 import { focusExpression,selectionSnapshotExpression } from './focus-expressions.ts';
-import { interactionHelpersSource } from './interaction-helpers.ts';
+import { domNodeHoverTargetExpression,interactionHelpersSource,selectorHoverTargetExpression } from './interaction-helpers.ts';
 export { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
 export { pageInspectExpression,visualMapExpression } from './inspection-expressions.ts';
 export { pageSearchUnitsExpression } from './snapshot-expressions.ts';
@@ -12,6 +12,7 @@ export { pageSearchUnitsExpression } from './snapshot-expressions.ts';
 // and direct SDK adapters all consume this same operation registry.
 
 type EditableOptions = { selectAll?: boolean; cursorAtEnd?: boolean; includeSelect?: boolean };
+type PointClickOptions = { button?: "left" | "middle" | "right"; focusTextControl?: boolean };
 type InputGestureStep = { method: string; commandParams: object; cursor?: unknown; delayMs?: number };
 
 export function selectorClickTargetExpression(selector: string) {
@@ -23,13 +24,6 @@ export function selectorClickTargetExpression(selector: string) {
 
 export function createInteractionRuntime(dependencies: Dependencies) {
   const { cdp, runtimeEvaluate, pointCursor, inputGesture, activate, finiteNumber, pageBackend, pointerInput, agentContextId } = dependencies;
-function domNodeClickTargetExpression(nodeId: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return clickTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));
-  })()`;
-}
-
 function backgroundClickExpression(targetExpression: string, options: { button?: string; clickCount?: number; trusted?: boolean } = {}) {
   const clickOptions = {
     button: options.button ?? "left",
@@ -48,13 +42,6 @@ function domNodeClickExpression(nodeId: string, options: { trusted?: boolean } =
   return backgroundClickExpression(`nodeByIdStrict(${JSON.stringify(nodeId)})`, options);
 }
 
-function domNodeHoverTargetExpression(nodeId: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));
-  })()`;
-}
-
 function domNodeEditableExpression(nodeId: string, options: EditableOptions = {}) {
   return `(() => {
     ${interactionHelpersSource()}
@@ -66,12 +53,13 @@ function selectorClickExpression(selector: string, options: { trusted?: boolean 
   return backgroundClickExpression(`querySelectorStrict(${JSON.stringify(selector)})`, options);
 }
 
-function clickAtPointExpression(x: number, y: number, options: { button?: string; trusted?: boolean; clickCount?: number } = {}) {
+function clickAtPointExpression(x: number, y: number, options: PointClickOptions & { trusted?: boolean; clickCount?: number } = {}) {
   finiteNumber(x, "x");
   finiteNumber(y, "y");
   const clickOptions = {
     button: options.button ?? "left",
     clickCount: options.clickCount ?? 1,
+    focusTextControl: options.focusTextControl,
   };
   return `(() => {
     ${interactionHelpersSource()}
@@ -114,13 +102,6 @@ function hoverAtPointExpression(x: number, y: number) {
       tagName: element.localName,
       text: (element.innerText || element.value || element.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
     };
-  })()`;
-}
-
-function selectorHoverTargetExpression(selector: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(querySelectorStrict(${JSON.stringify(selector)}));
   })()`;
 }
 
@@ -205,11 +186,11 @@ async function focusWithPointer(context: BrowserContext, tabId: number, expressi
   return "pointer" as const;
 }
 
-async function clickPoint(context: BrowserContext, tabId: number, x: number, y: number, button: "left" | "middle" | "right" = "left") {
+async function clickPoint(context: BrowserContext, tabId: number, x: number, y: number, options: PointClickOptions = {}) {
   finiteNumber(x, "x");
   finiteNumber(y, "y");
   await activate(context, tabId);
-  return performClick(context, tabId, (trusted: boolean) => clickAtPointExpression(x, y, { button, trusted }), { button });
+  return performClick(context, tabId, trusted => clickAtPointExpression(x, y, { ...options, trusted }), { button: options.button });
 }
 
 async function hoverPoint(context: BrowserContext, tabId: number, x: number, y: number) {
@@ -296,7 +277,15 @@ async function scrollPoint(context: BrowserContext, tabId: number, x: number | u
   };
 }
 
-function scrollSnapshotExpression(x: number, y: number) {
+function scrollSnapshotExpression(x: number, y: number, offset?: { x: number; y: number }) {
+  const action = offset ? `
+    const before = snapshot();
+    const target = scrollTarget();
+    const options = { left: ${JSON.stringify(offset.x)}, top: ${JSON.stringify(offset.y)}, behavior: "auto" };
+    if (target === root) window.scrollBy(options);
+    else target.scrollBy(options);
+    return { before, after: snapshot() };
+  ` : "return snapshot();";
   return `(() => {
     const point = { x: ${JSON.stringify(x)}, y: ${JSON.stringify(y)} };
     const root = document.scrollingElement || document.documentElement;
@@ -320,43 +309,14 @@ function scrollSnapshotExpression(x: number, y: number) {
       const canX = /(auto|scroll|overlay)/.test(overflowX) && element.scrollWidth > element.clientWidth + 1;
       return canY || canX;
     };
-    let target = document.elementFromPoint(point.x, point.y);
-    for (let element = target; element; element = element.parentElement) {
-      if (isScrollable(element)) {
-        target = element;
-        break;
+    const scrollTarget = () => {
+      for (let element = document.elementFromPoint(point.x, point.y); element; element = element.parentElement) {
+        if (isScrollable(element)) return element;
       }
-    }
-    if (!target || !isScrollable(target)) target = root;
-    return { point, window: metrics(root), target: metrics(target) };
-  })()`;
-}
-
-function scrollFallbackExpression(x: number, y: number, scrollX: number, scrollY: number) {
-  return `(() => {
-    const snapshot = ${scrollSnapshotExpression(x, y)};
-    const root = document.scrollingElement || document.documentElement;
-    const target = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
-    const isScrollable = (element) => {
-      if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
-      const style = getComputedStyle(element);
-      const overflowY = style.overflowY;
-      const overflowX = style.overflowX;
-      const canY = /(auto|scroll|overlay)/.test(overflowY) && element.scrollHeight > element.clientHeight + 1;
-      const canX = /(auto|scroll|overlay)/.test(overflowX) && element.scrollWidth > element.clientWidth + 1;
-      return canY || canX;
+      return root;
     };
-    let scrollTarget = target;
-    for (let element = target; element; element = element.parentElement) {
-      if (isScrollable(element)) {
-        scrollTarget = element;
-        break;
-      }
-    }
-    if (!scrollTarget || !isScrollable(scrollTarget)) scrollTarget = root;
-    if (scrollTarget === root) window.scrollBy({ left: ${JSON.stringify(scrollX)}, top: ${JSON.stringify(scrollY)}, behavior: "auto" });
-    else scrollTarget.scrollBy({ left: ${JSON.stringify(scrollX)}, top: ${JSON.stringify(scrollY)}, behavior: "auto" });
-    return { before: snapshot, after: ${scrollSnapshotExpression(x, y)} };
+    const snapshot = () => ({ point, window: metrics(root), target: metrics(scrollTarget()) });
+    ${action}
   })()`;
 }
 
@@ -378,7 +338,7 @@ async function scrollTab(context: BrowserContext, tabId: number, args: { scrollX
     return { scrolled: false, fallbackUsed: false, tabId, ...point, scrollX: args.scrollX, scrollY: args.scrollY, before, after: before };
   }
 
-  const result = await runtimeEvaluate(context, tabId, scrollFallbackExpression(point.x, point.y, args.scrollX, args.scrollY), {
+  const result = await runtimeEvaluate(context, tabId, scrollSnapshotExpression(point.x, point.y, { x: args.scrollX, y: args.scrollY }), {
     timeoutMs: 3000,
     runtimeTimeoutMs: 1000,
     userGesture: false,
@@ -386,5 +346,5 @@ async function scrollTab(context: BrowserContext, tabId: number, args: { scrollX
   return { scrolled: didScroll(result.before, result.after), fallbackUsed: true, tabId, ...point, scrollX: args.scrollX, scrollY: args.scrollY, before, after: result.after };
 }
 
-  return { performClick, focusWithPointer, domNodeClickTargetExpression, backgroundClickExpression, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickTargetExpression, selectorClickExpression, clickAtPointExpression, hoverAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, verifyFocusedEditableExpression, setFocusedSelectValueExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollPoint, scrollSnapshotExpression, scrollFallbackExpression, didScroll, scrollTab };
+  return { performClick, focusWithPointer, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickExpression, clickAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab };
 }

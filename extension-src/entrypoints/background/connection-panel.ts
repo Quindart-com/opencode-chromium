@@ -6,10 +6,36 @@ const capabilityCache = new WeakMap<NativeRpc, { generation: number; value: Capa
 
 /** Connection controls are restricted to our panel, never content scripts or pages. */
 export async function connectionPanelMessage(message: { type: string; params?: Record<string, unknown>; enabled?: unknown }, sender: { id?: string; tab?: { url?: string }; url?: string; frameId?: number }, dependencies: {
-  extensionId: string; panelUrl?: string; rpc: NativeRpc; idle(): boolean;
+  extensionId: string; panelUrl?: string; rpc: NativeRpc; idle(): boolean; telemetryAllowed?(): Promise<boolean>;
 }) {
   const ownPanelTab = dependencies.panelUrl && sender.url === dependencies.panelUrl && sender.tab?.url === dependencies.panelUrl && sender.frameId === 0;
   if (sender.id !== dependencies.extensionId || sender.tab && !ownPanelTab) throw new Error("Open connection controls from the extension panel");
+  if (message.type === "GET_REPOSITORY_STAR" || message.type === "ADD_REPOSITORY_STAR") {
+    if (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)) {
+      throw new Error("Open repository actions from the extension panel");
+    }
+    if (message.type === "GET_REPOSITORY_STAR") return dependencies.rpc.request("repositoryStar.status", {}, { timeoutMs: 6500 });
+    const account = message.params?.account;
+    if (typeof account !== "string" || !account || account.length > 100) throw new Error("Missing GitHub account");
+    return dependencies.rpc.request("repositoryStar.add", { account }, { timeoutMs: 16500 });
+  }
+  if (["SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) &&
+      (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)))
+    throw Error("Manage task sharing from the extension panel");
+  if(message.type==="GET_SITE_SETTINGS") return dependencies.rpc.request("siteSettings.status",{}, {timeoutMs:2500});
+  const consentScope = message.params?.consentScope;
+  if (message.type === "ENABLE_MEMORY_WITH_PATTERNS")
+    return dependencies.rpc.request("siteSettings.enableMemory", { consentScope }, { timeoutMs: 2500 });
+  if (message.type === "SET_SITE_SETTINGS" || message.type === "SET_PATTERN_SHARING") {
+    if(typeof message.enabled!=="boolean") throw Error("Invalid site registry setting");
+    return dependencies.rpc.request(message.type === "SET_PATTERN_SHARING" ? "siteSettings.sharePatterns" : "siteSettings.configure",{enabled:message.enabled, consentScope, ...(message.type === "SET_SITE_SETTINGS" && message.params?.includePackages === true ? { includePackages: true } : {})},{timeoutMs:2500});
+  }
+  if (message.type === "GET_TELEMETRY_SETTINGS" || message.type === "SET_TELEMETRY_SETTINGS") {
+    if (message.type === "SET_TELEMETRY_SETTINGS" && typeof message.enabled !== "boolean") throw new Error("Diagnostics enabled must be a boolean");
+    const result = await dependencies.rpc.request(message.type === "GET_TELEMETRY_SETTINGS" ? "telemetry.status" : "telemetry.configure",
+      message.type === "GET_TELEMETRY_SETTINGS" ? {} : { enabled: message.enabled }, { timeoutMs: 2500 });
+    return { ...(result && typeof result === "object" ? result : {}), browserAllowed: await dependencies.telemetryAllowed?.() ?? true };
+  }
   const capabilities = async () => {
     const generation = dependencies.rpc.connectionGeneration?.();
     const cached = capabilityCache.get(dependencies.rpc);

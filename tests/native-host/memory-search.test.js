@@ -1,26 +1,7 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "bun:test";
+import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
 import { EmbedQueue, MemoryStore } from "../../native-host/src/memory/index.ts";
-
-function removeRoot(root) {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    try {
-      fs.rmSync(root, { recursive: true, force: true });
-      return;
-    } catch {
-      const start = Date.now();
-      while (Date.now() - start < 40) { /* wait for windows lock release */ }
-    }
-  }
-  try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
-}
-
-function tempRoot() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "memory-search-test-"));
-}
 
 // Token-overlap embedding: shared tokens give high cosine similarity and
 // unrelated texts stay near-orthogonal, so threshold gating is meaningful.
@@ -59,7 +40,7 @@ function lexicalVectors(dims = 64) {
 }
 
 function openMemory() {
-  const root = tempRoot();
+  const root = createMemoryRoot();
   const { embed, query } = lexicalVectors();
   const queue = new EmbedQueue({ embed, onResults: null });
   queue.setQueryEmbedder(query);
@@ -90,7 +71,7 @@ test("v2 search returns ranked high-level results with confidence semantics", as
   const second = await store.search({ query: "click pay now on the checkout", limit: 10 });
   assert.deepEqual(result.results.map((item) => item.id), second.results.map((item) => item.id));
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("unrelated queries return no candidate instead of the least bad match", async () => {
@@ -103,7 +84,7 @@ test("unrelated queries return no candidate instead of the least bad match", asy
     assert.ok(item.similarity >= result.threshold, `result below threshold leaked: ${item.similarity} < ${result.threshold}`);
   }
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("v2 chains record one step per high-level action and stay replayable", async () => {
@@ -124,7 +105,7 @@ test("v2 chains record one step per high-level action and stay replayable", asyn
   assert.equal(chain.steps[1].requiresRuntimeValue, true, "fill steps require a runtime value");
   assert.equal(chain.steps[1].target_label, "Card number");
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("legacy v1 data is not served as replayable memory by default", async () => {
@@ -140,7 +121,7 @@ test("legacy v1 data is not served as replayable memory by default", async () =>
   const legacy = await store.search({ query: "checkout stripe pay gesture tab", kind: "chain", limit: 5, includeLegacy: true });
   assert.ok(legacy.results.some((item) => item.kind === "chain"), "opt-in legacy view still works");
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("memory database reports the current additive schema version", async () => {
@@ -149,11 +130,11 @@ test("memory database reports the current additive schema version", async () => 
   assert.equal(status.schema_version, 3);
   assert.equal(status.legacy_v1_tagged, false);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("search without embed queue degrades with the documented code", async () => {
-  const root = tempRoot();
+  const root = createMemoryRoot();
   const store = new MemoryStore({ root });
   store.enable();
   store.recordStep({ position: 0, action: "click", hostname: "x.com", target: { label: "Go" }, success: true });
@@ -162,7 +143,7 @@ test("search without embed queue degrades with the documented code", async () =>
   assert.equal(result.degraded, true);
   assert.equal(result.error, "memory_model_unavailable");
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("usage events replace the inflated hits counter", async () => {
@@ -177,7 +158,7 @@ test("usage events replace the inflated hits counter", async () => {
   const status = store.status();
   assert.equal(typeof status.usage.replay_success_rate === "number" || status.usage.replay_success_rate === null, true);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("typed values, full URLs, and paths never enter v2 recipes", async () => {
@@ -204,7 +185,7 @@ test("typed values, full URLs, and paths never enter v2 recipes", async () => {
   assert.equal(recipe.selector, null, "selector containing PII must be rejected");
   assert.equal(recipe.requiresRuntimeUrl, false);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("navigate recipes bind only the live URL and stale embedding profiles are rebuilt", async () => {
@@ -224,18 +205,18 @@ test("navigate recipes bind only the live URL and stale embedding profiles are r
   assert.ok(result.v2_embedded >= 1);
   assert.equal(store.db.prepare("SELECT embedding_profile FROM memory_actions_v2 WHERE id = ?").get(recorded.actionId).embedding_profile, "fixture-next:q8:d64:prompt-v1");
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("embedding queue drops are counted once", () => {
-  const root = tempRoot();
+  const root = createMemoryRoot();
   const queue = new EmbedQueue({ embed: async () => ({ vectors: [] }), capacity: 0 });
   const store = new MemoryStore({ root, embedQueue: queue });
   store.enable();
   store.recordStep({ action: "click", target: { label: "Go" } });
   assert.equal(Number(store.meta.embedding_queue_drops), 1);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("canonical v2 chains reinforce duplicates and preserve correction lineage", () => {
@@ -256,7 +237,7 @@ test("canonical v2 chains reinforce duplicates and preserve correction lineage",
   assert.equal(store.db.prepare("SELECT replaced_by FROM memory_chains_v2 WHERE id = ?").get(first.chainId).replaced_by, corrected.chainId);
   assert.equal(store.db.prepare("SELECT supersedes FROM memory_chains_v2 WHERE id = ?").get(corrected.chainId).supersedes, first.chainId);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("replay lifecycle and v2 execution metrics exclude rejected candidates", () => {
@@ -281,7 +262,7 @@ test("replay lifecycle and v2 execution metrics exclude rejected candidates", ()
   assert.equal(status.usage.replay_success_rate, 100);
   assert.equal(status.usage.steps_reused, 2);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("replay skip reasons keep reading after a reason vocabulary change", () => {
@@ -297,7 +278,7 @@ test("replay skip reasons keep reading after a reason vocabulary change", () => 
   });
   assert.equal(store.status().usage.replay_rejections, 3);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("same-host v2 fragments merge only across a two-step exact overlap", () => {
@@ -315,11 +296,11 @@ test("same-host v2 fragments merge only across a two-step exact overlap", () => 
   assert.equal(parents.length, 2);
   assert.equal(parents[0], first.chainId);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });
 
 test("embedding identity mismatch returns index_stale and reindexes before search", async () => {
-  const root = tempRoot();
+  const root = createMemoryRoot();
   let profile = "fixture-old:q8:d64:prompt-v1";
   let model = "fixture-old";
   const base = lexicalVectors();
@@ -343,5 +324,5 @@ test("embedding identity mismatch returns index_stale and reindexes before searc
   assert.notEqual(recovered.error, "index_stale");
   assert.equal(store.meta.embedding_profile, profile);
   store.close();
-  removeRoot(root);
+  removeMemoryRoot(root);
 });

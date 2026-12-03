@@ -12,6 +12,6 @@ export interface RuntimePort {
   readonly artifacts: ArtifactStore;
   getSession(sessionId: string): RuntimeSession;
   invoke<K extends string>(name: K, args: Record<string, unknown>, sessionId: string): Promise<OperationResult<K>>;
-  resolveTarget(step: Pick<Step, "target">, tabId: number, prior: Map<string, unknown>, sessionId: string): Promise<ResolvedTarget>;
+  resolveTarget(step: Pick<Step, "target">, tabId: number, prior: Map<string, unknown>, sessionId: string, scope?: "element" | "frame"): Promise<ResolvedTarget>;
   selectProfile(session: RuntimeSession, requested: string | null | undefined): Promise<unknown>;
 }

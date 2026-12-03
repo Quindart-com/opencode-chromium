@@ -1,5 +1,19 @@
 import { test, expect } from "bun:test";
-import { FirefoxBackend, remoteValue, validateEndpoint } from "../../native-host/src/firefox/backend.ts";
+import { FirefoxBackend, firefoxEngineVersion, remoteValue, validateEndpoint } from "../../native-host/src/firefox/backend.ts";
+
+test("BiDi accepts supported Gecko engines independently of fork product versions", () => {
+  const userAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:160.0) Gecko/20100101 Firefox/160.0";
+  expect(firefoxEngineVersion({ browserName: "zen", browserVersion: "1.24.2b", userAgent })).toBe("160.0");
+  expect(firefoxEngineVersion({ browserName: "Waterfox", browserVersion: "6.6.17", userAgent })).toBe("160.0");
+  expect(firefoxEngineVersion({ browserName: "firefox", browserVersion: "140.9.0esr" })).toBe("140.9.0");
+  expect(firefoxEngineVersion({ browserName: "firefox", browserVersion: "157.0.1", userAgent: userAgent.replace("rv:160.0", "rv:128.0") })).toBe("157.0.1");
+  expect(firefoxEngineVersion({ browserName: "firefox", browserVersion: "1.24.2b", userAgent })).toBe("160.0");
+  for (const capabilities of [
+    { browserName: "Waterfox", browserVersion: "200", userAgent: userAgent.replace("rv:160.0", "rv:128.0") },
+    { browserName: "Firefox", browserVersion: "139.0", userAgent }, { browserName: "unknown", browserVersion: "999" },
+    { browserVersion: "unknown", userAgent: "Mozilla/5.0 (KHTML, like Gecko) Chrome/160.0" },
+  ]) expect(() => firefoxEngineVersion(capabilities)).toThrow("Firefox 140 or later");
+});
 
 test("remote transport rejects non-loopback, authenticated, or ambiguous endpoints", () => {
   expect(validateEndpoint("ws://127.0.0.1:9223/session")).toBe("ws://127.0.0.1:9223/session");
@@ -84,4 +98,26 @@ test("failed attachment removes its own preload without affecting another tab", 
   expect(backend.contexts.has(1)).toBe(false); expect(backend.preloads.has(1)).toBe(false);
   expect(removed).toEqual(["failed-preload"]);
   expect(backend.contexts.get(2)).toBe("another-tab"); expect(backend.preloads.get(2)).toBe("another-preload");
+});
+
+test("read-view commands run in an isolated BiDi sandbox, never in the page realm", async () => {
+  const backend = new FirefoxBackend(); backend.contexts.set(4, "owned"); const calls = [];
+  const replies = {
+    snapshot: { documents: [{ documentURL: 0, title: 1, nodes: { parentIndex: [-1] }, layout: { nodeIndex: [], styles: [], bounds: [], text: [] } }], strings: ["https://site.test/", "Site"] },
+    metrics: { cssContentSize: { width: 1000, height: 2000 }, cssVisualViewport: { pageX: 0, pageY: 40, clientWidth: 1000, clientHeight: 700 } },
+    quads: [[1, 2, 3, 2, 3, 4, 1, 4]],
+  };
+  backend.send = async (method, params) => {
+    calls.push({ method, params });
+    const reply = params.functionDeclaration.includes("documents:") ? replies.snapshot : params.functionDeclaration.includes("cssVisualViewport") ? replies.metrics : params.functionDeclaration.includes("getClientRects()") && params.functionDeclaration.includes("JSON.stringify(Array.from") ? replies.quads : true;
+    return { type: "success", result: { type: typeof reply === "boolean" ? "boolean" : "string", value: typeof reply === "boolean" ? reply : JSON.stringify(reply) } };
+  };
+  expect(await backend.command(4, "DOMSnapshot.captureSnapshot", { computedStyles: ["display"] })).toEqual(replies.snapshot);
+  expect(await backend.command(4, "Page.getLayoutMetrics", {})).toEqual(replies.metrics);
+  expect(await backend.command(4, "DOM.scrollIntoViewIfNeeded", { backendNodeId: 12 })).toEqual({});
+  expect(await backend.command(4, "DOM.getContentQuads", { backendNodeId: 12 })).toEqual({ quads: replies.quads });
+  expect(calls.every(({ method, params }) => method === "script.callFunction" && params.target.context === "owned" && params.target.sandbox === "opencode-read-view")).toBe(true);
+  expect(calls.slice(2).map(({ params }) => params.arguments)).toEqual([[{ type: "number", value: 12 }], [{ type: "number", value: 12 }]]);
+  backend.send = async () => ({ type: "exception", exceptionDetails: { text: "TypeError: boom" } });
+  await expect(backend.command(4, "DOMSnapshot.captureSnapshot", {})).rejects.toThrow("Firefox read view failed: TypeError: boom");
 });

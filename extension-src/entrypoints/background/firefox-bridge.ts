@@ -23,7 +23,7 @@ export function createFirefoxAttacher({ withTabLock, getTab, isBrowserInternalUr
     }, args: [marker] });
     try {
       const task = rpc.request("firefox.attach", { tabId, marker, deadlineAt }, { timeoutMs: Math.max(1000, deadlineAt - Date.now() + 5000) }).then(async result => {
-        if (Date.now() >= deadlineAt || generation && epoch !== generation(tabId)) { await rpc.request("firefox.detach", { tabId }, { timeoutMs: 2000 }).catch(() => {}); throw new Error("Firefox attachment expired during setup"); }
+        if (Date.now() >= deadlineAt || generation && epoch !== generation(tabId)) { await rpc.request("firefox.detach", { tabId }, { timeoutMs: 3000 }).catch(() => {}); throw new Error("Firefox attachment expired during setup"); }
         return result;
       });
       trackPending?.(tabId, task);

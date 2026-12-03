@@ -2,8 +2,7 @@ import { useEffect,useState } from "react";
 import { decisionFamilyLabel,decisionServiceLabel } from "../../../src/shared/decision-catalog.ts";
 import type { UsagePeriod,UsageProvider } from "../../../src/shared/decision-usage.ts";
 import { t } from "../../i18n";
-import { sendMessage } from "./api";
-import type { DecisionSettings } from "./decision-types";
+import { sendMessage, type DecisionSettings } from "./api";
 import UsageTrend from "./UsageTrend";
 
 const service = (route: string) => decisionServiceLabel(route) ?? t("usageUnattributed");
@@ -31,6 +30,7 @@ export default function DecisionOverview({ expanded = false, available = true }:
   const usage = !available || loading || error ? undefined : status?.usage, efficiency = status?.efficiency;
   const number = (value?: number) => value === undefined ? "—" : value.toLocaleString();
   return <section className="decision-overview" aria-labelledby="decision-usage-heading">
+    <h2 id="decision-usage-heading">{t("decisionAssistance")}</h2>
     <div className="usage-filters">
       <label><span className="visually-hidden">{t("usageProvider")}</span><select disabled={!available} aria-label={t("usageProvider")} value={provider} onChange={event => { setLoading(true); setProvider(event.target.value); }}>
         <option value="current">{t("usageCurrentProvider")}{status ? " · " + label(status) : ""}</option>
@@ -41,7 +41,6 @@ export default function DecisionOverview({ expanded = false, available = true }:
         <option value="7d">{t("usageLast7")}</option><option value="30d">{t("usageLast30")}</option><option value="last-week">{t("usageLastWeek")}</option><option value="last-year">{t("usageLastYear")}</option><option value="all">{t("usageAllTime")}</option>
       </select></label>
     </div>
-    <h2 id="decision-usage-heading">{t("usageHeading")}</h2>
     <dl className="usage-metrics">
       <div><dt>{t("usageInput")}</dt><dd>{number(usage?.inputTokens)}</dd></div><div><dt>{t("usageOutput")}</dt><dd>{number(usage?.outputTokens)}</dd></div>
       <div><dt>{t("calls")}</dt><dd>{number(usage?.calls)}</dd></div><div><dt>{t("reportedCost")}</dt><dd className={usage?.costReportedCalls ? "" : "metric-unreported"}>{!usage ? "—" : usage.costReportedCalls ? "$" + usage.reportedCost.toFixed(6) : t("notReported")}</dd></div>

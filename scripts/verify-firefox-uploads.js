@@ -22,6 +22,7 @@ const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "firefox-upload-"));
 fs.writeFileSync(path.join(fixture, "user.js"), 'user_pref("termsofuse.bypassNotification",true);\nuser_pref("datareporting.policy.firstRunURL","");\nuser_pref("startup.homepage_welcome_url","about:blank");\n');
 const file = path.join(fixture, "approved-fixture.txt"); fs.writeFileSync(file, "approved fixture contents");
 const locale = JSON.parse(fs.readFileSync("extension-firefox/_locales/en/messages.json", "utf8"));
+const version = JSON.parse(fs.readFileSync("extension-firefox/manifest.json", "utf8")).version;
 const fixtureMessages = Object.fromEntries(Object.entries(locale).map(([key, value]) => [key, value.message]));
 const windows = new Map(), removed = []; let id = 100, origin, consent, backend, child;
 const native = createUploadFiles();
@@ -44,7 +45,7 @@ const server = http.createServer(async (req, res) => {
     if (!target.startsWith(path.resolve("extension-firefox") + path.sep)) { res.writeHead(403).end(); return; }
     res.setHeader("Content-Type", { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" }[path.extname(target)] ?? "application/octet-stream");
     const content = fs.readFileSync(target);
-    const bootstrap = `<script>globalThis.chrome={i18n:{getUILanguage:()=>"en",getMessage:(key,values)=>{let result=(${JSON.stringify(fixtureMessages)})[key]||key;for(const [index,value] of (Array.isArray(values)?values:values===undefined?[]:[values]).entries())result=result.replaceAll("$"+(index+1),value);return result}},runtime:{sendMessage:m=>fetch("/rpc",{method:"POST",body:JSON.stringify(m)}).then(r=>r.json())}}</script>`;
+    const bootstrap = `<script>globalThis.chrome={i18n:{getUILanguage:()=>"en",getMessage:(key,values)=>{let result=(${JSON.stringify(fixtureMessages)})[key]||key;for(const [index,value] of (Array.isArray(values)?values:values===undefined?[]:[values]).entries())result=result.replaceAll("$"+(index+1),value);return result}},runtime:{getManifest:()=>({version:${JSON.stringify(version)}}),sendMessage:m=>fetch("/rpc",{method:"POST",body:JSON.stringify(m)}).then(r=>r.json())},storage:{local:{get:async()=>({})}}}</script>`;
     res.end(path.extname(target) === ".html" ? content.toString().replace("<head>", "<head>" + bootstrap) : content);
   } catch { res.writeHead(500).end(); }
 });
@@ -66,6 +67,30 @@ try {
   child = spawn(executable, ["--headless", "--no-remote", "--profile", fixture, "--remote-debugging-port", String(port), "about:blank"], { windowsHide: true, stdio: "ignore" });
   backend = new FirefoxBackend({ endpoint: "ws://127.0.0.1:" + port + "/session" });
   for (let i = 0; ; i++) { try { await backend.connect(); break; } catch (error) { if (i >= 25 || child.exitCode !== null) throw error; await new Promise(resolve => setTimeout(resolve, 250)); } }
+  if (!framed) {
+    const guide = (await backend.send("browsingContext.create", { type: "tab" })).context;
+    fs.mkdirSync("reports/onboarding-review", { recursive: true });
+    for (const width of [320, 1280]) {
+      await backend.send("browsingContext.setViewport", { context: guide, viewport: { width, height: 800 } });
+      for (const view of ["welcome", "updated"]) {
+        await backend.send("browsingContext.navigate", { context: guide, url: origin + "/welcome.html?view=" + view, wait: "complete" });
+        await evaluate(guide, "document.fonts.ready.then(() => true)");
+        assert.equal(await evaluate(guide, "document.querySelector('h1').textContent"), view === "welcome" ? locale.welcomeIntro.message : locale.welcomeUpdated.message);
+        assert.equal(await evaluate(guide, "document.documentElement.scrollWidth > innerWidth"), false);
+        const shot = await backend.send("browsingContext.captureScreenshot", { context: guide, origin: "document" });
+        fs.writeFileSync(`reports/onboarding-review/${browser}-${view}-${width}.png`, Buffer.from(shot.data, "base64"));
+        if (view === "welcome") {
+          await evaluate(guide, "document.querySelector('.firefox-link').focus()");
+          await backend.send("input.performActions", { context: guide, actions: [{ type: "key", id: "open-guide", actions: [{ type: "keyDown", value: "\uE007" }, { type: "keyUp", value: "\uE007" }] }] });
+          assert.equal(await evaluate(guide, "document.activeElement.tagName"), "H1");
+          assert.equal(await evaluate(guide, "document.documentElement.scrollWidth > innerWidth"), false);
+          const detail = await backend.send("browsingContext.captureScreenshot", { context: guide, origin: "document" });
+          fs.writeFileSync(`reports/onboarding-review/${browser}-detail-${width}.png`, Buffer.from(detail.data, "base64"));
+        }
+      }
+    }
+    await backend.send("browsingContext.close", { context: guide });
+  }
   const website = (await backend.send("browsingContext.create", { type: "tab" })).context;
   await backend.send("browsingContext.navigate", { context: website, url: origin + "/website", wait: "complete" });
   const marker = "a".repeat(32); await evaluate(website, `document.documentElement.setAttribute('data-opencode-bidi-bridge','${marker}')`); await backend.attach(1, marker);
@@ -97,6 +122,15 @@ try {
     throw Error("Consent UI did not become ready");
   };
   const denied = upload().then(() => null, error => error); let context = await confirmation();
+  assert.equal(await evaluate(context, "document.querySelector('.attachment .size').textContent"), `${fs.statSync(file).size} bytes`);
+  fs.mkdirSync("reports/upload-review", { recursive: true });
+  for (const width of [320, 1000]) {
+    await backend.send("browsingContext.setViewport", { context, viewport: { width, height: 720 } });
+    assert.equal(await evaluate(context, "document.documentElement.scrollWidth > innerWidth"), false);
+    assert.equal(await evaluate(context, "document.activeElement.textContent"), "Cancel upload");
+    const shot = await backend.send("browsingContext.captureScreenshot", { context, origin: "document" });
+    fs.writeFileSync(`reports/upload-review/${browser}-${width}.png`, Buffer.from(shot.data, "base64"));
+  }
   await evaluate(context, "[...document.querySelectorAll('button')].find(e=>e.textContent==='Allow upload').click()");
   assert.equal(await evaluate(inputContext, "document.querySelector('#document').files.length"), 0);
   await trustedClick(context, "Cancel upload");

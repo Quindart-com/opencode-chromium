@@ -83,6 +83,150 @@ test("replay completes the turn and honors post-observation", async (t) => {
   assert.equal(invoked.filter((method) => method === "browser_turn_end").length, 1);
 });
 
+const staleObservation = () => Object.assign(new Error("Page changed during search ranking."), {
+  code: "STALE_OBSERVATION", retryable: false, uncertain: false, executionState: "not_started",
+});
+
+test("a ref click can replace its target before an explicit document quiet check", async (t) => {
+  const runtime = fixture(t, []);
+  delete runtime.settleStep;
+  let lookups = 0, clicks = 0, quietChecks = 0;
+  runtime.invoke = async (method) => {
+    if (method === "browser_ref_point") {
+      lookups++;
+      if (clicks) throw Object.assign(new Error("The clicked element was removed"), { code: "STALE_TARGET" });
+      return { x: 40, y: 40 };
+    }
+    if (method === "browser_click") { clicks++; return { clicked: true }; }
+    if (method === "browser_dom_quiet") { quietChecks++; return { documentId: "replacement", revision: 1, lastMutationAgeMs: 1000 }; }
+    return {};
+  };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off",
+    steps: [{ action: "click", target: { ref: 9 }, settle: { condition: "dom-quiet" } }] });
+  assert.equal(clicks, 1);
+  assert.equal(lookups, 1);
+  assert.ok(quietChecks >= 2);
+  assert.equal(result.status, "completed");
+  assert.equal(result.results[0].result.clicked, true);
+});
+
+test("a stale mutation without a dispatch acknowledgement requires independent verification", async (t) => {
+  const runtime = fixture(t, []);
+  let attempts = 0;
+  runtime.executeStep = async () => {
+    attempts++;
+    throw Object.assign(new Error("Target was replaced"), { code: "STALE_TARGET", retryable: true });
+  };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off",
+    steps: [{ action: "click", target: { ref: 9 }, onError: "continue" }, { action: "click", target: { x: 40, y: 40 } }] });
+  assert.equal(attempts, 1);
+  assert.equal(result.results[0].error.executionState, "unknown");
+  assert.equal(result.results[0].error.retryable, false);
+  assert.equal(result.results[0].error.uncertain, true);
+  assert.match(result.results[0].error.hint, /may have run.*browser_observe/);
+  assert.match(result.summary, /0\/2 actions confirmed.*state is unknown/);
+});
+
+for (const replay of [false, true]) {
+  test(`failed settle preserves an acknowledged mutation during ${replay ? "memory replay" : "ordinary execution"}`, async (t) => {
+    const step = { action: "click", target: { selector: "#record-entry" }, onError: "continue",
+      settle: { condition: "contains", target: { selector: "#receipt" }, value: "Saved" } };
+    const runtime = fixture(t, [{ action: "click", selector: "#record-entry", hostname: "fixture.test" }]);
+    runtime.memoryHostname = async () => "fixture.test";
+    let clicks = 0;
+    runtime.executeStep = async () => { clicks++; return { clicked: true }; };
+    runtime.settleStep = async () => { throw Object.assign(new Error("The receipt was replaced"), {
+      code: "STALE_TARGET", executionState: "not_started", uncertain: false, retryable: true,
+    }); };
+    const result = await runtime.run({ sessionId: "fixture", memoryMode: replay ? "auto" : "off",
+      ...(replay ? { memoryIntent: "record entry" } : {}), steps: replay ? [step] : [step, step] });
+    assert.equal(clicks, 1);
+    assert.equal(result.status, "partial");
+    assert.equal(result.results[0].ok, false);
+    assert.deepEqual(result.results[0].result, { clicked: true });
+    assert.equal(result.results[0].error.code, "STALE_TARGET");
+    assert.equal(result.results[0].error.executionState, "completed");
+    assert.equal(result.results[0].error.uncertain, true);
+    assert.equal(result.results[0].error.retryable, false);
+    assert.match(result.results[0].error.hint, /already dispatched.*browser_observe.*Do not repeat/);
+    if (replay) assert.deepEqual(result.memory, { used: true, stepsReused: 1, fallback: false });
+    else assert.match(result.summary, /1\/2 actions completed.*state is unknown/);
+  });
+}
+
+for (const keepsChanging of [false, true]) {
+  test(`a replayed click is dispatched once when post-observation ${keepsChanging ? "stays stale" : "recovers"}`, async (t) => {
+    const runtime = fixture(t, [{ action: "click", selector: "#record-entry", hostname: "fixture.test" }]);
+    runtime.memoryHostname = async () => "fixture.test";
+    let clicks = 0;
+    const deadlines = [];
+    runtime.executeStep = async () => { clicks++; return { clicked: true }; };
+    runtime.invoke = async (method) => {
+      if (method !== "browser_read_view") return {};
+      deadlines.push(runtime.operationScope.getStore()?.deadlineAt);
+      if (deadlines.length === 1 || keepsChanging) throw staleObservation();
+      return { view: "Saved" };
+    };
+    const deadlineAt = Date.now() + 5000;
+    const result = await runtime.run({
+      sessionId: "fixture", memoryIntent: "record entry", steps: [{ action: "click", target: { selector: "#record-entry" } }],
+      postObserve: { mode: "read" },
+    }, { deadlineAt });
+    assert.equal(clicks, 1);
+    assert.deepEqual(deadlines, [deadlineAt, deadlineAt]);
+    assert.deepEqual(result.memory, { used: true, stepsReused: 1, fallback: false });
+    assert.equal(result.results[0].ok, true);
+    if (keepsChanging) {
+      assert.equal(result.status, "partial");
+      assert.equal(result.observation.error.code, "STALE_OBSERVATION");
+      assert.equal(result.observation.error.uncertain, true);
+      assert.equal(result.observation.error.retryable, false);
+      assert.match(result.observation.error.hint, /browser_observe/);
+      assert.match(result.summary, /Replayed 1 .*state is unknown/);
+    } else {
+      assert.equal(result.status, "memory_replay");
+      assert.equal(result.observation.view, "Saved");
+    }
+  });
+}
+
+test("a recovery read that exceeds the operation deadline reports unknown state with the click result", async (t) => {
+  const runtime = fixture(t, []);
+  let clicks = 0, reads = 0;
+  runtime.executeStep = async () => { clicks++; return { clicked: true }; };
+  runtime.observeValue = async () => {
+    if (++reads === 1) throw staleObservation();
+    return new Promise(() => {});
+  };
+  const result = await runtime.run({
+    sessionId: "fixture", memoryMode: "off", steps: [{ action: "click", target: { selector: "#record-entry" } }],
+    postObserve: { mode: "search", query: "Saved" },
+  }, { deadlineAt: Date.now() + 250 });
+  assert.equal(clicks, 1);
+  assert.equal(reads, 2);
+  assert.deepEqual(result.results[0].result, { clicked: true });
+  assert.equal(result.status, "partial");
+  assert.equal(result.observation.error.code, "TIMEOUT");
+  assert.equal(result.observation.error.uncertain, true);
+  assert.equal(result.observation.error.retryable, false);
+  assert.match(result.summary, /1\/1 actions completed\. Post-action state is unknown/);
+});
+
+test("post-observation staleness does not trigger recovery after a read-only chain", async (t) => {
+  const runtime = fixture(t, []);
+  let reads = 0;
+  runtime.executeStep = async () => ({ passed: true });
+  runtime.observeValue = async () => { reads++; throw staleObservation(); };
+  const result = await runtime.run({
+    sessionId: "fixture", memoryMode: "off", steps: [{ action: "assert", target: { selector: "#saved" } }],
+    postObserve: { mode: "read" },
+  });
+  assert.equal(reads, 1);
+  assert.equal(result.status, "partial");
+  assert.equal(result.observation.error.code, "STALE_OBSERVATION");
+  assert.equal(result.observation.error.uncertain, false);
+});
+
 // The end-to-end shape of the reported bug: a workflow that has already been
 // recorded must replay on a plain repeat, with no memoryMode and no
 // memoryIntent, because nothing else ever told the agent to pass them.

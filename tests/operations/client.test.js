@@ -7,6 +7,7 @@ import { test } from "bun:test";
 import { BrowserHostRpcError, browserRequest, chooseBrowserProfile, closeBrowserClients, listBrowserProfiles, validateJsonRpcResponse } from "../../src/browser/client.ts";
 import { FrameDecoder, writeFrame } from "../../src/shared/node-framing.ts";
 import { writeProfileRegistration } from "../../src/shared/profile-registry.ts";
+import { selectProfile } from "../../src/core/profiles.ts";
 
 test("validates successful JSON-RPC responses", () => {
   const result = validateJsonRpcResponse({ jsonrpc: "2.0", id: 1, result: { ok: true } }, 1, "ping");
@@ -43,6 +44,18 @@ test("requires explicit selection when multiple browser profiles are connected",
     () => chooseBrowserProfile([{ profileId: "profile-a" }, { profileId: "profile-b" }]),
     /Multiple browser profiles/,
   );
+});
+
+test("auto-discovered Ladybird preserves the only connected extension as the default", () => {
+  const ladybird = { profileId: "ladybird", profileLabel: "Ladybird (Experimental)", experimental: true };
+  const work = { profileId: "work" }, home = { profileId: "home" };
+  for (const select of [chooseBrowserProfile, selectProfile]) {
+    assert.equal(select([ladybird, work]), work);
+    assert.equal(select([work, ladybird], "ladybird"), ladybird);
+    assert.equal(select([ladybird]), ladybird);
+    assert.throws(() => select([ladybird, work, home]), { code: "PROFILE_SELECTION_REQUIRED" });
+  }
+  assert.equal(selectProfile([work, ladybird], ladybird.profileLabel), ladybird);
 });
 
 test("does not fall back when a selected browser profile is disconnected", () => {

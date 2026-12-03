@@ -130,7 +130,7 @@ test("Firefox separately probes optional download events and preserves ordinary 
       const event = request.params.events?.[0];
       if (request.method === "session.subscribe") subscriptions.push(request.params.events);
       const response = request.method === "session.new"
-        ? { type: "success", id: request.id, result: { sessionId: "test-session", capabilities: { browserVersion: "144.0" } } }
+        ? { type: "success", id: request.id, result: { sessionId: "test-session", capabilities: { browserName: "firefox", browserVersion: "144.0" } } }
         : event === "browsingContext.downloadEnd"
           ? { type: "error", id: request.id, error: "invalid argument", message: "Unknown event" }
           : { type: "success", id: request.id, result: {} };

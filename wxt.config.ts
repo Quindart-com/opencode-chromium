@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "wxt";
 
 const firefox = process.argv.includes("firefox");
@@ -8,6 +9,18 @@ export default defineConfig({
   manifestVersion: 3,
   outDirTemplate: "{{modeSuffix}}",
   modules: ["@wxt-dev/module-react"],
+  hooks: {
+    // Keep the translator-facing catalog flat and emit the browser's message format.
+    "build:publicAssets": (_wxt, files) => {
+      for (const [index, file] of files.entries()) {
+        const locale = /^locales\/([a-z]{2}(?:_[A-Z]{2})?)\.json$/.exec(file.relativeDest.replaceAll("\\", "/"))?.[1];
+        if (!locale || !("absoluteSrc" in file)) continue;
+        const messages = JSON.parse(readFileSync(file.absoluteSrc, "utf8")) as Record<string, string>;
+        const catalog = Object.fromEntries(Object.entries(messages).map(([key, message]) => [key, { message }]));
+        files[index] = { relativeDest: `_locales/${locale}/messages.json`, contents: JSON.stringify(catalog, null, 2) + "\n" };
+      }
+    },
+  },
   manifest: {
     name: "__MSG_extensionName__",
     description: "__MSG_extensionDescription__",

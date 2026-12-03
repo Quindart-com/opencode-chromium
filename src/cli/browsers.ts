@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readJsonIfPresent } from "../shared/node-files.ts";
 import { existingFile,findExecutable,windowsAppPath } from "../management/executable-discovery.ts";
 
 // One browser inventory. Where a browser keeps its profile, its native
 // messaging registration and its executable are the same facts whoever asks, so
 // they are described once here instead of in a table per script.
-export type BrowserId = "firefox" | "librewolf" | "chrome" | "edge" | "brave" | "chromium";
+export type BrowserId = "firefox" | "librewolf" | "zen" | "chrome" | "edge" | "brave" | "chromium";
 type PlatformKey = "win32" | "darwin" | "linux";
 interface BrowserDefinition {
   name: string;
@@ -14,9 +15,9 @@ interface BrowserDefinition {
   registryRoot: string;
   commands: string[];
   windowsExecutables: string[];
-  macApps: [string, ...string[]];
+  macApps: string[];
   linuxPaths: string[];
-  userDataDir: Record<PlatformKey, string[]>;
+  userDataDir: Partial<Record<PlatformKey, string[]>>;
   nativeMessagingDir: Partial<Record<PlatformKey, string[]>>;
 }
 export const BROWSERS: Record<BrowserId, BrowserDefinition> & Partial<Record<string, BrowserDefinition>> = {
@@ -31,6 +32,12 @@ export const BROWSERS: Record<BrowserId, BrowserDefinition> & Partial<Record<str
     windowsExecutables: ["LibreWolf\\librewolf.exe"], macApps: ["LibreWolf.app"], linuxPaths: ["/usr/bin/librewolf"],
     userDataDir: { win32: ["librewolf"], darwin: ["Library", "Application Support", "librewolf"], linux: [".librewolf"] },
     nativeMessagingDir: { darwin: ["Library", "Application Support", "Mozilla", "NativeMessagingHosts"], linux: [".mozilla", "native-messaging-hosts"] },
+  },
+  zen: {
+    name: "Zen Browser", engine: "gecko", registryRoot: "Mozilla", commands: ["zen", "zen-browser"],
+    windowsExecutables: [], macApps: [], linuxPaths: ["/usr/bin/zen-browser", "/usr/bin/zen", "/opt/zen/zen", "/opt/zen-browser/zen"],
+    userDataDir: { linux: [".config", "zen"] },
+    nativeMessagingDir: { linux: [".mozilla", "native-messaging-hosts"] },
   },
   chrome: {
     name: "Google Chrome",
@@ -74,8 +81,8 @@ export const BROWSERS: Record<BrowserId, BrowserDefinition> & Partial<Record<str
   },
 };
 
-export function browserIds(): BrowserId[] {
-  return Object.keys(BROWSERS) as BrowserId[];
+export function browserIds(platform: PlatformKey = platformKey()): BrowserId[] {
+  return (Object.keys(BROWSERS) as BrowserId[]).filter(id => BROWSERS[id].userDataDir[platform]);
 }
 
 function platformKey() {
@@ -96,6 +103,21 @@ export function browserUserDataRoot(browser: string) {
   return process.platform === "win32" ? path.join(BROWSERS[browser]?.engine === "gecko" ? process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming") : localAppData(), ...parts) : process.platform === "linux" && parts[0] === ".config" ? path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), ...parts.slice(1)) : path.join(os.homedir(), ...parts);
 }
 
+/** Stored Chromium profiles in browser preference order, with other profiles as a fallback. */
+export function chromiumProfileDirectories(root: string, compareProfiles?: (first: string, second: string) => number) {
+  const state = readJsonIfPresent<{ profile?: { last_used?: string; last_active_profiles?: string[] } }>(path.join(root, "Local State"));
+  const named = fs.existsSync(root)
+    ? fs.readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory() && /^Profile \d+$/.test(entry.name)).map(entry => entry.name)
+    : [];
+  if (compareProfiles) named.sort(compareProfiles);
+  const recent = state?.profile;
+  return [...new Set([
+    ...(typeof recent?.last_used === "string" ? [recent.last_used] : []),
+    ...(Array.isArray(recent?.last_active_profiles) ? recent.last_active_profiles : []),
+    "Default", ...named,
+  ])].filter(profile => typeof profile === "string" && profile.length > 0 && fs.existsSync(path.join(root, profile, "Preferences")));
+}
+
 export function nativeMessagingDir(browser: string) {
   const override = BROWSERS[browser] && browserEnv(browser, "NATIVE_MESSAGING_DIR");
   if (override && process.platform !== "win32") return path.resolve(override);
@@ -113,7 +135,7 @@ export function windowsRegistryKey(browser: string, hostName: string) {
 
 export function executableCandidates(browser: string) {
   const entry = BROWSERS[browser];
-  if (!entry) return [];
+  if (!entry?.userDataDir[platformKey()]) return [];
   const override = browserEnv(browser, "EXECUTABLE");
   if (override) return existingFile(override) ? [path.resolve(override)] : [];
   const onPath = entry.commands.map(findExecutable).filter((value): value is string => value !== null);
@@ -122,7 +144,7 @@ export function executableCandidates(browser: string) {
     return [...entry.windowsExecutables.map(relative => windowsAppPath(path.win32.basename(relative))).filter((value): value is string => !!value), ...roots.flatMap((root) => entry.windowsExecutables.map((relative: string) => path.join(root, relative))), ...onPath];
   }
   if (process.platform === "darwin") {
-    return [...["/Applications", "/System/Applications", path.join(os.homedir(), "Applications")].map((root) => path.join(root, entry.macApps[0])), ...onPath];
+    return [...["/Applications", "/System/Applications", path.join(os.homedir(), "Applications")].flatMap(root => entry.macApps.map(app => path.join(root, app))), ...onPath];
   }
   return [...entry.linuxPaths, ...onPath];
 }

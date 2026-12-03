@@ -1,4 +1,6 @@
-import { isRecord } from "../shared/values.ts";
+import { Buffer } from "node:buffer";
+import type { ArtifactStore } from "../core/artifacts.ts";
+import { isRecord,record } from "../shared/values.ts";
 export type ImageCandidate = { mimeType: string; base64?: string; artifactId?: string; uri?: string } & Record<string, unknown>;
 export function inlineImagePayload(value: unknown): (ImageCandidate & { base64: string }) | null {
   return isRecord(value) && typeof value.base64 === "string" && typeof value.mimeType === "string" && value.mimeType.startsWith("image/")
@@ -27,4 +29,34 @@ export function sanitizeImages(value: unknown, delivery: string, depth = 0): unk
     return { ...rest, base64Bytes: Math.floor(base64.replace(/=+$/, "").length * 0.75), imageDelivery: delivery };
   }
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, sanitizeImages(child, delivery, depth + 1)]));
+}
+
+const IMAGE_ATTACHMENT_LIMIT = 4;
+
+export function collectImageContent<T>(result: unknown, artifacts: Pick<ArtifactStore, "read"> | undefined, render: (mimeType: string, base64: string) => T, normalizeInline = false): T[] {
+  const images: T[] = [];
+  try {
+    for (const candidate of imageCandidates(result)) {
+      if (images.length >= IMAGE_ATTACHMENT_LIMIT) break;
+      if (typeof candidate.base64 === "string") {
+        const base64 = normalizeInline ? Buffer.from(candidate.base64, "base64").toString("base64") : candidate.base64;
+        images.push(render(candidate.mimeType, base64));
+      } else {
+        const artifact = artifacts?.read(candidate.artifactId ?? candidate.uri ?? "");
+        if (artifact?.data) images.push(render(candidate.mimeType, Buffer.from(artifact.data).toString("base64")));
+      }
+    }
+    return images;
+  } catch {
+    // Images are an enhancement. A delivery failure leaves the tool text available.
+    return [];
+  }
+}
+
+export function artifactResultText(result: unknown, sanitized: unknown, limit: number, fallback: string, metadata?: object) {
+  const text = JSON.stringify(sanitized) ?? "null";
+  if (text.length <= limit) return text;
+  const { ok, status, sessionId, summary, artifact, authorization } = record(result);
+  return JSON.stringify({ ok, status, sessionId, summary: summary ?? fallback, artifact,
+    ...(authorization ? { authorization } : {}), ...metadata });
 }

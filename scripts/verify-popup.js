@@ -6,6 +6,7 @@ import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { verifyRepositoryStar } from "./verify-repository-star.js";
 import { versionNotice } from "../extension-src/version-status.ts";
 import { MemoryStore } from "../native-host/dist/memory/index.js";
 import { saveAndTestProvider } from "../native-host/dist/decisions/connection.js";
@@ -13,7 +14,10 @@ import { decisionUsage } from "../native-host/dist/decisions/usage.js";
 import { SEMANTIC_MODELS } from "../native-host/dist/semantic-models.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const fixtureMessages = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(path.join(root, "extension-src/public/_locales/en/messages.json"), "utf8"))).map(([key, value]) => [key, value.message]));
+const messagesFor = (locale) => Object.fromEntries(Object.entries(JSON.parse(
+  fs.readFileSync(path.join(root, "extension", "_locales", locale, "messages.json"), "utf8"),
+)).map(([key, value]) => [key, value.message]));
+const fixtureMessages = messagesFor("en");
 const storeFixture = process.argv.includes("--store-fixture");
 const fixtureVersion = storeFixture ? JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version : "1.9.1";
 fs.mkdirSync(path.join(root, "reports"), { recursive: true });
@@ -34,8 +38,16 @@ const versionStatus = { state: "connected", versionChecked: true, nativeHostVers
 let decisionSettings = { provider: "jev", route: "openrouter", keyEnv: "OPENROUTER_API_KEY", shareText: true, shareImages: false, ready: true };
 if (storeFixture) decisionSettings = { ...decisionSettings, provider: "off", shareText: false, ready: false };
 let uploadSettings = { allowWithoutConfirmation: false };
+const fixtureConsentScope = "a".repeat(64);
+let siteSettings = { consentScope: fixtureConsentScope, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
+let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
+let uploadReadDelayMs = 0;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
-let runtimeUpdates = { supported: true, enabled: true, state: "waiting", targetVersion: "1.9.3", installedVersion: "1.9.2" };
+let runtimeUpdates = { supported: true, enabled: true, state: "waiting", targetVersion: "1.9.3", installedVersion: "1.9.2", components: [
+  { component: "extension", version: fixtureVersion, state: "current" }, { component: "active-worker", version: "1.9.1", state: "draining" },
+] };
+let updateSaveBarrier, updateStatusBarrier;
+let rejectUpdatePreference = false;
 let updateStartCode = null, bridgeReconnects = 0;
 let profileLabel = "Primary";
 // Set around the rename check so the stored label arrives after the user has typed.
@@ -89,9 +101,30 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "GET_LOCAL_ACTION") result = { result: localJobs.get(message.params.id) ?? null };
       else if (message.type === "DISCONNECT_HARNESS") { harnessConnections = { ...harnessConnections, clients: harnessConnections.clients.filter(client => client.id !== message.params.id) }; result = { result: harnessConnections }; }
       else if (message.type === "RECONNECT_NATIVE_HOST") { bridgeReconnects++; result = { result: { reconnecting: true } }; }
-      else if (message.type === "GET_UPLOAD_SETTINGS") result = { result: uploadSettings };
-      else if (message.type === "GET_RUNTIME_UPDATES") result = { result: runtimeUpdates };
-      else if (message.type === "SET_RUNTIME_UPDATES") { runtimeUpdates = { ...runtimeUpdates, enabled: message.enabled }; result = { result: runtimeUpdates }; }
+      else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
+      else if (message.type === "SET_PATTERN_SHARING" || message.type === "SET_SITE_SETTINGS") {
+        assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
+        siteSettings = message.type === "SET_SITE_SETTINGS" ? { ...siteSettings, enabled: message.enabled } : { ...siteSettings, sharing: message.enabled, enabled: message.enabled && siteSettings.enabled };
+        result = { result: siteSettings };
+      }
+      else if (message.type === "GET_TELEMETRY_SETTINGS") result = { result: telemetrySettings };
+      else if (message.type === "SET_TELEMETRY_SETTINGS") { telemetrySettings = { ...telemetrySettings, enabled: message.enabled }; result = { result: telemetrySettings }; }
+      else if (message.type === "GET_UPLOAD_SETTINGS") {
+        if (uploadReadDelayMs) await new Promise(resolve => setTimeout(resolve, uploadReadDelayMs));
+        result = { result: uploadSettings };
+      }
+      else if (message.type === "GET_RUNTIME_UPDATES") {
+        await updateStatusBarrier;
+        result = { result: runtimeUpdates };
+      } else if (message.type === "SET_RUNTIME_UPDATES") {
+        await updateSaveBarrier;
+        if (rejectUpdatePreference) result = { result: { supported: false, state: "bridge_required" } };
+        else {
+          runtimeUpdates = { ...runtimeUpdates, enabled: message.enabled };
+          const { components, ...preferenceStatus } = runtimeUpdates;
+          result = { result: preferenceStatus };
+        }
+      }
       else if (message.type === "SET_UPLOAD_SETTINGS") { uploadSettings = { allowWithoutConfirmation: message.allowWithoutConfirmation === true }; result = { result: uploadSettings }; }
       else if (message.type === "MEMORY_CALL") {
         if (message.method === "memory.profiles") result = { currentProfileId: "primary", profiles: [...store.profiles.list().map((profile) => ({ ...profile, connected: true })), ...additionalProfiles] };
@@ -140,7 +173,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("Content-Type", type ?? "application/octet-stream");
     const data = fs.readFileSync(file);
     res.end(process.argv.includes("--serve") && path.extname(file) === ".html" ? data.toString().replace("<head>", '<head><script src="/fixture-bootstrap.js"></script>') : data);
-  } catch { res.writeHead(500, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: false, error: "Fixture request failed" })); }
+  } catch (error) { if (!String(error.message).startsWith("Synthetic") && !String(error.message).startsWith("Unexpected fixture method")) console.error("Popup fixture:", error.code ?? error.name); res.writeHead(500, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: false, error: "Fixture request failed" })); }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 console.log("Popup fixture ready at", server.address().port);
@@ -155,19 +188,31 @@ try {
   browser = await chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE || undefined, channel: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE ? undefined : process.env.OPENCODE_TEST_BROWSER_CHANNEL || undefined });
   const page = await browser.newPage({ viewport: { width: 380, height: 580 } });
   page.setDefaultTimeout(15000);
-  const errors = [], requests = [];
+  const errors = [], requests = [], layouts = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => { if (request.url().endsWith("/rpc")) requests.push(request.postDataJSON()); });
   const currentVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
   versionStatus.nativeHostVersion = currentVersion; versionStatus.clientVersions = [currentVersion];
   await page.addInitScript(({ messages, version }) => {
+    const localeData = JSON.parse(sessionStorage.getItem("review-locale") || "null");
+    if (localeData) { globalThis.fixtureMessages = localeData.messages; globalThis.fixtureLocale = localeData.locale; }
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { globalThis.fixtureCopiedText = text; } } });
     globalThis.chrome = { i18n: { getUILanguage: () => globalThis.fixtureLocale ?? "en", getMessage: (key, values) => {
       let result = (globalThis.fixtureMessages ?? messages)[key];
       if (!result) throw new Error("Missing translation: " + key);
       for (const [index, value] of (Array.isArray(values) ? values : values === undefined ? [] : [values]).entries()) result = result.replaceAll("$" + (index + 1), value);
       return result;
-    } }, storage: { local: { get: async () => ({ localModelDeprecationDismissed: true }), set: async () => {} } }, runtime: {
+    } }, storage: {
+      local: {
+        get: async keys => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, JSON.parse(localStorage.getItem(key) ?? (key === "localModelDeprecationDismissed" ? "true" : "null"))])),
+        set: async values => { for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value)); },
+      },
+      session: {
+        get: async key => ({ [key]: JSON.parse(sessionStorage.getItem(key) ?? "null") }),
+        set: async values => { for (const [key, value] of Object.entries(values)) sessionStorage.setItem(key, JSON.stringify(value)); },
+        remove: async key => { sessionStorage.removeItem(key); },
+      },
+    }, management: { getSelf: async () => JSON.parse(sessionStorage.getItem("store-review-install") || "{}") }, runtime: {
       id: "fixture", getURL: value => value, getManifest: () => ({ version }),
       connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, disconnect() {} }),
       sendMessage: message => fetch("/rpc", { method: "POST", body: JSON.stringify(message) }).then(response => response.json()),
@@ -180,14 +225,90 @@ try {
     await page.evaluate(() => document.fonts.ready);
     await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth > 0));
     assert.equal(await page.locator("main").evaluate(element => Math.round(element.getBoundingClientRect().top)), 0, "the native popup stays anchored while forms scroll");
-    if (await page.locator(".subpage-header").count()) assert.equal(await page.locator(".subpage-header").evaluate(element => Math.round(element.getBoundingClientRect().top)), 16);
+    if (await page.locator(".subpage-header").count()) assert.equal(await page.locator(".subpage-header").evaluate(element => Math.round(element.getBoundingClientRect().top)), 12);
     await page.screenshot({ path: path.join(screenshotDir, name + ".png"), animations: "disabled" });
   }
   const home = async () => { while (await page.locator(".back-button").count()) await page.locator(".back-button").click(); };
   const settings = async () => { await home(); await page.getByRole("button", { name: "Settings", exact: true }).click(); };
-  const section = async title => { await settings(); await page.locator(".settings-list").getByRole("button", { name: title, exact: false }).click(); };
-  await page.goto(`http://127.0.0.1:${server.address().port}/popup.html`);
-  const connections = page.getByRole("region", { name: "Harness connections", exact: true });
+  const openGroup = async group => { await settings(); await page.locator("#open-" + group).click(); };
+  const section = async title => { await openGroup(["Decision assistance", "Local search and models"].includes(title) ? "assistance" : "maintenance"); await page.locator(".settings-list").getByRole("button", { name: title, exact: false }).click(); };
+  const popupUrl = `http://127.0.0.1:${server.address().port}/popup.html`;
+  await verifyRepositoryStar(page, popupUrl, screenshotDir, fixtureMessages);
+  const beforeReview = { sessions: 2, firstDay: 1, multipleDays: true };
+  const eligibleReview = { ...beforeReview, sessions: 3 };
+  const chromeStoreId = "hdljmmpfnhojebplbbgdgejoobmjcbml";
+  const firefoxStoreId = "opencode-browser-plugin@quindart.com";
+  const reviewPrompt = page.locator(".store-review");
+  const reviewLink = reviewPrompt.getByRole("link");
+  let storeChannel = "chrome", storeReads = 0;
+  const markerRoute = "**/store-channel.json";
+  await page.route(markerRoute, async route => {
+    storeReads++;
+    await route.fulfill(storeChannel ? { json: storeChannel } : { status: 404 });
+  });
+  const openReviewFixture = async (usage, id = chromeStoreId, installType = "normal") => {
+    await page.goto(popupUrl);
+    await page.evaluate(({ usage, id, installType }) => {
+      sessionStorage.setItem("store-review-install", JSON.stringify({ id, installType }));
+      localStorage.setItem("storeReviewUsage", JSON.stringify(usage));
+      localStorage.removeItem("storeReviewDismissed");
+    }, { usage, id, installType });
+    storeReads = 0;
+    await page.reload();
+    await page.getByText("Bridge connected", { exact: true }).waitFor();
+    await page.waitForLoadState("networkidle");
+  };
+  await openReviewFixture(beforeReview);
+  assert.equal(await reviewPrompt.count(), 0);
+  assert.equal(storeReads, 0);
+  await openReviewFixture({ ...eligibleReview, multipleDays: false });
+  assert.equal(await reviewPrompt.count(), 0);
+  await openReviewFixture(eligibleReview, chromeStoreId, "development");
+  assert.equal(await reviewPrompt.count(), 0);
+  assert.equal(storeReads, 0);
+  await openReviewFixture(eligibleReview, "different-store-id");
+  assert.equal(await reviewPrompt.count(), 0);
+  storeChannel = null;
+  await openReviewFixture(eligibleReview);
+  assert.equal(await reviewPrompt.count(), 0);
+  storeChannel = "chrome";
+  await openReviewFixture(eligibleReview);
+  assert.match(await reviewLink.getAttribute("href"), /^https:\/\/chromewebstore\.google\.com\/.+\/reviews$/);
+  assert.equal(await page.locator(".repository-star").count(), 0);
+  const dismiss = reviewPrompt.getByRole("button", { name: fixtureMessages.storeReviewDismiss });
+  await dismiss.evaluate(button => button.click());
+  assert.equal(await reviewPrompt.count(), 1);
+  await page.screenshot({ path: path.join(screenshotDir, "store-review-chrome.png") });
+  await dismiss.press("Enter");
+  await reviewPrompt.waitFor({ state: "detached" });
+  assert.equal(await page.locator(":focus").getAttribute("id"), "footer-setup-guide");
+  await page.reload();
+  await page.getByText("Bridge connected", { exact: true }).waitFor();
+  assert.equal(await reviewPrompt.count(), 0);
+
+  storeChannel = "firefox";
+  await page.setViewportSize({ width: 320, height: 580 });
+  await openReviewFixture(eligibleReview, firefoxStoreId);
+  assert.match(await reviewLink.getAttribute("href"), /^https:\/\/addons\.mozilla\.org\/.+\/reviews\/$/);
+  assert.equal(await reviewPrompt.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.screenshot({ path: path.join(screenshotDir, "store-review-firefox-narrow.png") });
+  const destination = await reviewLink.getAttribute("href");
+  await page.context().route(destination, route => route.fulfill({ body: "Synthetic store listing" }));
+  const [reviewTab] = await Promise.all([page.waitForEvent("popup"), reviewLink.click()]);
+  await reviewTab.waitForURL(destination);
+  await reviewTab.close();
+  await reviewPrompt.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("storeReviewDismissed")), "true");
+  await page.context().unroute(destination);
+  await page.unroute(markerRoute);
+  await page.evaluate(() => {
+    sessionStorage.removeItem("store-review-install");
+    localStorage.removeItem("storeReviewUsage");
+    localStorage.removeItem("storeReviewDismissed");
+  });
+  await page.setViewportSize({ width: 380, height: 580 });
+  await page.goto(popupUrl);
+  const connections = page.getByRole("region", { name: fixtureMessages.connectionsTitle, exact: true });
   await connections.getByText("Codex", { exact: true }).waitFor();
   assert.equal(await page.getByRole("tablist").count(), 0, "compact navigation has no tab bar");
   assert.equal(await connections.locator(".agent-row").count(), 3, "only installed or responding harnesses are shown");
@@ -195,14 +316,31 @@ try {
   assert.ok(gearAlignment < 1, "settings icon is centered in its button");
   assert.equal(await connections.locator(".badge-online").count(), 1);
   assert.equal(await connections.getByRole("button", { name: "Reconnect Codex", exact: true }).count(), 0, "healthy connections use plain status text");
-  assert.equal(await page.locator(".popup-scroll").evaluate(el => el.scrollHeight <= el.clientHeight), true, "the normal home fits without a scrollbar");
+  await capture("home");
+  const homeSize = await page.locator(".popup-scroll").evaluate(el => ({ height: el.clientHeight, content: el.scrollHeight, rows: Array.from(el.querySelectorAll(".home-stack > *"), row => [row.className, row.offsetHeight]) }));
+  assert.ok(homeSize.content <= homeSize.height, "the normal home fits without a scrollbar: " + JSON.stringify(homeSize));
   const alignment = await connections.locator(".agent-row").evaluateAll(rows => rows.map(row => ({ name: row.querySelector("strong").getBoundingClientRect().x, right: row.lastElementChild.getBoundingClientRect().right })));
   assert.equal(new Set(alignment.map(row => row.name)).size, 1);
   assert.equal(new Set(alignment.map(row => row.right)).size, 1);
-  await capture("home");
+  const capabilities = page.getByRole("region", { name: fixtureMessages.availableToAgent });
+  const captureTool = capabilities.getByRole("button", { name: /Capture/ });
+  await captureTool.getByText(fixtureMessages.capabilityAvailable).waitFor();
+  await capabilities.getByRole("button", { name: /Find pages/ }).press("Enter");
+  await page.getByText(fixtureMessages.findPagesCapabilityHelp, { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#open-find").evaluate(el => el === document.activeElement), true);
+  await captureTool.click();
+  await page.getByRole("heading", { name: fixtureMessages.screenshotSharing }).waitFor();
+  await page.getByText(fixtureMessages.captureCapabilityHelp, { exact: true }).waitFor();
+  await page.getByRole("button", { name: fixtureMessages.decisionAssistance, exact: true }).click();
+  await page.locator("#decision-provider:not(:disabled)").waitFor();
+  await home();
 
   await page.locator(".profile-trigger").click();
-  await page.getByRole("radio", { name: /Secondary/ }).click();
+  await page.getByRole("radio", { name: /Primary/ }).waitFor();
+  assert.equal(await page.locator('[role="radio"][tabindex="0"]').count(), 1);
+  await page.getByRole("radio", { name: /Primary/ }).press("ArrowDown");
+  assert.equal(await page.getByRole("radio", { name: /Secondary/ }).getAttribute("aria-checked"), "true");
   await page.getByRole("button", { name: "Copy selector", exact: true }).click();
   assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), JSON.stringify({ profile: "secondary" }));
   await capture("profiles");
@@ -220,7 +358,15 @@ try {
   const labelAfterSlowLoad = await page.getByLabel("Profile label", { exact: true }).inputValue();
   assert.equal(labelAfterSlowLoad, "Testing", `a slow profile load does not overwrite the typed label (got ${JSON.stringify(labelAfterSlowLoad)})`);
   profileLoadDelayMs = 0;
-  await capture("profile");
+  failedSummaryTypes.add("SET_PROFILE_LABEL");
+  await page.getByLabel("Profile label", { exact: true }).fill("Unsaved name");
+  await page.getByRole("button", { name: "Save label", exact: true }).click();
+  await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
+  assert.equal(profileLabel, "Testing");
+  failedSummaryTypes.clear();
+  await capture("profile-save-error");
+  await page.locator("#open-profileDetails").click();
+  await capture("profile-details");
   await home();
   await page.locator(".profile-trigger").getByText("Testing", { exact: false }).waitFor();
   profileLabel = "Primary";
@@ -240,7 +386,7 @@ try {
   assert.equal(await page.locator(".connection-upgrade").count(), 0, "current controllers need no legacy inventory upgrade");
   harnessConnections = inventory;
 
-  await home(); await page.getByRole("button", { name: "View", exact: true }).click();
+  await home(); await page.locator("#open-activity").click();
   await page.waitForFunction(() => document.querySelector(".usage-metrics dd")?.textContent === (7350).toLocaleString());
   await page.waitForFunction(() => document.querySelector("#memory-actions")?.textContent === "1");
   assert.equal(await page.locator("#memory-replays").textContent(), "0");
@@ -260,21 +406,81 @@ try {
   await page.locator("#memory-reindex").click();
   await page.getByText("Fixture request failed", { exact: false }).waitFor();
 
+  uploadReadDelayMs = 1100;
+  await page.reload();
   await settings();
-  await page.waitForSelector("#memory-enabled:not(:disabled)");
+  await page.locator("#open-uploads").getByText(fixtureMessages.loadingSettings).waitFor();
+  await capture("settings-loading");
+  await page.locator("#open-uploads").click();
+  const ask = page.getByRole("radio", { name: new RegExp(fixtureMessages.alwaysAskUploads) });
+  const allow = page.getByRole("radio", { name: new RegExp(fixtureMessages.uploadsWithoutAsking) });
+  await ask.waitFor();
+  assert.equal(await ask.isChecked(), true);
+  uploadReadDelayMs = 0;
+  failedSummaryTypes.add("SET_UPLOAD_SETTINGS");
+  await allow.click();
+  await page.getByRole("alert").getByText(fixtureMessages.uploadSaveFail).waitFor();
+  assert.equal(await ask.isChecked(), true, "the saved upload choice survives a failed write");
+  failedSummaryTypes.clear();
+  await allow.click();
+  await page.waitForFunction(() => document.querySelectorAll(".policy-choice input")[1].checked);
+  assert.equal(uploadSettings.allowWithoutConfirmation, true);
+  await capture("upload-policy");
+  await ask.click();
+  await page.waitForFunction(() => document.querySelector(".policy-choice input")?.checked);
+  await page.locator(".back-button").press("Enter");
+  await page.locator("#open-uploads").getByText(fixtureMessages.alwaysAskUploads).waitFor();
   await capture("settings");
+  assert.equal(await page.locator("#open-uploads").evaluate(el => el === document.activeElement), true, "Back restores the invoking row");
+
+  await openGroup("maintenance");
+  const diagnostics = page.getByRole("switch", { name: fixtureMessages.anonymousDiagnostics, exact: true });
+  await diagnostics.waitFor();
+  assert.equal(await diagnostics.getAttribute("aria-checked"), "true");
+  await page.getByText(fixtureMessages.diagnosticsLocalOnly).waitFor();
+  failedSummaryTypes.add("SET_TELEMETRY_SETTINGS");
+  await diagnostics.click();
+  await page.getByRole("alert").getByText(fixtureMessages.diagnosticsSaveFail).waitFor();
+  assert.equal(await diagnostics.getAttribute("aria-checked"), "true");
+  failedSummaryTypes.clear();
+  await diagnostics.click();
+  await page.waitForFunction(() => document.querySelector('[aria-labelledby="diagnostics-title"] [role="switch"]')?.getAttribute("aria-checked") === "false");
+  assert.equal(telemetrySettings.enabled, false);
+  await openGroup("maintenance");
+  await diagnostics.waitFor();
+  assert.equal(await diagnostics.getAttribute("aria-checked"), "false", "diagnostics opt-out survives reopening Settings");
+  await diagnostics.click();
+  await page.waitForFunction(() => document.querySelector('[aria-labelledby="diagnostics-title"] [role="switch"]')?.getAttribute("aria-checked") === "true");
+  failedSummaryTypes.add("GET_TELEMETRY_SETTINGS");
+  await page.reload();
+  await openGroup("maintenance");
+  const diagnosticRow = page.locator('[aria-labelledby="diagnostics-title"]');
+  await diagnosticRow.getByText(fixtureMessages.diagnosticsLoadFail).waitFor();
+  await diagnosticRow.getByRole("button", { name: fixtureMessages.retry }).waitFor();
+  assert.equal(await diagnostics.count(), 0, "a failed read does not present an off switch");
+  failedSummaryTypes.clear();
+  await diagnosticRow.getByRole("button", { name: fixtureMessages.retry }).click();
+  await diagnostics.waitFor();
+  await openGroup("assistance");
   const memoryToggle = page.getByRole("switch", { name: "Action memory", exact: true });
   await memoryToggle.click();
   await page.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "false");
+  await memoryToggle.evaluate(element => element.click());
+  assert.equal(await memoryToggle.getAttribute("aria-checked"), "false");
   await memoryToggle.click();
   await page.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
-  const uploads = page.getByRole("switch", { name: "Allow uploads without confirmation", exact: true });
-  assert.equal(await uploads.getAttribute("aria-checked"), "false");
-  await uploads.click();
-  await page.waitForFunction(() => document.querySelector(".compact-upload button")?.getAttribute("aria-checked") === "true");
-  assert.equal(uploadSettings.allowWithoutConfirmation, true);
-  await uploads.click();
-  await page.waitForFunction(() => document.querySelector(".compact-upload button")?.getAttribute("aria-checked") === "false");
+  const sharing = page.getByRole("switch", { name: fixtureMessages.contributeTaskPatterns, exact: true });
+  const reads = page.getByRole("switch", { name: fixtureMessages.sharedSiteReads, exact: true });
+  await sharing.click();
+  await page.waitForFunction(() => !document.querySelectorAll(".popup-assistance .compact-upload button")[1]?.disabled);
+  failedSummaryTypes.add("SET_SITE_SETTINGS");
+  await reads.click();
+  await page.getByText(fixtureMessages.siteSettingsSaveFail).waitFor();
+  assert.equal(await reads.getAttribute("aria-checked"), "false");
+  failedSummaryTypes.clear();
+  await reads.click();
+  await page.waitForFunction(() => document.querySelectorAll(".popup-assistance .compact-upload button")[1]?.getAttribute("aria-checked") === "true");
+  await capture("sharing");
 
   await section("Storage & cleanup");
   await page.locator("#purge-days").fill("21");
@@ -282,7 +488,7 @@ try {
   assert.equal(await page.locator("#purge-days").inputValue(), "21", "polling preserves unsaved edits");
   await page.locator("#purge-days").blur();
   await page.getByText(fixtureMessages.purgeAfter.replace("$1", "21"), { exact: true }).waitFor();
-  await settings();
+  await openGroup("maintenance");
   await page.getByRole("button", { name: /Storage & cleanup.*21/ }).waitFor();
 
   await section("Local search and models");
@@ -292,8 +498,10 @@ try {
   await page.waitForFunction(() => document.querySelector("#semantic-enabled")?.getAttribute("aria-checked") === "false");
   await page.getByText(fixtureMessages.advancedSearch, { exact: true }).click();
   assert.equal(await page.locator("#search-mode").isDisabled(), true);
+  await page.locator(".back-button").click();
   await page.getByRole("switch", { name: fixtureMessages.enableSemantic, exact: true }).click();
   await page.waitForFunction(() => document.querySelector("#semantic-enabled")?.getAttribute("aria-checked") === "true" && !document.querySelector("#semantic-enabled")?.disabled);
+  await page.locator("#open-advancedModels").click();
   const countSaved = page.waitForResponse(response => response.url().endsWith("/rpc") && response.request().postDataJSON()?.agentResultCount === 8);
   await page.locator("#result-count").selectOption("8");
   await countSaved;
@@ -302,9 +510,14 @@ try {
   await section("Decision assistance");
   await page.locator("#decision-provider:not(:disabled)").waitFor();
   assert.equal(await page.locator("#decision-key-env").isVisible(), false);
+  await page.locator("#open-advancedDecision").click();
+  await page.locator("#decision-key-env").waitFor();
+  await capture("decision-advanced");
+  await page.locator(".back-button").click();
   const images = page.getByRole("checkbox", { name: "Allow screenshots", exact: false });
   assert.equal(await images.isChecked(), false);
   await images.check();
+  await page.getByText(fixtureMessages.unsavedPreference).waitFor();
   await page.locator("#decision-api-key").fill("invalid-key-fixture");
   await page.getByRole("button", { name: fixtureMessages.saveTest, exact: true }).click();
   await page.locator(".provider-feedback-error").waitFor();
@@ -312,30 +525,82 @@ try {
   await capture("provider-error");
   await page.locator("#decision-api-key").fill(`fixture-${randomUUID()}`);
   await page.getByRole("button", { name: fixtureMessages.saveTest, exact: true }).click();
-  await page.locator(".provider-feedback-ok").waitFor();
+  await page.locator(".provider-feedback-ok").waitFor().catch(async error => { throw Error("Provider feedback: " + await page.locator(".provider-feedback").innerText(), { cause: error }); });
   assert.equal(await page.locator("#decision-api-key").inputValue(), "", "saved keys clear from the input");
   assert.equal(decisionSettings.shareImages, true);
+  await home();
+  await page.locator(".home-decision").getByText(new RegExp(fixtureMessages.captureSharingOn)).waitFor();
+  await section("Decision assistance");
+  await page.locator("#decision-provider:not(:disabled)").waitFor();
+  assert.equal(await images.isChecked(), true);
   await page.selectOption("#decision-provider", "openai-direct");
   assert.equal(await images.isChecked(), false, "switching services resets screenshot consent");
   await page.locator("#decision-api-key").fill(`fixture-${randomUUID()}`);
   await page.getByRole("button", { name: fixtureMessages.saveTest, exact: true }).click();
-  await page.locator(".provider-feedback-ok").waitFor();
+  await page.locator(".provider-feedback-ok").waitFor().catch(async error => { throw Error("Provider feedback: " + await page.locator(".provider-feedback").innerText(), { cause: error }); });
   assert.equal(decisionSettings.route, "openai");
   assert.equal(decisionSettings.keyEnv, "OPENAI_API_KEY");
   await capture("provider");
   await page.selectOption("#decision-provider", "off");
   await page.getByRole("button", { name: fixtureMessages.saveSettings, exact: true }).click();
   await page.getByText(fixtureMessages.decisionOff, { exact: false }).waitFor();
+  await home();
+  await page.locator(".home-decision").getByText(new RegExp(fixtureMessages.captureSharingOff)).waitFor();
 
   await section("Updates");
   const automatic = page.getByLabel(fixtureMessages.keepUpdated, { exact: false });
   await page.waitForSelector('[aria-labelledby="runtime-updates-title"] input:not(:disabled)');
-  await automatic.uncheck();
-  await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
-  assert.equal(runtimeUpdates.enabled, false);
+  await page.getByText(fixtureMessages.componentWorker, { exact: true }).waitFor();
+  await page.getByText(fixtureMessages.componentDraining, { exact: true }).waitFor();
+  await capture("updates");
+  failedSummaryTypes.add("SET_RUNTIME_UPDATES");
+  await automatic.click();
+  await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
+  assert.equal(await automatic.isChecked(), true, "failed changes restore the saved update preference");
+  failedSummaryTypes.clear();
+  const components = page.locator(".runtime-components li");
+  const installed = await components.allTextContents();
+  let releaseSave, releaseStatus;
+  updateSaveBarrier = new Promise(resolve => { releaseSave = resolve; });
+  updateStatusBarrier = new Promise(resolve => { releaseStatus = resolve; });
+  try {
+    await automatic.uncheck();
+    assert.equal(await automatic.isDisabled(), true, "the toggle waits for the preference save");
+    await page.getByText(fixtureMessages.profileSaving, { exact: true }).waitFor();
+    assert.deepEqual(await components.allTextContents(), installed, "installed components stay visible while the preference saves");
+    releaseSave();
+    await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
+    assert.equal(runtimeUpdates.enabled, false);
+    assert.deepEqual(await components.allTextContents(), installed, "a partial save reply must not remove installed components");
+    assert.equal(await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).isEnabled(), true);
+    runtimeUpdates = { ...runtimeUpdates, components: runtimeUpdates.components.map(component =>
+      component.component === "active-worker" ? { ...component, version: "1.9.2" } : component) };
+  } finally {
+    releaseSave(); releaseStatus();
+    updateSaveBarrier = updateStatusBarrier = undefined;
+  }
+  await components.filter({ hasText: fixtureMessages.componentWorker }).getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
+  await page.waitForTimeout(10100);
+  assert.equal(await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).isVisible(), true, "successful feedback survives the 10-second update poll");
+
+  failedSummaryTypes.add("GET_RUNTIME_UPDATES");
   await automatic.check();
   await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
+  const retryUpdates = page.locator(".settings-updates").getByRole("button", { name: fixtureMessages.retry, exact: true });
+  await retryUpdates.waitFor();
+  assert.equal(await components.count(), installed.length, "a failed status refresh keeps the last installed components visible");
   assert.equal(runtimeUpdates.enabled, true);
+  failedSummaryTypes.clear();
+  await retryUpdates.click();
+  await retryUpdates.waitFor({ state: "hidden" });
+
+  rejectUpdatePreference = true;
+  await automatic.uncheck();
+  await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
+  assert.equal(await automatic.isChecked(), true, "unsupported writes do not change the recorded preference");
+  assert.equal(await components.count(), installed.length);
+  rejectUpdatePreference = false;
+
   await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
   await page.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
   updateStartCode = "major_approval_required";
@@ -361,7 +626,12 @@ try {
   versionStatus.state = "disconnected";
   await home(); await page.reload();
   await page.getByText("Local bridge not connected", { exact: true }).waitFor();
+  await captureTool.getByText(fixtureMessages.memoryUnavailableShort).waitFor();
   await capture("disconnected");
+  await openGroup("assistance");
+  await page.getByText(new RegExp(fixtureMessages.lastKnownSetting.split("$1")[0])).waitFor();
+  assert.equal(await page.locator("#memory-enabled").count(), 0, "a last-known value cannot be changed while offline");
+  await home();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   assert.equal(bridgeReconnects, 2);
 
@@ -372,14 +642,15 @@ try {
   failedSummaryTypes.add("GET_RUNTIME_UPDATES");
   await page.reload();
   await page.getByText(fixtureMessages.assistanceStatusUnavailable, { exact: true }).waitFor();
+  await captureTool.getByText(fixtureMessages.capabilityAvailable).waitFor();
   await capture("summary-unavailable");
   failedSummaryTypes.clear();
   await page.locator(".home-decision").getByRole("button", { name: "Retry", exact: true }).click();
-  await page.getByText("Local search on · Cloud off", { exact: true }).waitFor();
+  await page.getByText("Local search on · Sharing off", { exact: true }).waitFor();
   failedSummaryTypes.add("GET_DECISION_SETTINGS");
   failedSummaryTypes.add("GET_SEMANTIC_SETTINGS");
   failedSummaryTypes.add("GET_RUNTIME_UPDATES");
-  await settings();
+  await openGroup("maintenance");
   await page.getByText(fixtureMessages.settingsStatusUnavailable, { exact: true }).waitFor();
   await capture("settings-unavailable");
   failedSummaryTypes.clear();
@@ -392,16 +663,17 @@ try {
   await page.getByRole("radio", { name: /Example profile 12 / }).click();
   await page.getByRole("button", { name: "Copy selector", exact: true }).click();
   assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), JSON.stringify({ profile: "example-11" }));
-  assert.equal(await page.locator(".profile-popover").evaluate(element => element.getBoundingClientRect().height <= 360 && element.scrollHeight > element.clientHeight), true);
+  assert.equal(await page.locator(".popup-scroll").evaluate(element => element.scrollHeight > element.clientHeight), true);
   await capture("profiles-many");
   await page.getByRole("button", { name: "Rename this profile", exact: true }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Browser profile", exact: true }).waitFor();
   additionalProfiles = [];
+  decisionSettings = { ...decisionSettings, provider: "jev", route: "openrouter", shareText: true, ready: true };
   profileLabel = "A deliberately long browser profile label for a compact popup layout check";
   for (const locale of ["en", "fr", "es", "pt_BR", "ru", "zh_CN"]) {
-    const messages = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(path.join(root, "extension-src/public/_locales", locale, "messages.json"), "utf8"))).map(([key, value]) => [key, value.message]));
-    await page.addInitScript(({ messages, locale }) => { globalThis.fixtureMessages = messages; globalThis.fixtureLocale = locale; }, { messages, locale });
+    const messages = messagesFor(locale);
+    await page.evaluate(data => sessionStorage.setItem("review-locale", JSON.stringify(data)), { messages, locale });
     for (const width of [320, 380]) {
       await page.setViewportSize({ width, height: 580 }); await page.reload();
       await page.getByText("Codex", { exact: true }).waitFor();
@@ -409,15 +681,54 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${locale} fits ${width}px`);
       await page.keyboard.press("Escape");
       await page.locator("#open-settings").click();
+      await page.getByRole("heading", { name: messages.permissionsTitle, exact: true }).waitFor();
       assert.equal(await page.locator(".settings-list").evaluate(el => el.scrollWidth <= el.clientWidth), true, `${locale} settings fit ${width}px`);
-      for (const row of await page.locator(".settings-list > button").all()) {
-        await row.click();
-        assert.equal(await page.locator(".popup-scroll").evaluate(el => el.scrollWidth <= el.clientWidth), true, `${locale} detail fits ${width}px`);
-        await page.locator(".section-collapse").click();
+      async function fits(route) {
+        const measured = await page.locator(".popup-scroll").evaluate(el => ({ contentWidth: el.scrollWidth, availableWidth: el.clientWidth }));
+        assert.ok(measured.contentWidth <= measured.availableWidth, locale + " " + route + " fits " + width + "px");
+        layouts.push({ locale, width, route, ...measured });
+      }
+      const screens = [
+        [["uploads"], ".policy-choices"], [["capture"], "#open-sharing"],
+        [["assistance"], "#memory-enabled:not(:disabled)"], [["maintenance"], "#diagnostics-title"],
+        [["assistance", "decision"], "#decision-provider:not(:disabled)"], [["assistance", "decision", "advancedDecision"], "#decision-key-env"],
+        [["assistance", "models"], "#search-model:not(:disabled)"], [["assistance", "models", "advancedModels"], "#search-mode"],
+        [["assistance", "models", "advancedModels", "deepModels"], ".model-options"], [["assistance", "models", "developer"], "#semantic-dev-details"],
+        [["maintenance", "storage"], "#purge-days:not(:disabled)"], [["maintenance", "updates"], ".release-notes-link"],
+        [["maintenance", "connection"], ".bridge-details"],
+      ];
+      for (const [trail, selector] of screens) {
+        for (const screen of trail) await page.locator("#open-" + screen).click();
+        await page.locator(selector).first().waitFor();
+        await fits(trail.join("/"));
+        for (const _ of trail) await page.locator(".back-button").click();
+      }
+      if (locale === "en") {
+        await page.locator("main").evaluate(el => { el.style.zoom = "1.25"; el.style.width = "80%"; });
+        await fits("125% settings");
+        await page.locator("main").evaluate(el => { el.style.zoom = ""; el.style.width = ""; });
+      }
+      await page.locator(".back-button").click();
+      if (locale === "en") await capture("home-" + width);
+      const homeScreens = [
+        [["open-profiles", "rename-profile"], "#profile-label"], [["open-profiles", "rename-profile", "open-profileDetails"], ".bridge-details"],
+        [["open-find"], ".permission-card"], [["open-fill"], ".permission-card"], [["open-activity"], ".usage-metrics"],
+        [["open-activity", "open-statistics"], "#statistics-scope"],
+      ];
+      if (width === 320) homeScreens.push([["open-connections"], ".agent-row"]);
+      for (const [trail, selector] of homeScreens) {
+        for (const id of trail) await page.locator("#" + id).click();
+        await page.locator(selector).first().waitFor();
+        await fits(trail.join("/"));
+        for (const _ of trail) await page.locator(".back-button").click();
       }
     }
   }
   assert.deepEqual(errors, []);
+  if (!process.argv.includes("--screenshots")) {
+    const report = { version: currentVersion, chromium: browser.version(), pageErrors: errors, layouts };
+    fs.writeFileSync(path.join(screenshotDir, "verification.json"), JSON.stringify(report, null, 2) + "\n");
+  }
   console.log("Popup verified: compact navigation, aligned rows, profiles, scoped SQLite totals, provider consent and key errors, upload safety, local models, storage edits, runtime recovery and major approval, six locales at 320/380px; no page errors.");
 } catch (error) { console.error("Popup verification failed:", error); throw error; } finally {
   server.closeAllConnections();

@@ -39,6 +39,46 @@ function fakeRuntime() {
   return runtime;
 }
 
+test("session open implicitly selects the sole connected extension alongside Ladybird", async () => {
+  const runtime = new AgentBrowserRuntime();
+  runtime.connectedProfiles = async () => [
+    { profileId: "ladybird", experimental: true }, { profileId: "connected", profileLabel: "Work" },
+  ];
+  runtime.invoke = async name => name === "browser_list_tabs" ? { tabs: [] } : {};
+  try {
+    const opened = await runtime.session({ action: "open", sessionId: "default-profile" });
+    assert.equal(opened.ok, true, JSON.stringify(opened));
+    assert.equal(runtime.getSession("default-profile").profileId, "connected");
+  } finally { await runtime.close(); }
+});
+
+test("Ladybird sessions read the shared local memory preferences and attribute recorded actions", async () => {
+  const original = process.env.OPENCODE_BROWSER_MEMORY_DIR;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ladybird-memory-"));
+  process.env.OPENCODE_BROWSER_MEMORY_DIR = root;
+  const store = new MemoryStore({ root });
+  const runtime = new AgentBrowserRuntime();
+  runtime.connectedProfiles = async () => [{ profileId: "ladybird", profileLabel: "Ladybird", experimental: true }];
+  try {
+    store.enable();
+    const session = runtime.getSession("ladybird-memory");
+    await runtime.selectProfile(session, "ladybird");
+    assert.equal((await runtime.requestHost("memory.captureState", {}, session)).enabled, true);
+    const saved = await runtime.requestHost("memory.recordStep", { action: "click", hostname: "fixture.test", target: { label: "Confirm" }, success: true }, session);
+    assert.equal(saved.accepted, true);
+    const profiles = store.profiles.list();
+    assert.ok(profiles.some(profile => profile.profileId === "ladybird"));
+    store.pause();
+    assert.equal((await runtime.requestHost("memory.captureState", {}, session)).paused, true);
+    assert.equal(await runtime.requestHost("memory.beginReadPattern", { query: "next" }, session), null);
+  } finally {
+    await runtime.close();
+    store.close();
+    if (original === undefined) delete process.env.OPENCODE_BROWSER_MEMORY_DIR; else process.env.OPENCODE_BROWSER_MEMORY_DIR = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("schema-parsed token-only follow-up executes an approved upload", async () => {
   const runtime = fakeRuntime();
   try {
@@ -66,6 +106,53 @@ test("upload dispatch preserves the selected page node rather than the first inp
     assert.equal(called.name, "browser_set_file_input");
     assert.equal(called.args.nodeId, "node-logo");
     assert.equal(called.args.selector, undefined);
+  } finally { runtime.close(); }
+});
+
+test("a mutating query asks for a specific target when two controls tie", async () => {
+  const runtime = fakeRuntime();
+  const clicks = [];
+  runtime.executeStep = AgentBrowserRuntime.prototype.executeStep.bind(runtime);
+  runtime.invoke = async (name, args) => {
+    if (name === "browser_page_search") return { results: [
+      { nodeId: "invoice-a", score: 0.92, interactive: true },
+      { nodeId: "invoice-b", score: 0.92, interactive: true },
+    ] };
+    if (name === "browser_dom_click") clicks.push(args.nodeId);
+    return {};
+  };
+  try {
+    const target = { query: "Review invoice" };
+    const refused = await runtime.run({ memoryMode: "off", steps: [{ action: "click", target }] });
+    assert.equal(refused.results[0].error.code, "AMBIGUOUS_TARGET");
+    assert.equal(refused.results[0].error.executionState, "not_started");
+    assert.deepEqual(clicks, []);
+    const selected = await runtime.run({ memoryMode: "off", steps: [{ action: "click", target: { ...target, index: 1 } }] });
+    assert.equal(selected.ok, true);
+    assert.deepEqual(clicks, ["invoice-b"]);
+  } finally { runtime.close(); }
+});
+
+test("a denied explicit tab leaves this session's owned tab selected", async () => {
+  const runtime = fakeRuntime();
+  const sessionId = "retained-selection";
+  const session = runtime.getSession(sessionId);
+  session.activeTabId = 42;
+  runtime.ensureTab = AgentBrowserRuntime.prototype.ensureTab.bind(runtime);
+  runtime.invoke = async (name, args) => {
+    if ((name === "browser_get_tab" || name === "browser_configure") && args.tabId === 99) {
+      throw Object.assign(new Error("The tab belongs to another session."), { code: "TAB_NOT_CONTROLLED" });
+    }
+    return {};
+  };
+  try {
+    const denied = await runtime.run({ sessionId, tab: { tabId: 99 }, memoryMode: "off",
+      steps: [{ action: "click", target: { selector: "button" } }] });
+    assert.equal(denied.error.code, "TAB_NOT_CONTROLLED");
+    assert.equal((await runtime.observe({ sessionId, tabId: 99, mode: "read" })).error.code, "TAB_NOT_CONTROLLED");
+    assert.equal((await runtime.session({ sessionId, tabId: 99, action: "configure", environment: { reset: true } })).error.code, "TAB_NOT_CONTROLLED");
+    assert.equal(session.activeTabId, 42);
+    assert.deepEqual(runtime.executed, []);
   } finally { runtime.close(); }
 });
 

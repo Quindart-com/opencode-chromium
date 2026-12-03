@@ -1,3 +1,4 @@
+import { BrowserRuntimeError } from "../../core/errors.ts";
 import type { Target } from "../../core/registry.ts";
 import type { BrowserContext } from "../../core/tool-definition.ts";
 import type { CdpMethod,CdpParams,CdpResult } from "../../shared/cdp.ts";
@@ -8,7 +9,7 @@ import { createAgentWorld,type EvaluateOptions } from "../agent-world.ts";
 import { browserRequest,resolveBrowserProfile } from "../client.ts";
 import { cursorPoint } from "../cursor.ts";
 import { extensionResultSchemas,type BrowserEvent,type BrowserEvents,type ExtensionMethod,type ExtensionResult } from "../events.ts";
-import { interactionHelpersSource } from './interaction-helpers.ts';
+import { domNodeHoverTargetExpression,selectorHoverTargetExpression } from './interaction-helpers.ts';
 export { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
 export { pageInspectExpression,visualMapExpression } from './inspection-expressions.ts';
 export { pageSearchUnitsExpression } from './snapshot-expressions.ts';
@@ -17,20 +18,6 @@ export { pageSearchUnitsExpression } from './snapshot-expressions.ts';
 // and direct SDK adapters all consume this same operation registry.
 
 export function createOperationSessionRuntime() {
-function domNodeHoverTargetExpression(nodeId: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));
-  })()`;
-}
-
-function selectorHoverTargetExpression(selector: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(querySelectorStrict(${JSON.stringify(selector)}));
-  })()`;
-}
-
 const selectedProfilesBySession = new Map<string, string>();
 const usedProfilesBySession = new Map<string, Set<string>>();
 
@@ -88,7 +75,10 @@ async function resolveSessionProfileId(context: BrowserContext, requestedProfile
   const selected = selectedProfilesBySession.get(key) ?? null;
   const used = usedProfilesBySession.get(key);
   const stickyProfileId = !requestedProfileId && !selected && used?.size === 1 ? [...used][0] : null;
-  const profile = await resolveBrowserProfile(requestedProfileId ?? selected ?? stickyProfileId);
+  const profile = await resolveBrowserProfile(requestedProfileId ?? context.profileId ?? selected ?? stickyProfileId);
+  if (context.profileId && profile.profileId !== context.profileId) {
+    throw new BrowserRuntimeError("The approved browser profile is no longer available.", { code: "PROFILE_DISCONNECTED" });
+  }
   return profile.profileId;
 }
 
@@ -102,6 +92,7 @@ async function profileSessionParams(context: BrowserContext, params: Record<stri
 }
 
 async function targetProfileIdsForSession(context: BrowserContext) {
+  if (context.profileId) return [await resolveSessionProfileId(context)];
   const key = sessionKey(context);
   const used = [...(usedProfilesBySession.get(key) ?? [])];
   if (used.length > 0) return used;
@@ -451,5 +442,5 @@ async function ensureConsoleCapture(context: BrowserContext, tabId: number) {
   return !had;
 }
 
-  return { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, contextValue, sessionKey, sessionParams, explicitProfileId, markProfileUsed, resolveSessionProfileId, profileSessionParams, targetProfileIdsForSession, parseExtensionResult, extensionProfileRequest, extensionRequest, addProfileToTabResult, attachedTabKeys, enabledDomainsByTabKey, tabCacheKey, clearTabCache, clearSessionCache, cdpRequestOptions, ensureAttached, isDebuggerDetachedError, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify, compactConsoleValue, consoleEventText, consoleEventLevel, consoleEventUrl, compactDialogEvents, compactConsoleEvents, runtimeEvaluate, agentContextId, ensureConsoleCapture, tabFacts, isGuardedTab, cursorEnabled };
+  return { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionProfileRequest, extensionRequest, addProfileToTabResult, tabCacheKey, clearTabCache, clearSessionCache, ensureAttached, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify, compactConsoleValue, compactDialogEvents, compactConsoleEvents, runtimeEvaluate, agentContextId, ensureConsoleCapture, tabFacts, cursorEnabled };
 }

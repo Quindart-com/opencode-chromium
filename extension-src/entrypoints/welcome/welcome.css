@@ -1,50 +1,78 @@
-:root { color-scheme: light dark; --canvas: #f5f7fc; --surface: #fff; --text: #172337; --muted: #52627a; --line: #d6deea; --blue: #3153d5; --soft: #eaf0ff; --focus: #2458de; font: 16px/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--canvas); color: var(--text); }
-* { box-sizing: border-box; }
-body { margin: 0; }
-main { max-width: 880px; margin: 0 auto; padding: 36px 48px; }
-header { display: flex; gap: 12px; align-items: center; }
-header a { color: var(--text); font-weight: 650; text-decoration: none; }
-.version { margin-left: auto; font-size: .8rem; color: var(--muted); }
-.intro { padding: 48px 0 32px; }
-h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.13; letter-spacing: -.03em; max-width: 20ch; text-wrap: balance; margin: 0 0 20px; }
-h2 { font-size: 1.25rem; line-height: 1.3; letter-spacing: -.015em; margin: 0 0 12px; }
-p { max-width: 68ch; margin: 0 0 16px; }
-.intro p { font-size: 1.1rem; color: var(--muted); max-width: 57ch; }
-a { color: var(--blue); text-underline-offset: 4px; }
-button, input { font: inherit; }
-button { cursor: pointer; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: .88rem; font-weight: 600; padding: 10px 16px; white-space: nowrap; }
-button:hover { border-color: var(--blue); color: var(--blue); }
-button:disabled { opacity: .6; cursor: wait; }
-.primary { color: #fff; border-color: var(--blue); background: var(--blue); }
-.primary:hover { color: #fff; background: #2745bd; border-color: #2745bd; }
-.command { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; gap: 16px; align-items: center; justify-content: space-between; }
-code { font-size: .86rem; line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
-.hint { color: var(--muted); font-size: .88rem; margin: 12px 0 28px; }
-details { border-block: 1px solid var(--line); padding: 16px 0; margin: 0 0 24px; }
-summary { cursor: pointer; font-weight: 600; }
-details p { margin-top: 12px; font-size: .92rem; }
-.steps { margin: 32px 0; padding: 0 0 0 24px; }
-.steps li { margin: 0 0 22px; padding-left: 12px; }
-.steps li::marker { color: var(--blue); font-weight: 650; }
-.steps strong, .steps span { display: block; }
-.steps span { color: var(--muted); margin-top: 4px; font-size: .94rem; }
-.changes ul { padding-left: 22px; margin: 20px 0; }
-.changes li { margin-bottom: 16px; }
-.text-link { font-weight: 600; }
-.next { display: flex; align-items: center; gap: 24px; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 36px; padding-top: 28px; }
-.next p { margin: 0; font-size: .9rem; color: var(--muted); }
-.feedback { min-height: 1.6em; margin: 12px 0; font-size: .9rem; }
-footer { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 20px; color: var(--muted); font-size: .82rem; }
-footer label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-input { accent-color: var(--blue); width: 16px; height: 16px; }
-footer nav { display: flex; align-items: center; gap: 20px; }
-.text-button { border: 0; background: none; padding: 0; font-size: inherit; font-weight: 500; color: var(--muted); }
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
-::selection { background: var(--soft); color: var(--text); }
-html { scrollbar-color: var(--muted) var(--canvas); }
-@media (prefers-color-scheme: dark) { :root { --canvas: #101722; --surface: #1a2433; --text: #eff3fc; --muted: #b2bfd4; --line: #3c4b60; --blue: #9aacff; --soft: #25345c; --focus: #a9b8ff; } .primary { background: #4568df; border-color: #4568df; } }
-@media (max-width: 600px) { main { padding: 24px; } .intro { padding-top: 36px; } .command { align-items: stretch; flex-direction: column; } .command button { align-self: flex-start; } .next { flex-direction: column; align-items: flex-start; } footer, footer nav { gap: 16px; } }
-@media (prefers-reduced-motion: no-preference) { .intro h1 { animation: settle-in .6s cubic-bezier(.16,1,.3,1) both; } @keyframes settle-in { from { filter: blur(2px); clip-path: inset(0 0 6%); } to { filter: none; clip-path: inset(0); } } }
+@import "../../review-surface.css";
 
-footer nav { flex-wrap: wrap; }
-footer label { min-width: 0; }
+body { padding: clamp(0px, calc(10vw - 70px), 48px) 0; }
+.guide { max-width: 740px; min-height: 694px; padding: 23px 27px 22px; }
+.guide .brand { font-size: 15px; }
+.intro { margin: 26px 0 32px; }
+.intro h1 { font-size: 30px; }
+.intro p { margin-top: 10px; color: var(--muted); font-size: 14px; }
+.guide h2 { font-size: 16px; }
+.steps { margin: 0; padding: 0; list-style-position: inside; }
+.steps li::marker { font-size: 16px; font-weight: 600; }
+.steps li h2 { display: inline; }
+.steps li + li { margin-top: 25px; }
+.steps li > p { color: var(--muted); margin-top: 8px; }
+.steps li:last-child { margin-top: 32px; }
+.command { display: flex; gap: 12px; margin-top: 9px; }
+.command code, .firefox-link, .firefox-info {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--inset);
+}
+.command code { flex: 1; min-width: 0; align-content: center; padding: 8px 11px; font: 12px/1.5 ui-monospace, Consolas, monospace; user-select: all; }
+.command button { min-width: 181px; }
+.copy-feedback { min-height: 22px; margin-top: 4px; }
+.firefox-link, .back-link {
+  width: 100%;
+  text-align: start;
+  color: var(--ink);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+.firefox-link { padding: 11px; margin-top: 15px; }
+.firefox-link::after, .back-link::after { content: "›"; color: var(--muted); padding-inline: 8px; font-size: 16px; line-height: 1; }
+.firefox-link:hover, .back-link:hover { color: var(--accent); }
+.guide-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 40px; align-items: center; }
+.guide-actions .primary { min-width: 174px; min-height: 44px; }
+.guide-feedback { padding-top: 4px; min-height: 32px; }
+.guide-footer { margin-top: auto; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 18px; padding-top: 6px; font-size: 12px; }
+.guide-footer label, .guide-footer nav { display: flex; align-items: center; gap: 8px; }
+.guide-footer label { min-height: 36px; cursor: pointer; }
+.guide-footer input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+.guide-footer nav { flex-wrap: wrap; gap: 22px; }
+.text-action, .guide-footer a { color: var(--accent); border: none; background: transparent; text-decoration: none; padding: 7px 0; font: inherit; }
+.text-action:hover, .guide-footer a:hover { text-decoration: underline; }
+.changes { margin-top: -24px; }
+.changes > div { display: grid; grid-template-columns: 180px 1fr; align-items: baseline; gap: 12px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.changes dt { font-weight: 600; }
+.changes dd { color: var(--muted); }
+.changes + .guide-actions { margin-top: 36px; }
+.changes + .guide-actions .control { min-height: 39px; min-width: 157px; }
+.changes + .guide-actions .primary { min-width: 166px; }
+.firefox-guide { min-height: 561px; }
+.firefox-guide .intro { margin-bottom: 18px; }
+.firefox-guide .intro h1 { font-size: 27px; }
+.firefox-guide .intro p { margin-top: 20px; }
+.firefox-info { padding: 12px 13px 14px; }
+.firefox-info h2 { font-size: 15px; }
+.firefox-info p { margin: 15px 0 7px; color: var(--muted); }
+.firefox-info .control { min-height: 32px; }
+.back-link { background: none; border: 0; padding: 12px 0; }
+.back-link small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+@media (max-width: 740px) {
+  .guide { border: 0; border-radius: 0; min-height: 100vh; }
+  body { background: var(--surface); }
+}
+@media (max-width: 540px) {
+  .guide { padding: 20px; }
+  .intro h1 { font-size: 26px; }
+  .command { flex-direction: column; gap: 8px; }
+  .command button { align-self: start; min-width: 0; }
+  .changes > div { grid-template-columns: 1fr; gap: 4px; padding: 14px 0; }
+  .guide-footer { align-items: flex-start; flex-direction: column; }
+  .guide-actions { margin-top: 28px; }
+  .control, .guide-footer label, .guide-footer nav > *, .firefox-info .control { min-height: 44px; }
+}

@@ -44,6 +44,10 @@ test("only the extension may inspect and disconnect identified bridge sockets, w
   expect(extension.at(-1).result.clients[0].harness).toBe("dsh");
   await relay.handleClientMessage(socket, { method: "connections.disconnect", id: 3, params: { id } });
   expect(client.at(-1).error.message).toContain("restricted"); expect(destroyed).toBe(false);
+  for (const method of ["repositoryStar.status", "repositoryStar.add"]) {
+    await relay.handleClientMessage(socket, { method, id: 8, params: { account: "reader" } });
+    expect(client.at(-1).error.message).toContain("restricted");
+  }
   await relay.handleClientMessage(socket, { method: "getTabs", id: 4, params: { session_id: "fixture" } });
   const command = extension.at(-1);
   await relay.handleExtensionMessage({ method: "connections.disconnect", id: 5, params: { id } });
@@ -56,4 +60,20 @@ test("only the extension may inspect and disconnect identified bridge sockets, w
   await relay.handleExtensionMessage({ method: "connections.disconnect", id: 6, params: { id } });
   expect(destroyed).toBe(true); expect(extension.at(-1).result.clients).toEqual([]);
   relay.shutdown();
+});
+
+test("a local result over the browser's 1 MB message limit becomes an error instead of dropping the host", async () => {
+  const extension: Array<Record<string, unknown>> = [];
+  const relay = new RpcRelay({
+    state: { startedAt: "fixture", profile: null, nativeHostVersion: "1.10.1" },
+    extensionWriter: value => { extension.push(value as Record<string, unknown>); },
+    localHandler: method => method === "firefox.command" ? { data: "🧪".repeat(300 * 1024) } : method === "firefox.attach" ? { ok: true } : undefined,
+  });
+  await relay.handleExtensionMessage({ jsonrpc: "2.0", id: 1, method: "firefox.command", params: {} });
+  await relay.handleExtensionMessage({ jsonrpc: "2.0", id: 2, method: "firefox.attach", params: {} });
+  const [large, small] = extension;
+  expect(large?.result).toBeUndefined();
+  expect(large?.error).toMatchObject({ code: -32000, data: { code: "RESULT_TOO_LARGE", retryable: false } });
+  expect(String((large?.error as { message?: string })?.message)).toContain("firefox.command result is 1.2 MB");
+  expect(small).toMatchObject({ id: 2, result: { ok: true } });
 });

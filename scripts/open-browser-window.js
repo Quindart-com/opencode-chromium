@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -10,7 +9,7 @@ const ABOUT_BLANK_URL = "about:blank";
 const USER_DATA_ENV = "OPENCODE_BROWSER_USER_DATA_DIR";
 const PREFERENCES_ENV = "OPENCODE_BROWSER_PREFERENCES_PATH";
 
-import { BROWSERS, executableCandidates as browserExecutables, browserUserDataRoot } from "../src/cli/browsers.ts";
+import { BROWSERS, executableCandidates as browserExecutables, browserUserDataRoot, chromiumProfileDirectories } from "../src/cli/browsers.ts";
 import { firefoxProfiles } from "../src/cli/firefox-profiles.ts";
 
 function usage() {
@@ -48,15 +47,6 @@ function userDataRoot(browser) {
   return browserUserDataRoot(browser);
 }
 
-function readJsonIfPresent(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 function compareProfiles(first, second) {
   const key = (profile) => {
     if (profile === "Default") return 0;
@@ -66,31 +56,13 @@ function compareProfiles(first, second) {
   return key(first) - key(second);
 }
 
-function isUsableProfile(root, profile) {
-  return typeof profile === "string" && profile.length > 0 && fs.existsSync(path.join(root, profile, "Preferences"));
-}
-
 function resolveProfileDirectory(root) {
   if (process.env[PREFERENCES_ENV]) return path.basename(path.dirname(path.resolve(process.env[PREFERENCES_ENV])));
 
-  const localState = readJsonIfPresent(path.join(root, "Local State"));
-  const ordered = [];
-  if (typeof localState?.profile?.last_used === "string") ordered.push(localState.profile.last_used);
-  if (Array.isArray(localState?.profile?.last_active_profiles)) ordered.push(...localState.profile.last_active_profiles);
-  ordered.push("Default");
-
-  if (fs.existsSync(root)) {
-    const profiles = fs.readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && /^Profile \d+$/.test(entry.name))
-      .map((entry) => entry.name)
-      .sort(compareProfiles);
-    ordered.push(...profiles);
-  }
-
-  return [...new Set(ordered)].find((profile) => isUsableProfile(root, profile)) ?? "Default";
+  return root ? chromiumProfileDirectories(root, compareProfiles)[0] ?? "Default" : "Default";
 }
 
-function launchCommand(browserId, browser, executablePath, profileDirectory, url) {
+function launchCommand(browserId, executablePath, profileDirectory, url) {
   if (process.platform === "darwin" && executablePath.endsWith(".app")) {
     return {
       command: "open",
@@ -125,7 +97,7 @@ try {
   const root = userDataRoot(args.browser);
   const profileDirectory = browser.engine === "gecko" ? (args.profile ? path.resolve(args.profile) : firefoxProfiles(root)[0]?.path) : (args.profile ?? resolveProfileDirectory(root));
   if (!profileDirectory) throw new Error("No Firefox profile found; specify --profile /absolute/profile/path");
-  let command = launchCommand(args.browser, browser, executablePath, profileDirectory, args.url);
+  let command = launchCommand(args.browser, executablePath, profileDirectory, args.url);
   if (browser.engine === "gecko") {
     const launchArgs = ["--profile", profileDirectory, args.url];
     if (args.port !== undefined) {

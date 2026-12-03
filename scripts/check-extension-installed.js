@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -11,8 +10,9 @@ const EXTENSION_ID_ENV = "OPENCODE_BROWSER_EXTENSION_ID";
 const USER_DATA_ENV = "OPENCODE_BROWSER_USER_DATA_DIR";
 const PREFERENCES_ENV = "OPENCODE_BROWSER_PREFERENCES_PATH";
 
-import { BROWSERS, browserUserDataRoot } from "../src/cli/browsers.ts";
+import { BROWSERS, browserUserDataRoot, chromiumProfileDirectories } from "../src/cli/browsers.ts";
 import { firefoxProfiles } from "../src/cli/firefox-profiles.ts";
+import { readJsonIfPresent } from "../src/shared/node-files.ts";
 
 function usage() {
   console.error("Usage: node scripts/check-extension-installed.js [--browser chrome|edge|brave|chromium|firefox|librewolf] [--extension-id <id>] [--json]");
@@ -41,15 +41,6 @@ function scriptConfigPath() {
   return path.join(path.dirname(fileURLToPath(import.meta.url)), CONFIG_FILE);
 }
 
-function readJsonIfPresent(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 function configuredExtensionIds(explicitId) {
   if (explicitId) return [explicitId];
   if (process.env[EXTENSION_ID_ENV]) return [process.env[EXTENSION_ID_ENV]];
@@ -64,25 +55,12 @@ function userDataRoot(browser) {
   return browserUserDataRoot(browser);
 }
 
-function profileDirectories(root) {
-  if (!fs.existsSync(root)) return [];
-  const localState = readJsonIfPresent(path.join(root, "Local State"));
-  const ordered = [];
-  if (typeof localState?.profile?.last_used === "string") ordered.push(localState.profile.last_used);
-  if (Array.isArray(localState?.profile?.last_active_profiles)) ordered.push(...localState.profile.last_active_profiles);
-  ordered.push("Default");
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (entry.isDirectory() && /^Profile \d+$/.test(entry.name)) ordered.push(entry.name);
-  }
-  return [...new Set(ordered)].filter((profile) => fs.existsSync(path.join(root, profile, "Preferences")));
-}
-
 function preferencePaths(root) {
   if (process.env[PREFERENCES_ENV]) return [path.resolve(process.env[PREFERENCES_ENV])];
-  return profileDirectories(root).flatMap((profile) => [
+  return root ? chromiumProfileDirectories(root).flatMap((profile) => [
     path.join(root, profile, "Secure Preferences"),
     path.join(root, profile, "Preferences"),
-  ]);
+  ]) : [];
 }
 
 function extensionMatches(id, extension, expectedIds) {

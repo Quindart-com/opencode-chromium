@@ -24,3 +24,8 @@ export function maskIdentifier(value: unknown): string {
   if (value.length <= 8) return `${value[0]}…`;
   return `${value.slice(0, 4)}…${value.slice(-4)}`;
 }
+
+export function normalizeProfileLabel(label: unknown): string | null {
+  if (label === null || label === undefined) return null;
+  return String(label).replace(/[\r\n\t]+/g, " ").trim().slice(0, 80) || null;
+}

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective date:** October 23, 2026
+**Effective date:** November 30, 2026
 
 Extension updates can open the public release-notes page on GitHub Pages. This can be disabled in the setup guide. Published managed runtimes can download matching releases and dependencies from npm in the background and activate after all browser sessions finish; automatic updates can be disabled under Settings → Updates. These requests disclose normal connection information to the hosting service, but do not include browser content, profile identifiers or decision credentials. Coordination records stay local and contain process identities, opaque session/profile identifiers, activity counts and release versions; they contain no browser content or tool arguments.
 
@@ -22,6 +22,48 @@ to your selected service (OpenRouter or TypeSafe). Screenshots may contain perso
 is off by default; Jev uses images only after an unsure text decision, and ordinary exact matches do not trigger
 decision screenshots. You can turn off cloud assistance or screenshot sharing
 in Settings.
+
+## Shared site reads and task patterns
+
+The standard package has no shared registry configured. A pilot installation
+shows two switches in Settings. Choices apply to the current browser profile
+and configured registry.
+
+- **Contribute task patterns** turns on when you turn on Action Memory, as noted
+  beside that switch, unless you already chose a setting. If Action Memory was
+  already on, it starts off. While Action Memory is recording, it shares the site
+  and either the read category or a coarse usage count for successful agent reads
+  on supported public routes. This helps prioritize and improve shared site reads.
+  Contributions exclude full URLs, resource IDs, package names, page text and
+  credentials. Contribution records expire within about two weeks. Turning it off
+  stops sharing and shared reads immediately. If offline, the native host keeps
+  a signed withdrawal pending and retries at the original registry while the
+  contribution is within its retention window. Removing or changing the
+  registry retires its grants when the host detects the change. Updates preserve
+  opt-outs. Grants from older pilot builds require a fresh choice in Settings.
+- **Shared site reads** (off by default, available while task patterns are on)
+  let agents read public fields on supported sites through the OpenCode Browser
+  registry, hosted on Convex. A read sends the site, operation or requested
+  fields, and public resource parameters such as a story ID. The registry
+  executes verified reads against the provider's public API. Agents can also
+  request a ranked generation job and send a proposal using the operation IDs,
+  fields and aliases offered by the registry. The registry validates the proposal
+  against independent public resources. Supported npm packages in the original
+  pilot are read directly from npm.
+
+For proposals, the registry keeps a private receipt for up to two weeks with
+the submitting browser profile's pseudonymous signing identity, browser family,
+OS family, CPU architecture, extension and runtime versions, submission time,
+and verification result. Shared catalogs omit this information. The local
+runtime saves a pending proposal so it can resume after a disconnect. Disabling
+sharing clears the local queue and stops new submissions. A proposal the
+registry already received can finish verification under the existing receipt.
+
+Each contribution carries the reporting week. The host uses a different
+pseudonymous signing key for each site, grant and week. Shared reads use a
+profile key. Both carry a timestamp, nonce and signature. The registry uses
+these fields to verify and deduplicate requests. Each service you contact
+receives connection information such as your IP address.
 
 ## What the extension does
 
@@ -45,13 +87,30 @@ no analytics. Help and release-note links open GitHub only when you select them.
   talks to a native messaging host installed on your computer over the
   browser's native messaging channel. The native host calls TypeSafe or
   OpenRouter only after you enable a provider with the disclosed context sharing.
-  Requests never silently switch providers. No data is sent to Quindart.
+  Requests never silently switch providers. Browser content is not sent to Quindart.
 - **Local models, local data.** Optional semantic page search downloads a model
   bundle (a standard Hugging Face transformer) to a local cache directory you
   can inspect and delete from the extension popup. Local semantic inference
   happens in the native host. Model downloads contact the model distributor.
-- **No accounts, no telemetry.** The extension has no accounts, does not use
-  analytics, and does not phone home. Provider accounts and their data-handling
+- **Local diagnostics.** Version 3.0.0 keeps diagnostics on your machine by default.
+  The diagnostics preference starts on. A separately configured build can send bounded, aggregated
+  tool outcomes, allowlisted error codes, coarse timing, retry/recovery categories,
+  release, browser family/major version and OS family through a Quindart endpoint
+  to Google Analytics 4 when the release has a configured collector endpoint.
+  Disable this in **Settings → Anonymous diagnostics** at any time. This applies to
+  existing installations as well as new ones. Firefox also respects its optional
+  technical-data permission. No browsing content, URLs/domains, profile identifiers,
+  credentials, raw error text, stacks or persistent analytics identifiers are sent.
+  Counters stay in memory until sent or discarded; disabling clears pending counters.
+  A local running marker can report a possible crash, forced termination, or shutdown
+  as an unclean exit on the next start. Each batch uses a fresh random analytics client
+  ID. The standalone collector excludes source IPs and browser user-agent strings from forwarded
+  diagnostics and denies advertising consent. A Zaraz deployment controls forwarding and
+  consent in the Cloudflare zone. Network services receive normal
+  connection metadata. Diagnostics are used only to measure and improve reliability.
+  See [diagnostics](telemetry.md) for the fields, exclusions, environment opt-out and
+  delivery limits.
+- **No extension account.** Provider accounts and their data-handling
   policies apply separately when you enable cloud assistance. Keys can be supplied
   in Settings or the native host environment. Saved keys stay in private native-host
   state (DPAPI encrypted on Windows; owner-only files on macOS/Linux), never extension
@@ -60,8 +119,9 @@ no analytics. Help and release-note links open GitHub only when you select them.
 - **No device identification.** The plugin, extension, and native host never
   read machine IDs, hostnames, usernames, MAC addresses, hardware serials, or
   install IDs, and never compute device fingerprints. The only persistent
-  identifier is a random per-profile UUID generated locally for routing
-  requests to the browser profile you selected. Profile IDs and labels can
+  identifiers are a random per-profile UUID generated locally for routing
+  requests to the browser profile you selected and, when the shared site
+  features above are in use, their random registry keys. Profile IDs and labels can
   appear in agent tool responses or copied profile selectors; your connected
   agent or harness handles those responses under its own data policy. The
   routing ID is not used as a device fingerprint or silently sent to a decision
@@ -86,7 +146,7 @@ no analytics. Help and release-note links open GitHub only when you select them.
 
 The opt-in **Action Memory** feature (off by default) stores a structured,
 vector-searchable record of agent browser actions in a local SQLite database.
-By design it contains **no personal content**: no URLs, window titles, typed
+By design it contains **no page content**: no URLs, window titles, typed
 text, form values, keystrokes, clipboard contents, screenshots, file paths, or
 accessibility trees — only action names, hostnames, bounded element labels
 (≤ 64 characters, passed through a privacy normalizer that strips email
@@ -95,12 +155,22 @@ filesystem paths), outcomes, and timestamps. Steps that need a value or URL at
 replay time are stored as flags only; the value always comes from the live
 agent request and is never persisted. Search queries are embedded for the
 lookup and never stored; searchable chain text is generated purely from the
-privacy-safe structured fields. There is no encryption because there is
-nothing personal to protect: the record is a what/where/result log, not a
-transcript. Delete (`memory delete --yes`) permanently removes the
+privacy-safe structured fields. The database is not encrypted; the record is
+a what/where/result log, not a transcript. Delete (`memory delete --yes`) permanently removes the
 database. Confirmed actions are never auto-purged; stale failed lessons are
 cleaned up automatically per the quota and purge settings shown in the Action
 Memory dashboard (extension popup → Action Memory).
+
+## GitHub star button
+
+When you open the connected extension's Home view, the local native host uses
+your signed-in GitHub CLI to ask GitHub whether that account has starred this
+public repository. If GitHub confirms it has not, the popup offers a star button.
+Pressing it asks GitHub to add the star and checks the result. GitHub controls
+the visibility of your stars. Your GitHub credentials stay with the CLI. The
+popup can remember the account in browser session storage to show the confirmation
+when you return within 15 minutes. This feature sends no browsing history
+and its results are excluded from plugin diagnostics.
 
 ## Permissions and why they exist
 
@@ -127,8 +197,8 @@ extension at any time.
 
 ## Children
 
-This extension is not directed to children, and it does not collect information
-from anyone.
+This extension is not directed to children. Anonymous technical diagnostics are
+described above; it does not intentionally collect children's personal information.
 
 ## Changes
 

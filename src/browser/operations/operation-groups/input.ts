@@ -14,7 +14,7 @@ export { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
 const tool = Object.assign(defineBrowserOperation, { schema: z });
 export function createInputOperations(dependencies: Dependencies) {
   const views = new Map<string, NativeView>();
-  const { sessionKey, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, stringify, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
+  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, stringify, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
   return {
       browser_move: tool({
         description: "Move the visible OpenCode cursor overlay in a Chromium tab.",
@@ -41,7 +41,7 @@ export function createInputOperations(dependencies: Dependencies) {
         },
         async execute(args, context) {
           await pointCursor(context, args.tabId, args, "click");
-          const { inputRoute } = await clickPoint(context, args.tabId, args.x, args.y, args.button);
+          const { inputRoute } = await clickPoint(context, args.tabId, args.x, args.y, { button: args.button });
           return stringify({ clicked: true, tabId: args.tabId, x: args.x, y: args.y, inputRoute });
         },
       }),
@@ -222,7 +222,7 @@ export function createInputOperations(dependencies: Dependencies) {
           await cdp(context, args.tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: args.ref }).catch(() => null);
           const quads = await cdp(context, args.tabId, "DOM.getContentQuads", { backendNodeId: args.ref }).then((result: { quads?: number[][] }) => result.quads ?? [], () => [] as number[][]);
           const quad = quads.find((points: number[]) => points.length >= 8 && Math.abs((points[4]! - points[0]!) * (points[5]! - points[1]!)) > 1);
-          if (!quad) throw Object.assign(new Error(`[${args.ref}] is no longer on the page or has no size; read the page again.`), { code: "STALE_TARGET", retryable: false });
+          if (!quad) throw Object.assign(new Error(`[${args.ref}] is no longer on the page or has no size; read the page again.`), { code: "STALE_TARGET", executionState: "not_started", uncertain: false, retryable: false });
           const xs = [quad[0]!, quad[2]!, quad[4]!, quad[6]!], ys = [quad[1]!, quad[3]!, quad[5]!, quad[7]!];
           // Wide fields are clicked near their start, like the read view's own points.
           const left = Math.min(...xs), right = Math.max(...xs);
@@ -241,7 +241,7 @@ export function createInputOperations(dependencies: Dependencies) {
           mode: tool.schema.enum(["replace", "append", "focus"]).default("replace"),
         },
         async execute(args, context) {
-          const { inputRoute } = await clickPoint(context, args.tabId, args.x, args.y);
+          const { inputRoute } = await clickPoint(context, args.tabId, args.x, args.y, { focusTextControl: true });
           if (args.mode === "focus") return { focused: true, inputRoute };
           const before = await runtimeEvaluate(context, args.tabId, focusedEditableSnapshotExpression());
           // Replacing starts from a full selection (the selectAll editing command, on every platform).
@@ -258,23 +258,31 @@ export function createInputOperations(dependencies: Dependencies) {
         args: {
           tabId: tool.schema.number().int().positive(),
           query: tool.schema.string().optional(),
-          scope: tool.schema.enum(["viewport", "page"]).default("viewport"),
+          countMatches: tool.schema.boolean().optional(),
+          scope: tool.schema.enum(["viewport", "page", "target"]).default("viewport"),
           maxChars: tool.schema.number().int().positive().default(3000),
           delta: tool.schema.boolean().default(false),
         },
         async execute(args, context) {
-          const key = `${sessionKey(context)}:${args.tabId}`;
+          const profileId = await resolveSessionProfileId(context);
+          const target = { ...context, profileId };
+          const key = JSON.stringify([sessionKey(context), profileId, args.tabId]);
           const [snapshot, metrics] = await Promise.all([
-            cdp(context, args.tabId, "DOMSnapshot.captureSnapshot", { computedStyles: VIEW_STYLES, includeDOMRects: false }),
-            cdp(context, args.tabId, "Page.getLayoutMetrics", {}),
+            cdp(target, args.tabId, "DOMSnapshot.captureSnapshot", { computedStyles: VIEW_STYLES, includeDOMRects: false }),
+            cdp(target, args.tabId, "Page.getLayoutMetrics", {}),
           ]);
-          const visual = metrics.cssVisualViewport ?? metrics.cssLayoutViewport;
+          const visual = metrics.cssVisualViewport;
+          const viewport = visual?.clientWidth > 0 && visual.clientHeight > 0 ? visual : metrics.cssLayoutViewport ?? visual;
+          if (args.scope === "viewport" && (viewport?.clientWidth === 0 || viewport?.clientHeight === 0)) {
+            views.delete(key);
+            throw Object.assign(new Error("This tab has no rendered viewport."), { code: "VIEWPORT_UNAVAILABLE", retryable: false });
+          }
           const scale = layoutScale((snapshot as unknown as Snapshot).documents[0], metrics.cssContentSize);
-          const view = projectSnapshot(snapshot as unknown as Snapshot, { x: visual?.pageX ?? 0, y: visual?.pageY ?? 0, width: visual?.clientWidth ?? 1280, height: visual?.clientHeight ?? 800, scale }, args);
+          const view = projectSnapshot(snapshot as unknown as Snapshot, { x: viewport?.pageX ?? 0, y: viewport?.pageY ?? 0, width: viewport?.clientWidth ?? 1280, height: viewport?.clientHeight ?? 800, scale }, args);
           const comparable = !args.query && args.scope === "viewport";
           const delta = args.delta && comparable ? renderDelta(views.get(key), view) : null;
           if (comparable) { views.delete(key); views.set(key, view); if (views.size > 64) views.delete(views.keys().next().value!); }
-          return { url: view.url, title: view.title, view: delta ?? renderView(view), ...(delta ? { delta: true } : {}) };
+          return { url: view.url, title: view.title, ...(args.countMatches && view.matched !== undefined ? { matched: view.matched } : {}), view: delta ?? renderView(view), ...(delta ? { delta: true } : {}) };
         },
       }),
   };

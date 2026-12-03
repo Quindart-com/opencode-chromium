@@ -1,6 +1,6 @@
 {
   "name": "opencode-chromium",
-  "version": "2.0.5",
+  "version": "3.0.0",
   "runtimeControllerProtocol": 2,
   "toolContractVersion": 2,
   "browserContractVersion": 1,
@@ -8,6 +8,7 @@
     1
   ],
   "description": "Provider-neutral Chromium and Firefox browser automation for MCP, OpenCode V2, Codex, and direct JavaScript agents.",
+  "telemetry": { "collectorUrl": null, "transport": "zaraz" },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -113,7 +114,7 @@
     "test:tarball": "bun scripts/test-tarball.js",
     "pack": "bun scripts/pack.js",
     "schema:report": "bun scripts/schema-report.js",
-    "schema:budget": "bun scripts/schema-budget.js",
+    "schema:budget": "bun run check:schemas",
     "client:report": "bun scripts/local-client-report.js",
     "adapter:report": "bun scripts/parity-report.js",
     "extension:prepare": "wxt prepare",
@@ -143,7 +144,7 @@
     "verify:popup": "node scripts/verify-popup.js",
     "verify:uploads": "node scripts/verify-uploads.js",
     "verify:cursor": "node scripts/verify-cursor.js",
-    "lint": "eslint src native-host/src extension-src",
+    "lint": "eslint src native-host/src extension-src benchmarks/reading",
     "check:unused": "knip --no-progress --include files,dependencies",
     "benchmark:decisions": "bun scripts/benchmark-decision-pipeline.ts",
     "benchmark:flow": "bun scripts/benchmark-agent-flow.js",
@@ -152,7 +153,6 @@
     "benchmark:decisions:capped": "bun scripts/benchmark-decision-capped.ts",
     "benchmark:lexical": "bun scripts/benchmark-lexical.ts",
     "benchmark:accuracy": "bun scripts/benchmark-accuracy.ts",
-    "benchmark:chart": "bun scripts/benchmark-chart.ts",
     "version": "node scripts/sync-release-metadata.mjs",
     "check:metadata": "node scripts/sync-release-metadata.mjs --check"
   },
@@ -161,15 +161,14 @@
     "@jridgewell/trace-mapping": "^0.3.31",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
-    "@opencode-ai/plugin": "1.19.5",
-    "effect": "4.1.4",
+    "effect": "4.1.7",
     "jsonc-parser": "^3.3.1",
     "pngjs": "7.0.0",
     "smol-toml": "^1.9.0",
     "ws": "^8.22.0",
     "yaml": "^2.9.0",
     "zod": "4.6.7",
-    "devtools-protocol": "0.0.1743766",
+    "devtools-protocol": "0.0.1756183",
     "webdriver-bidi-protocol": "1.0.2"
   },
   "devDependencies": {
@@ -182,7 +181,7 @@
     "@wxt-dev/module-react": "1.2.2",
     "eslint": "^10.11.0",
     "knip": "^6.38.0",
-    "playwright": "1.65.0",
+    "playwright": "1.65.1",
     "publish-browser-extension": "6.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

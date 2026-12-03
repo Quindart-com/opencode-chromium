@@ -94,6 +94,18 @@ test("changing visible values cannot settle using an old mutation timestamp", as
   assert.equal(result.settled, false);
 });
 
+test("document quiet preserves the frame selected by a prior result without looking up its removed ref", async t => {
+  const runtime = fixture(t);
+  runtime.invoke = async name => {
+    assert.equal(name, "browser_dom_quiet");
+    assert.equal(runtime.operationScope.getStore()?.frameId, "child");
+    return { documentId: "child-doc", revision: 1, lastMutationAgeMs: 1000 };
+  };
+  const prior = new Map([["choice", { results: [{ ref: 7, node_id: "node:child:document:1" }] }]]);
+  const result = await runtime.settleStep({ action: "click", target: { fromStep: "choice" } }, 1, prior, runtime.getSession("frame"));
+  assert.equal(result.settled, true);
+});
+
 test("partially filled forms remain uncertain and cannot be automatically retried", async t => {
   const runtime = fixture(t); let calls = 0;
   runtime.invoke = async () => {

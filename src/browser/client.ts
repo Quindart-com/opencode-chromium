@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { BrowserRuntimeError } from "../core/errors.ts";
-import { ProfileSelectionError,type BrowserProfile } from "../core/profiles.ts";
+import { implicitBrowserProfile,ProfileSelectionError,publicProfile,type BrowserProfile } from "../core/profiles.ts";
 import { PLUGIN_VERSION } from "../core/versions.ts";
 import { defaultIpcPath } from "../shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../shared/node-framing.ts";
 import { normalizeProfileRegistration,profileRegistryDir,readProfileRegistrations,type ProfileRegistration } from "../shared/profile-registry.ts";
 import { isRecord,record } from "../shared/values.ts";
 import { browserClientIdentity,stopBrowserClientPresence } from "./client-identity.ts";
+import { LADYBIRD_LABEL,LADYBIRD_PROFILE,readLadybirdConfig } from "./ladybird/config.ts";
 import { reconciledTab,runRecoveryDoctor,sessionTabs,transportFailure } from "./recovery.ts";
 
 const DEFAULT_TIMEOUT_MS = 20000;
@@ -17,7 +18,11 @@ const PROFILE_CACHE_TTL_MS = 750;
 
 const browserClients = new Map<string, BrowserHostClient>();
 const profileCache = new Map<string, { at: number; profiles: ConnectedProfile[] }>();
-interface ConnectedProfile extends ProfileRegistration { host: { connected: boolean; ipcClients: number | null; startedAt: string | null; lastExtensionMessageAt: string | null } }
+interface ConnectedProfile extends Omit<ProfileRegistration, "ipcPath"> {
+  ipcPath: string | null;
+  experimental?: true;
+  host: { connected: boolean; ipcClients: number | null; startedAt: string | null; lastExtensionMessageAt: string | null };
+}
 interface ProfileOptions { timeoutMs?: number; includeInternal?: boolean; fresh?: boolean }
 interface RequestOptions extends ProfileOptions { profileId?: string | null; ipcPath?: string; recover?: boolean }
 interface Pending { method: string; resolve(value: unknown): void; reject(error: unknown): void; timeout: ReturnType<typeof setTimeout> }
@@ -207,17 +212,10 @@ function profileIdFromParams(params: Record<string, unknown> = {}) {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
-function publicProfile(profile: ProfileRegistration) {
+function publicHostProfile(profile: ConnectedProfile) {
   return {
-    profileId: profile.profileId,
-    profileLabel: profile.profileLabel ?? null,
-    profileFingerprint: profile.profileFingerprint ?? profile.profileId,
-    connectionId: profile.connectionId ?? null,
-    connectionGeneration: profile.connectionGeneration ?? null,
-    browserName: profile.browserName ?? null,
-    browserVersion: profile.browserVersion ?? null,
+    ...publicProfile(profile),
     extensionId: profile.extensionId ?? null,
-    extensionVersion: profile.extensionVersion ?? null,
     hostPid: profile.hostPid ?? null,
     startedAt: profile.startedAt ?? null,
     lastSeenAt: profile.lastSeenAt ?? null,
@@ -230,8 +228,8 @@ export function chooseBrowserProfile<T extends BrowserProfile>(profiles: T[], pr
     if (!profile) throw new ProfileSelectionError("PROFILE_DISCONNECTED", "Browser profile is not connected: " + profileId);
     return profile;
   }
-  const first = profiles[0];
-  if (profiles.length === 1 && first) return first;
+  const single = implicitBrowserProfile(profiles);
+  if (single) return single;
   if (!profiles.length) throw new ProfileSelectionError("NO_BROWSER_PROFILE", "No browser profiles are connected. Open a browser profile with the extension installed, then retry.");
   const labels = new Map<string, T[]>();
   for (const profile of profiles) { const label = profile.profileLabel?.toLocaleLowerCase(); if (label) labels.set(label, [...(labels.get(label) ?? []), profile]); }
@@ -259,13 +257,13 @@ async function statusForRegistration(registration: ProfileRegistration, timeoutM
 }
 
 export function listBrowserProfiles(options: ProfileOptions & { includeInternal: true }): Promise<ConnectedProfile[]>;
-export function listBrowserProfiles(options?: ProfileOptions): Promise<ReturnType<typeof publicProfile>[]>;
+export function listBrowserProfiles(options?: ProfileOptions): Promise<ReturnType<typeof publicHostProfile>[]>;
 export async function listBrowserProfiles(options: ProfileOptions = {}) {
   const timeoutMs = options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : PROFILE_STATUS_TIMEOUT_MS;
   const includeInternal = options.includeInternal === true;
   const cacheKey = profileRegistryDir();
   const cached = profileCache.get(cacheKey);
-  let profiles;
+  let profiles: ConnectedProfile[];
 
   if (options.fresh !== true && cached && Date.now() - cached.at < PROFILE_CACHE_TTL_MS) {
     profiles = cached.profiles;
@@ -286,6 +284,16 @@ export async function listBrowserProfiles(options: ProfileOptions = {}) {
       if (result?.status === "fulfilled") profiles.push(result.value);
       // A busy live host can miss a probe; only the owner removes its registration.
     }
+    const ladybird = readLadybirdConfig();
+    if (ladybird) {
+      const profile = normalizeProfileRegistration({
+        profileId: LADYBIRD_PROFILE, profileLabel: ladybird.profileLabel ?? LADYBIRD_LABEL, browserName: "Ladybird", ipcPath: "managed",
+      });
+      if (profile) profiles.push({
+        ...profile, ipcPath: null, experimental: true,
+        host: { connected: true, ipcClients: null, startedAt: null, lastExtensionMessageAt: null },
+      });
+    }
     if (registrations.length && !profiles.length) {
       const failures = settled.filter(result => result.status === "rejected").map(result => result.reason as unknown);
       const denied = failures.some(error => ["EPERM", "EACCES"].includes(String(record(error).code)));
@@ -298,7 +306,7 @@ export async function listBrowserProfiles(options: ProfileOptions = {}) {
     profiles.sort((first, second) => String(first.profileLabel ?? first.profileId).localeCompare(String(second.profileLabel ?? second.profileId)));
     profileCache.set(cacheKey, { at: Date.now(), profiles });
   }
-  return includeInternal ? profiles : profiles.map(publicProfile);
+  return includeInternal ? profiles : profiles.map(publicHostProfile);
 }
 
 export async function resolveBrowserProfile(profileId: string | null = null, options: ProfileOptions = {}) {
@@ -330,8 +338,15 @@ export async function browserRequest(method: string, params: Record<string, unkn
   }
 
   const profile = options.ipcPath ? null : await resolveBrowserProfile(requestedProfileId, options);
+  if (profile?.experimental && profile.profileId === LADYBIRD_PROFILE) {
+    if (method === "host.status") return { connected: true, profile: publicHostProfile(profile) };
+    throw new BrowserRuntimeError("Ladybird (Experimental) has no browser extension host for " + method + ".", { code: "UNSUPPORTED_CAPABILITY" });
+  }
   const ipcPath = options.ipcPath ?? profile?.ipcPath;
   if (!ipcPath) throw new Error("Browser profile has no native host connection");
+  if (profile && options.profileId && params.profile_id === options.profileId && profile.profileId !== options.profileId) {
+    throw new ProfileSelectionError("PROFILE_DISCONNECTED", "The selected browser profile is no longer available.");
+  }
   const client = pooledBrowserClient(ipcPath, options);
   const creationRequestId = method === "createTab" ? randomUUID() : undefined;
   let before: Record<string, unknown>[] | null = null;

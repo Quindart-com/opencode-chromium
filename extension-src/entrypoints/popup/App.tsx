@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { t } from "../../i18n";
 import { sendMessage, type NativeStatus, type Profile } from "./api";
 import ConnectionView from "./ConnectionView";
 import DecisionOverview from "./DecisionOverview";
 import HarnessConnections from "./HarnessConnections";
-import HomeStatus from "./HomeStatus";
+import HomeStatus, { CapabilityDetail } from "./HomeStatus";
+import { routeTitles, type PopupRoute } from "./navigation";
+import RuntimeSetup from "./RuntimeSetup";
 import Icon from "./Icon";
 import MemoryView from "./MemoryView";
 import ProfileMenu from "./ProfileMenu";
-import SettingsView, { type SettingsSection } from "./SettingsView";
-import VersionNotice from "./VersionNotice";
+import { FooterInvitation } from "./RepositoryStar";
+import SettingsView from "./SettingsView";
+import { VersionNotice } from "./RuntimeUpdates";
 
 function useNativeStatus(): NativeStatus {
   const [status, setStatus] = useState<NativeStatus>({ state: "unknown" });
@@ -64,48 +67,87 @@ function useNativeStatus(): NativeStatus {
   return status;
 }
 
+type Location = { route: PopupRoute; opener: string; scroll: number };
+
 export default function App(): React.JSX.Element {
-  const [view, setView] = useState<"home" | "settings" | "activity" | "profile">("home");
-  const [section, setSection] = useState<SettingsSection | null>(null);
+  const [history, setHistory] = useState<Location[]>([{ route: "home", opener: "", scroll: 0 }]);
+  const route = history[history.length - 1]!.route;
   const [profile, setProfile] = useState<Profile | null>(null);
   const profileRevision = useRef(0);
-  const [statisticsExpanded, setStatisticsExpanded] = useState(false);
   const status = useNativeStatus();
-  const heading = useRef<HTMLHeadingElement>(null), settingsButton = useRef<HTMLButtonElement>(null), activityButton = useRef<HTMLButtonElement>(null);
+  const connected = status.state === "connected";
+  const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const restore = useRef<Location | null>(null);
+  const previous = useRef(route);
   useEffect(() => {
     let active = true;
     const revision = ++profileRevision.current;
-    void sendMessage<{ profile?: Profile }>({ type: "GET_PROFILE" }).then(r => { if (active && revision === profileRevision.current && r.profile) setProfile(r.profile); }).catch(() => {});
+    void sendMessage<{ profile?: Profile }>({ type: "GET_PROFILE" }).then(response => {
+      if (active && revision === profileRevision.current && response.profile) setProfile(response.profile);
+    }).catch(() => {});
     return () => { active = false; };
-  }, [status.state, view]);
-  useEffect(() => { scroller.current?.scrollTo(0, 0); if (view !== "home") heading.current?.focus({ preventScroll: true }); else setStatisticsExpanded(false); }, [view, section]);
-  function back() {
-    if (section) { setSection(null); return; }
-    const previous = view; setView("home");
-    requestAnimationFrame(() => (previous === "settings" ? settingsButton.current : previous === "activity" ? activityButton.current : document.querySelector<HTMLButtonElement>(".profile-trigger"))?.focus());
+  }, [status.state, route]);
+  useLayoutEffect(() => {
+    if (previous.current === route) return;
+    previous.current = route;
+    const back = restore.current;
+    restore.current = null;
+    scroller.current?.scrollTo(0, back?.scroll ?? 0);
+    const target = back?.opener && document.getElementById(back.opener);
+    (target || heading.current)?.focus({ preventScroll: true });
+  }, [route]);
+  function navigate(next: PopupRoute) {
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement ? active.id : "";
+    const scroll = scroller.current?.scrollTop ?? 0;
+    setHistory(current => [...current, { route: next, opener, scroll }]);
   }
-  return <main className={`compact-popup popup-${view}`}>
-    {view === "home" ? <header id="app-header">
+  function back() {
+    if (history.length < 2) return;
+    restore.current = history[history.length - 1]!;
+    setHistory(current => current.slice(0, -1));
+  }
+  const parentRoute = history.at(-2)?.route;
+  const parentLabel = !parentRoute || parentRoute === "home" ? "OpenCode Browser" : t(routeTitles[parentRoute]);
+  const profileLabel = [profile?.profileLabel, t("thisBrowserShort")].filter(Boolean).join(" · ");
+  const activity = <MemoryView key="memory" view={route === "statistics" ? "statistics" : "overview"} available={connected} onDetails={() => navigate("statistics")} onRetry={() => navigate("connection")} />;
+  const decisions = <DecisionOverview key="decisions" expanded={route === "statistics"} available={connected} />;
+  const setupGuide = <a id="footer-setup-guide" href={browser.runtime.getURL("/welcome.html")} target="_blank" rel="noopener">{t("setupGuide")}</a>;
+  return <main className={`compact-popup popup-${route}`} onKeyDown={event => {
+    if (event.key === "Escape" && !event.defaultPrevented && history.length > 1) { event.preventDefault(); back(); }
+  }}>
+    {route === "home" ? <header id="app-header">
       <img id="app-logo" src="/images/popup/logo.png" width="30" height="30" alt="" />
-      <div id="app-identity"><h1>OpenCode Browser</h1><p id="app-subtitle">{t("browserAgent")}</p></div>
-      <button ref={settingsButton} id="open-settings" className="icon-button" type="button" aria-label={t("settings")} onClick={() => setView("settings")}><Icon name="settings" size={16} /></button>
-    </header> : <header className="subpage-header"><button className="back-button" type="button" aria-label={t(section ? "backToSettings" : "backToHome")} onClick={back}><Icon name="arrow-left" size={16} /></button><div><h1 ref={heading} tabIndex={-1}>{t(view === "settings" ? "settings" : view === "activity" ? "activityMemory" : "browserProfile")}</h1><p>{profile?.profileLabel ? `${profile.profileLabel} · ` : ""}{t("thisBrowserShort")}</p></div></header>}
+      <div id="app-identity"><h1 ref={heading} tabIndex={-1}>OpenCode Browser</h1>
+        <button className="profile-trigger" id="open-profiles" title={profileLabel} type="button" disabled={!connected} onClick={() => navigate("profiles")}><span>{profileLabel}</span><Icon name="chevron-down" size={12} /></button>
+      </div>
+      <button id="open-settings" className="icon-button" type="button" aria-label={t("settings")} onClick={() => navigate("settings")}><Icon name="settings" size={16} /></button>
+    </header> : <header className="subpage-header">
+      <button className="back-button" type="button" aria-label={t("returnToView", parentLabel)} onClick={back}><Icon name="arrow-left" size={16} /></button>
+      <div><h1 ref={heading} tabIndex={-1}>{t(routeTitles[route])}</h1><p>{profileLabel}</p></div>
+    </header>}
     <div className="popup-scroll" ref={scroller}>
-      {view === "home" && <div className="home-stack">
-        <ProfileMenu profile={profile} connected={status.state === "connected"} onRename={() => setView("profile")} />
-        <HarnessConnections status={status} />
-        <HomeStatus status={status} />
-        <MemoryView view="summary" available={status.state === "connected"} onView={() => setView("activity")} viewButtonRef={activityButton} />
+      {route === "home" && <div className="home-stack">
+        <HarnessConnections status={status} home onNavigate={navigate} />
+        <HomeStatus status={status} onNavigate={navigate} />
+        <MemoryView view="summary" available={connected} onView={() => navigate("activity")} />
       </div>}
-      {view === "settings" && <><SettingsView status={status} section={section} onSection={setSection} />{(!section || section === "updates") && <VersionNotice status={status} showSnoozed />}</>}
-      {view === "activity" && <><DecisionOverview expanded={statisticsExpanded} available={status.state === "connected"} /><MemoryView available={status.state === "connected"} onDetails={setStatisticsExpanded} onRetry={() => { setView("settings"); setSection("connection"); }} /></>}
-      {view === "profile" && <ConnectionView status={status} view="profiles" onProfileSaved={value => { profileRevision.current++; setProfile(value); }} />}
+      {route === "profiles" && <ProfileMenu profile={profile} connected={connected} onRename={() => navigate("profile")} />}
+      {(route === "profile" || route === "profileDetails") && <ConnectionView status={status} view="profiles" route={route} onNavigate={navigate} onProfileSaved={value => { profileRevision.current++; setProfile(value); }} />}
+      {(route === "activity" || route === "statistics") && (route === "activity" ? [decisions, activity] : [activity, decisions])}
+      {route === "connections" && <HarnessConnections status={status} onNavigate={navigate} />}
+      {route === "setup" && <><RuntimeSetup /><a className="setup-guide-link" href={browser.runtime.getURL("/welcome.html")} target="_blank" rel="noopener">{t("openSetupGuide")}</a></>}
+      {["find", "fill", "capture", "tools"].includes(route) && <CapabilityDetail route={route} status={status} onNavigate={navigate} />}
+      {["settings", "uploads", "assistance", "maintenance", "decision", "models", "storage", "updates", "connection", "advancedDecision", "advancedModels", "deepModels", "developer"].includes(route) &&
+        <SettingsView route={route} profileLabel={profile?.profileLabel} status={status} onNavigate={navigate} />}
+      {route === "updates" && <VersionNotice status={status} />}
     </div>
     <div id="popup-feedback" />
-    {(view === "home" || view === "settings" && !section) && <footer id="app-footer">
-      {view === "home" ? <a href={browser.runtime.getURL("/welcome.html")} target="_blank" rel="noopener">{t("setupGuide")}</a> : <span>v{browser.runtime.getManifest().version}</span>}
-      {view === "home" ? <span id="app-version">v{browser.runtime.getManifest().version_name ?? browser.runtime.getManifest().version}</span> : <a id="repo-link" href="https://github.com/Quindart-com/opencode-chromium" target="_blank" rel="noopener">{t("sourceGithub")}</a>}
-    </footer>}
+    <footer id="app-footer">
+      {route === "home" && connected ? <FooterInvitation>{setupGuide}</FooterInvitation>
+        : route === "connections" ? setupGuide : <a id="repo-link" href="https://github.com/Quindart-com/opencode-chromium" target="_blank" rel="noopener">{t("sourceGithub")}</a>}
+      <span id="app-version">v{browser.runtime.getManifest().version_name ?? browser.runtime.getManifest().version}</span>
+    </footer>
   </main>;
 }

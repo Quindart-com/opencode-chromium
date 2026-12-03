@@ -78,3 +78,16 @@ bun run check:release
 After the version bump reaches `master`, GitHub Actions publishes npm with Trusted Publishing, submits both browser extensions, and creates the matching `v<version>` GitHub release from the versioned release notes. npm/GitHub release creation does not wait for store review. Store submission workflows report their own result, preserve verified artifacts and can be retried without republishing npm. Do not create the root package tag manually.
 
 Before merging a release, run the Chrome and Firefox workflows on the PR branch with `dry_run: true`. Chrome validates credentials, package and current store readiness without uploading; Firefox validates the source archive and authenticates a read-only AMO query. Offline source-archive checks can still use `bun run firefox:submit -- --dry-run` without credentials.
+
+For a manual submission retry, use the release revision and provide the matching browser ZIP's SHA-256 from the npm publish job summary. The store workflow checks that digest before submission.
+
+On a dedicated installed test profile, keep the current store extension installed while upgrading the managed runtime from the scanned tarball. Run the installed-profile verifier once for Chromium and once for Firefox. Pass the browser name shown by Profiles and its ID if multiple registrations match. The verifier checks the installed package, active worker, OpenCode v2 connection, two fresh MCP sessions and independently recorded effects on loopback fixture tabs. Its JSON output omits profile IDs, tab URLs and session contents.
+
+```sh
+node scripts/verify-installed-profile.mjs --runtime "$TEST_RUNTIME" --tarball "$TARBALL" --browser Chromium
+node scripts/verify-installed-profile.mjs --runtime "$TEST_RUNTIME" --tarball "$TARBALL" --browser Firefox
+```
+
+For a rollback rehearsal, append `--rollback-to 2.0.5` (or the version recorded as the fallback). This **changes the selected runtime** while the second session owns its test tab. The verifier finishes the pending action, checks a third connection against the fallback and verifies that automatic reactivation stays suppressed. Use separate test runtimes per browser or upgrade the dedicated runtime again between rehearsals. Close the returned fixture tabs after review. Use `--opencode PATH` when the OpenCode v2 executable is outside PATH.
+
+When running against the 2.0.5 store extension, add `--expect-legacy-claim-denial`. This case verifies that an existing-tab claim returns `TAB_CLAIM_EXTENSION_UPDATE_REQUIRED` and continues the action test in an agent-owned tab. Run again with the updated extension and omit the flag to verify successful approval.

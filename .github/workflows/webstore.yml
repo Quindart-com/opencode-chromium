@@ -3,6 +3,10 @@ name: Chrome Web Store release
 on:
   workflow_call:
     inputs:
+      archive_sha256:
+        description: "SHA-256 of the tested release extension"
+        type: string
+        required: true
       dry_run:
         description: "Validate the package without publishing it"
         required: false
@@ -10,6 +14,9 @@ on:
         type: boolean
   workflow_dispatch:
     inputs:
+      archive_sha256:
+        description: "SHA-256 from the tested npm release. Required to submit."
+        type: string
       dry_run:
         description: "Validate credentials and package without publishing to the store"
         required: true
@@ -30,6 +37,10 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -55,6 +66,17 @@ jobs:
         env:
           CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
         run: bun run check:webstore
+      - name: Scan Chrome archive
+        run: python3 scripts/check-public-artifacts.py dist-extension/*-chrome.zip
+
+      - name: Match the extension from the tested npm build
+        if: ${{ !inputs.dry_run || inputs.archive_sha256 != '' }}
+        env:
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+        run: |
+          [[ "$ARCHIVE_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Supply the tested Chrome archive SHA-256."; exit 1; }
+          archive="dist-extension/opencode-chromium-$(node -p 'require("./package.json").version')-chrome.zip"
+          echo "$ARCHIVE_SHA256  $archive" | sha256sum --check --strict
 
       - name: Preserve the verified extension for review and retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

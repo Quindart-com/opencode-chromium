@@ -1,52 +1,145 @@
-import { useEffect,useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { browser } from "wxt/browser";
-import { setDocumentLanguage } from "../../i18n";
-import { formatBytes,sendMessage } from "../popup/api";
-import "../popup/popup.css";
+import { setDocumentLanguage, t } from "../../i18n";
+import type { UploadFile } from "../background/types";
+import "./upload.css";
 
-type UploadRequest = { destination: string; files: Array<{ name: string; path: string; size: number; preview?: string }> };
+type UploadReview = { destination: string; files: UploadFile[]; expiresAt: number };
+type Reply<T> = { result?: T; error?: string; code?: string };
+type Phase = "loading" | "ready" | "saving" | "failed" | "expired" | "done";
+const token = new URLSearchParams(location.search).get("token");
+
+function fileSize(bytes: number) {
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte"];
+  let unit = 0, value = bytes;
+  while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
+  return new Intl.NumberFormat(document.documentElement.lang, {
+    style: "unit", unit: units[unit], unitDisplay: unit === 0 ? "long" : "short", maximumFractionDigits: 1,
+  }).format(value);
+}
+
+function Attachment({ file }: { file: UploadFile }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const preview = !imageFailed && file.preview && /^data:image\/(?:png|jpeg|webp);base64,/i.test(file.preview);
+  return <li className={preview ? "attachment has-preview" : "attachment"}>
+    {preview && <img className="thumbnail" src={file.preview} alt={t("uploadPreview", file.name)} onError={() => setImageFailed(true)} />}
+    <div className="attachment-info">
+      <strong><bdi>{file.name}</bdi></strong>
+      <span className="size">{fileSize(file.size)}</span>
+      <details><summary>{t("uploadFileLocation")}</summary><p><bdi>{file.path}</bdi></p></details>
+    </div>
+  </li>;
+}
+
 function ConfirmUpload() {
-  const token = new URL(location.href).searchParams.get("token");
-  const [request, setRequest] = useState<UploadRequest | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [request, setRequest] = useState<UploadReview | null>(null);
+  const [phase, setPhase] = useState<Phase>(token ? "loading" : "expired");
+  const deciding = useRef(false);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
-    sendMessage<{ result?: UploadRequest; error?: string }>({ type: "GET_UPLOAD_REQUEST", token }).then(reply => {
-      if (!reply.result || reply.error) throw new Error(reply.error ?? browser.i18n.getMessage("uploadExpired"));
-      setRequest(reply.result);
-    }).catch(reason => setError(String(reason.message ?? reason)));
-  }, [token]);
+    if (!token) return;
+    let active = true;
+    async function load() {
+      try {
+        const reply: Reply<UploadReview> = await browser.runtime.sendMessage({ type: "GET_UPLOAD_REQUEST", token });
+        if (!active) return;
+        const review = reply?.result;
+        if (reply?.error || !review?.files?.length || !review.destination || !Number.isFinite(review.expiresAt) || review.expiresAt <= Date.now()) {
+          setPhase("expired");
+          return;
+        }
+        setRequest(review);
+        setPhase("ready");
+      } catch {
+        if (active) setPhase("expired");
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!request) return;
+    function checkExpiry() {
+      if (request && Date.now() >= request.expiresAt) {
+        setPhase("expired");
+        setRequest(null);
+      }
+    }
+    const timer = window.setTimeout(checkExpiry, Math.max(0, request.expiresAt - Date.now()));
+    document.addEventListener("visibilitychange", checkExpiry);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", checkExpiry); };
+  }, [request]);
+
+  useEffect(() => {
+    if (phase === "ready" || phase === "failed") cancelButton.current?.focus();
+    if (phase === "expired" || phase === "done") closeButton.current?.focus();
+  }, [phase]);
+
   async function decide(allow: boolean) {
-    setBusy(true);
+    if (deciding.current || !request || (phase !== "ready" && !(phase === "failed" && !allow))) return;
+    if (request.expiresAt <= Date.now()) { setRequest(null); setPhase("expired"); return; }
+    deciding.current = true;
+    setPhase("saving");
     try {
-      const reply = await sendMessage<{ error?: string }>({ type: "RESOLVE_UPLOAD_REQUEST", token, allow });
-      if (reply.error) throw new Error(reply.error);
-      window.close();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); setBusy(false); }
+      const reply: Reply<{ resolved: boolean }> = await browser.runtime.sendMessage({ type: "RESOLVE_UPLOAD_REQUEST", token, allow });
+      if (reply?.code === "UPLOAD_REQUEST_UNAVAILABLE" || Date.now() >= request.expiresAt && !reply?.result?.resolved) {
+        setRequest(null);
+        setPhase("expired");
+      } else if (reply?.result?.resolved === true && !reply.error) {
+        setRequest(null);
+        setPhase("done");
+        window.close();
+      } else {
+        setPhase("failed");
+      }
+    } catch {
+      setPhase(request.expiresAt <= Date.now() ? "expired" : "failed");
+    } finally {
+      deciding.current = false;
+    }
   }
-  return <main className="upload-confirm">
-    <header className="upload-identity"><img src="/images/icon32.png" width="32" height="32" alt="" /><span>opencode-chromium</span></header>
-    <h1>{browser.i18n.getMessage("uploadTitle")}</h1>
-    {request ? <>
-      <p>{browser.i18n.getMessage(request.files.length === 1 ? "uploadSendOne" : "uploadSendMany")}</p>
-      <p className="upload-destination">{request.destination}</p>
-      <p>{browser.i18n.getMessage("uploadWebsiteWarning")}</p>
-      <ul className="upload-files">{request.files.map((file, index) => <li key={index}>
-        {file.preview && <img className="upload-preview" src={file.preview} alt={browser.i18n.getMessage("uploadPreview", [file.name])} />}
-        <div><strong>{file.name}</strong><span>{formatBytes(file.size)}</span><details><summary>{browser.i18n.getMessage("uploadFileLocation")}</summary><p>{file.path}</p></details></div>
-      </li>)}</ul>
-      <p className="upload-expiry">{browser.i18n.getMessage("uploadExpiry")}</p>
-      <div className="upload-actions">
-        <button className="button" autoFocus disabled={busy} onClick={event => { if (event.nativeEvent.isTrusted) void decide(false); }}>{browser.i18n.getMessage("uploadCancel")}</button>
-        <button className="button button-primary" disabled={busy || !!error} onClick={event => { if (event.nativeEvent.isTrusted) void decide(true); }}>{browser.i18n.getMessage(busy ? "uploadSaving" : "uploadAllow")}</button>
-      </div>
-    </> : !error && <p role="status">{browser.i18n.getMessage("uploadLoading")}</p>}
-    {error && <p role="alert" className="upload-error">{error}</p>}
+
+  const handleEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === "Escape" && event.isTrusted && !event.repeat) {
+      if (phase === "ready" || phase === "failed") void decide(false);
+      else if (phase !== "saving") window.close();
+    }
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, []);
+
+  return <main className="sheet review">
+    <header className="brand"><img src="/images/icon128.png" alt="" /><span>OpenCode Browser</span></header>
+    <h1>{t("uploadTitle")}</h1>
+    {phase === "loading" ? <div className="review-status" role="status"><strong>{t("uploadLoading")}</strong><p>{t("uploadLoadingDetail")}</p></div>
+      : phase === "expired" || phase === "done" ? <>
+        <div className="notice" role="status">
+          <strong>{t(phase === "expired" ? "uploadExpiredTitle" : "uploadRecorded")}</strong>
+          {phase === "expired" && <p>{t("uploadExpired")}</p>}
+        </div>
+        <button ref={closeButton} className="control close-window" onClick={() => window.close()}>{t("uploadClose")}</button>
+      </> : request && <>
+        <dl className="destination"><dt>{t("uploadDestination")}</dt><dd><bdi>{request.destination}</bdi></dd></dl>
+        <p className="warning">{request.files.length === 1 ? t("uploadWarningOne") : t("uploadWarningMany", String(request.files.length))}</p>
+        <ul className="attachments">{request.files.map((file, index) => <Attachment key={index} file={file} />)}</ul>
+        <p className="expiry">{t("uploadExpiry")}</p>
+        <div className="decision-feedback feedback error" role="alert">{phase === "failed" && t("uploadDecisionFailed")}</div>
+        <div className="review-actions" aria-busy={phase === "saving"}>
+          <button ref={cancelButton} className="control" disabled={phase === "saving"}
+            onClick={event => { if (event.nativeEvent.isTrusted) void decide(false); }}>{t("uploadCancel")}</button>
+          <button className="control primary" disabled={phase !== "ready"}
+            onClick={event => { if (event.nativeEvent.isTrusted) void decide(true); }}>{t(phase === "saving" ? "uploadSaving" : "uploadAllow")}</button>
+        </div>
+      </>}
   </main>;
 }
+
 setDocumentLanguage();
-document.title = `${browser.i18n.getMessage("uploadTitle")} · opencode-chromium`;
-const root = document.getElementById("root");
-if (!root) throw new Error("Missing upload confirmation root");
-createRoot(root).render(<ConfirmUpload />);
+document.title = `${t("uploadTitle")} · OpenCode Browser`;
+createRoot(document.getElementById("root")!).render(<ConfirmUpload />);

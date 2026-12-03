@@ -49,7 +49,10 @@ if (process.argv.includes("--clean")) {
 const stage = path.join(buildRoot, `stage-${randomUUID()}`);
 const rootNames = [];
 function collect(directory) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+  // TypeScript assigns union member order as it visits files. Pin traversal
+  // order so clean checkouts emit the same declarations and tarball digest.
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const input = path.join(directory, entry.name);
     if (entry.isDirectory()) collect(input);
     else if (/\.ts$/.test(entry.name)) rootNames.push(input);
@@ -136,7 +139,7 @@ for (const file of files.sort()) hash.update(file).update(fs.readFileSync(path.j
 const manifest = {
   name: packageJson.name,
   version: packageJson.version,
-  generatedAt: new Date().toISOString(),
+  generatedAt: new Date(process.env.SOURCE_DATE_EPOCH === undefined ? Date.now() : Number(process.env.SOURCE_DATE_EPOCH) * 1000).toISOString(),
   source: "src",
   // Lets a launcher prove the bundle still matches the checked-out tree.
   sourceSha256: sourceFingerprint(root),

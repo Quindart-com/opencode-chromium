@@ -73,20 +73,18 @@ test("an absent DSH profile is reported, not created", () => {
   }
 });
 
-// The CLI is versioned with the branch, so a branch that predates the status
-// command must still be able to answer "which version is live?".
-test("the browser inventory describes every supported browser on every OS", () => {
-  for (const browser of browserIds()) {
-    const entry = BROWSERS[browser];
-    assert.equal(typeof entry.registryRoot, "string", `${browser} needs a registry root`);
-    assert.equal(typeof entry.name, "string");
-    for (const platform of ["win32", "darwin", "linux"]) {
-      assert.ok(Array.isArray(entry.userDataDir[platform]), `${browser} needs a ${platform} user-data dir`);
+test("the browser inventory supplies discovery and native registration for each supported platform", () => {
+  for (const platform of ["win32", "darwin", "linux"]) {
+    assert.equal(browserIds(platform).includes("zen"), platform === "linux");
+    for (const id of browserIds(platform)) {
+      const browser = BROWSERS[id];
+      assert.equal(typeof browser.name, "string");
+      assert.ok(browser.userDataDir[platform]?.length);
+      const paths = platform === "win32" ? browser.windowsExecutables : platform === "linux" ? browser.linuxPaths : browser.macApps;
+      assert.ok(paths.length, id + " needs an executable on " + platform);
+      if (platform === "win32") assert.ok(windowsRegistryKey(id, "com.example.host").endsWith("\\com.example.host"));
+      else assert.ok(browser.nativeMessagingDir[platform]?.length);
     }
-    assert.ok(Array.isArray(entry.windowsExecutables) && entry.windowsExecutables.length > 0);
-    assert.ok(Array.isArray(entry.macApps) && entry.macApps.length > 0);
-    assert.ok(Array.isArray(entry.linuxPaths) && entry.linuxPaths.length > 0);
-    assert.ok(windowsRegistryKey(browser, "com.example.host").endsWith(`\com.example.host`));
   }
 });
 

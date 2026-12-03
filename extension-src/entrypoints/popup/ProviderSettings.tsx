@@ -1,9 +1,9 @@
 import { useEffect,useState } from "react";
+import Icon from "./Icon";
 import { createPortal } from "react-dom";
 import { decisionChoice,decisionChoices,decisionFamilies,decisionServices } from "../../../src/shared/decision-catalog.ts";
 import { t } from "../../i18n";
-import { sendMessage } from "./api";
-import type { DecisionSettings } from "./decision-types";
+import { clearSharedMessages,sendMessage,type DecisionSettings } from "./api";
 
 const providerMessages = new Map<string, string>([
   ["Connected. API key and decision model verified.", "providerSuccess"],
@@ -29,13 +29,15 @@ const selection = (settings: DecisionSettings) => decisionChoice(settings)?.id ?
 type TestResult = { ok: boolean; settings?: DecisionSettings; message?: string; elapsedMs?: number; authMs?: number;
   usage?: { input_tokens: number; output_tokens: number; cost?: number } };
 
-export default function ProviderSettings() {
+export default function ProviderSettings({ advanced, onNavigate }: { advanced: boolean; onNavigate: import("./navigation").Navigate }) {
   const [footer, setFooter] = useState<HTMLElement | null>(null);
   const [settings, setSettings] = useState(defaults);
   const [apiKey, setApiKey] = useState("");
+  const [saved, setSaved] = useState<DecisionSettings | null>(null);
+  const unsaved = saved && (apiKey !== "" || (["provider", "route", "keyEnv", "shareImages", "textModel", "imageModelOverride"] as const).some(key => settings[key] !== saved[key]));
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(false), [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -47,7 +49,7 @@ export default function ProviderSettings() {
     void sendMessage<{ result?: DecisionSettings; error?: string }>({ type: "GET_DECISION_SETTINGS" }).then(response => {
       if (disposed) return;
       if (!response.result) throw new Error("unavailable");
-      setSettings(response.result); setLoaded(true);
+      setSettings(response.result); setSaved(response.result); setLoaded(true); setError(false); setMessage("");
     }).catch(() => {
       if (!disposed) { setError(true); setMessage(t("connectReopen")); }
     });
@@ -56,7 +58,7 @@ export default function ProviderSettings() {
       if (!disposed) setDismissed(state.localModelDeprecationDismissed === true);
     }).catch(() => {});
     return () => { disposed = true; };
-  }, []);
+  }, [attempt]);
   function choose(value: string) {
     const choice = decisionChoices.find(item => item.id === value), route = choice?.route ?? settings.route;
     setSettings({ ...settings, provider: choice?.provider ?? "off", route, keyEnv: decisionServices[route].keyEnv, shareImages: false,
@@ -66,7 +68,7 @@ export default function ProviderSettings() {
   }
   function editSettings(patch: Partial<DecisionSettings>) {
     setSettings(current => ({ ...current, ...patch, ready: false }));
-    setMessage(""); setTest(null);
+    setMessage(""); setTest(null); setError(false);
   }
   async function save() {
     setBusy(true); setError(false); setMessage(""); setTest(null);
@@ -77,11 +79,12 @@ export default function ProviderSettings() {
         if (!response.result) throw new Error(t("cannotConnect"));
         setTest(response.result); setError(!response.result.ok);
         setMessage(response.result.message ? translateProviderMessage(response.result.message) : t("testFailed"));
-        if (response.result.ok && response.result.settings) { setSettings(response.result.settings); setApiKey(""); }
+        if (response.result.ok && response.result.settings) { clearSharedMessages(); setSettings(response.result.settings); setSaved(response.result.settings); setApiKey(""); }
       } else {
         const response = await sendMessage<{ result?: DecisionSettings }>({ type: "SET_DECISION_SETTINGS", settings: next });
         if (!response.result) throw new Error(t("cannotSaveReconnect"));
-        setSettings(response.result); setApiKey(""); setMessage(t("decisionOff"));
+        clearSharedMessages();
+        setSettings(response.result); setSaved(response.result); setApiKey(""); setMessage(t("decisionOff"));
       }
     } catch (cause) { setError(true); setMessage(cause instanceof Error ? cause.message : t("cannotSaveSettings")); }
     finally { setBusy(false); }
@@ -91,7 +94,8 @@ export default function ProviderSettings() {
     try {
       const response = await sendMessage<{ result?: DecisionSettings }>({ type: "REMOVE_DECISION_KEY" });
       if (!response.result) throw new Error(t("cannotRemoveKey"));
-      setSettings(response.result); setApiKey(""); setTest(null); setError(false);
+      clearSharedMessages();
+      setSettings(response.result); setSaved(response.result); setApiKey(""); setTest(null); setError(false);
       setMessage(t("keyRemoved"));
     } catch { setError(true); setMessage(t("removeKeyFailure")); }
     finally { setBusy(false); }
@@ -102,16 +106,17 @@ export default function ProviderSettings() {
   }
   return <section className="provider-settings" aria-labelledby="decision-heading">
     <h2 id="decision-heading">{t("decisionAssistance")}</h2>
-    <p className="provider-intro">{t("decisionHelp")}</p>
+    {!advanced && <p className="provider-intro">{t("decisionHelp")}</p>}
     <form id="provider-form" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <div className="provider-field">
+      {!advanced && <div className="provider-field">
         <label htmlFor="decision-provider">{t("service")}</label>
-        <select id="decision-provider" value={selection(settings)} disabled={!loaded || busy} onChange={event => choose(event.target.value)}>
-          <option value="off">{t("serviceOff")}</option>
+        <select id="decision-provider" value={loaded ? selection(settings) : ""} disabled={!loaded || busy} onChange={event => choose(event.target.value)}>
+          {!loaded && <option value="">{t(error ? "memoryUnavailableShort" : "loadingSettings")}</option>}<option value="off">{t("serviceOff")}</option>
           {decisionChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.provider === "openai-decisions" ? "OpenAI " : ""}{decisionFamilies[choice.provider]} · {decisionServices[choice.route].label}</option>)}
         </select>
-      </div>
-      {enabled && <>
+      </div>}
+      {!loaded && error && <button className="button" type="button" onClick={() => setAttempt(value => value + 1)}>{t("retry")}</button>}
+      {enabled && <>{!advanced && <>
         <div className="provider-field">
           <label htmlFor="decision-api-key">{t("apiKey")}</label>
           <input id="decision-api-key" type="password" value={apiKey} spellCheck={false} autoComplete="new-password" maxLength={1024}
@@ -120,9 +125,9 @@ export default function ProviderSettings() {
           <p id="decision-key-help">{t("keyPrivacy")}</p>
         </div>
         <p className="provider-consent">{t("providerConsent", settings.route === "openrouter" ? "OpenRouter" : settings.route === "openai" ? "OpenAI Platform" : "TypeSafe")}</p>
-        <label className="checkbox-row screenshot-preference"><input type="checkbox" checked={settings.shareImages} disabled={busy} onChange={event => editSettings({ shareImages: event.target.checked })} /><span>{t("allowScreenshots")}<small className="help-note">{settings.shareImages ? t(jev ? "imageJevNotice" : "imageNotice", settings.route === "openrouter" ? "OpenRouter" : settings.route === "openai" ? "OpenAI Platform" : "TypeSafe") : t("pageTextOnly")}</small></span></label>
-        <details className="provider-advanced">
-          <summary>{t("decisionAdvanced")}</summary>
+        <label className="checkbox-row screenshot-preference"><input type="checkbox" checked={settings.shareImages} disabled={busy} onChange={event => { if (event.nativeEvent.isTrusted) editSettings({ shareImages: event.target.checked }); }} /><span>{t("allowScreenshots")}<small className="help-note">{settings.shareImages ? t(jev ? "imageJevNotice" : "imageNotice", settings.route === "openrouter" ? "OpenRouter" : settings.route === "openai" ? "OpenAI Platform" : "TypeSafe") : t("pageTextOnly")}</small></span></label>
+        <button id="open-advancedDecision" className="setting-row route-row" type="button" onClick={() => onNavigate("advancedDecision")}>{t("decisionAdvanced")}<Icon name="chevron-right" size={14} /></button></>}
+        {advanced && <div className="provider-advanced">
           <div className="provider-field">
             <label htmlFor="decision-key-env">{t("variableName")}</label>
             <input id="decision-key-env" value={settings.keyEnv} pattern="[A-Z_][A-Z0-9_]*" required spellCheck={false} autoComplete="off" disabled={busy}
@@ -132,18 +137,18 @@ export default function ProviderSettings() {
           <div className="provider-field"><label htmlFor="decision-text-model">{t("decisionTextModel")}</label><input id="decision-text-model" value={settings.textModel ?? ""} placeholder={decisionChoice(settings)?.model} disabled={busy} pattern="[A-Za-z0-9_/.+\-]{1,100}" maxLength={100} onChange={event => editSettings({ textModel: event.target.value || undefined })} /><p>{t("decisionModelHelp")}</p></div>
           {settings.shareImages && <div className="provider-field"><label htmlFor="decision-image-model">{t("decisionImageModel")}</label><input id="decision-image-model" value={settings.imageModelOverride ?? ""} placeholder={decisionChoice(settings)?.imageModel} disabled={busy} pattern="[A-Za-z0-9_/.+\-]{1,100}" maxLength={100} onChange={event => editSettings({ imageModelOverride: event.target.value || undefined })} /></div>}
           {settings.credentialConfigured && <button type="button" className="provider-dismiss" disabled={busy} onClick={() => void removeKey()}>{t("removeKey")}</button>}
-        </details>
+        </div>}
       </>}
     </form>
     {footer && createPortal(<div className="provider-save-row">
       <p className={`provider-feedback${error ? " provider-feedback-error" : test?.ok ? " provider-feedback-ok" : ""}`} role="status" aria-live="polite">
-        {message || (!loaded ? t("loadingSettings") : settings.ready ? t("decisionEnabled") : enabled ? t("saveTestEnable") : t("localSearchActive"))}
+        {message || (!loaded ? t("loadingSettings") : unsaved ? t("unsavedPreference") : settings.ready ? t("decisionEnabled") : enabled ? t("saveTestEnable") : t("localSearchActive"))}
         {test?.elapsedMs !== undefined && <span className="provider-timing">{test.authMs !== undefined ? `${t("keyCheck", String(Math.round(test.authMs)))} ` : ""}{t("decision")} {Math.round(test.elapsedMs)} ms
           {test.usage ? ` · ${t("inputTokens", String(test.usage.input_tokens))}${test.usage.cost !== undefined ? ` · $${test.usage.cost.toFixed(6)}` : ""}` : ""}</span>}
       </p>
       <button className="provider-save" type="submit" form="provider-form" disabled={!loaded || busy}>{t(busy ? "testing" : enabled ? "saveTest" : "saveSettings")}</button>
     </div>, footer)}
-    {!dismissed && <details className="provider-migration">
+    {!advanced && !dismissed && <details className="provider-migration">
       <summary>{t("modelMigration")}</summary>
       <p>{t("migrationText")}</p>
       <button className="provider-dismiss" type="button" onClick={() => void dismiss().catch(() => { setError(true); setMessage(t("dismissFailure")); })}>{t("dismissNotice")}</button>

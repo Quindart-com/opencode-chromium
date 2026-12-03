@@ -10,23 +10,27 @@ import { errorMessage } from "../../src/core/errors.ts";
 import { instanceIpcPath,isUnixSocketPath } from "../../src/shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 import { PRODUCT } from "../../src/shared/product.ts";
+import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
 import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegistration,writeProfileRegistration } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { record } from "../../src/shared/values.ts";
 import { handleDecisionHostMethod } from "./decisions/index.ts";
-import { selectRecipe } from "./decisions/recipes.ts";
 import { decisionSearch } from "./decisions/search.ts";
+import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
 import { createFirefoxHost } from "./firefox/backend.ts";
 import { memoryCommandSchema } from "./memory/commands.ts";
+import { inTransaction } from "./memory/config.ts";
 import { EmbedQueue,MemoryStore,embeddingEnabled } from "./memory/index.ts";
-import { candidateRecipes } from "./memory/recipe-candidates.ts";
+import { PatternSharing } from "./memory/pattern-sharing.ts";
+import { sessionMemoryCommand } from "./memory/session-commands.ts";
 import { configureNetworkFamilyFallback } from "./network-policy.ts";
 import type { RelayState } from "./rpc-relay.ts";
 import { RpcRelay } from "./rpc-relay.ts";
 import { embedMemoryTexts,handleSemanticHostMethod,rankPageUnits } from "./semantic-search.ts";
 import { rankInputSchema } from "./semantic-types.ts";
 import { createUploadFiles } from "./uploads.ts";
+import { createTelemetry } from "./telemetry/index.ts";
 import { handleVisualHostMethod } from "./visual-map.ts";
 
 const PLUGIN_NAME = PRODUCT.pluginId;
@@ -38,6 +42,8 @@ const nativeHostVersion = z.string().parse(record(JSON.parse(fs.readFileSync(new
 const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVersion);
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
+const telemetry = createTelemetry({ environment: () => state.profile,
+  allowed: async () => record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true });
 
 function registerProfile(profile: ProfileHello) {
   if (activeProfileId && activeProfileId !== profile.profileId) {
@@ -60,6 +66,8 @@ function registerProfile(profile: ProfileHello) {
   writeProfileRegistration(registration);
   state.profile = { ...registration, uploadConsentVersion: profile.uploadConsentVersion };
   activeProfileId = profile.profileId;
+  if (providerStatus().ready) void import("./decisions/provider.ts").catch(() => {});
+  void telemetry.start(nativeHostVersion);
   memoryStore?.profiles.register(profile);
 }
 
@@ -87,6 +95,18 @@ try {
 } catch (error) {
   log(`action memory unavailable: ${error instanceof Error ? error.message : String(error)}`);
 }
+let patterns: PatternSharing | null = null;
+try {
+  if (memoryStore) patterns = new PatternSharing(memoryStore.db, {
+    disableReads: profile => configureSite(profile, false),
+    tab: async (sessionId, tabId) => record(await relay.requestExtension("getTab", { sessionId, tabId, patternContext: true })),
+    activeProfile: () => activeProfileId,
+    recording: () => {
+      const capture = memoryStore?.captureState();
+      return capture?.enabled === true && !capture.paused;
+    },
+  });
+} catch { log("Task pattern storage unavailable"); }
 const uploadFiles = createUploadFiles();
 const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent: (tabId, method, params) => {
   void relay.requestExtension("firefox.event", { tabId, method, params }).catch(() => {});
@@ -99,6 +119,44 @@ const relay: RpcRelay = new RpcRelay({
   canDisconnect: () => !participants(runtimeDirectory()).some(row => participantActive(row) && participantBusy(row)),
   connectionDetails: () => ({}),
   localHandler: async (method, params): Promise<unknown> => {
+    if (method === "repositoryStar.status" || method === "repositoryStar.add") {
+      const { createRepositoryStar } = await import("./repository-star.ts");
+      const star = createRepositoryStar();
+      return method === "repositoryStar.status" ? star.status() : star.add(params.account);
+    }
+    if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
+      const profile = activeProfileId;
+      if (!profile) throw Error("No active browser profile");
+      patterns?.reconcileDestination(profile);
+      const consentScope = patterns?.consentScope(profile) ?? null;
+      if (method === "siteSettings.enableMemory") {
+        if (!memoryStore) throw Error("Action Memory storage is unavailable.");
+        const wasEnabled = memoryStore.captureState().enabled;
+        const result = memoryStore.enable();
+        if (!wasEnabled && consentScope && params.consentScope === consentScope) patterns?.applyDefault(profile);
+        return result;
+      }
+      if (method !== "siteSettings.status" && params.enabled === true && (!consentScope || consentScope !== params.consentScope))
+        throw Error("Refresh Settings before enabling sharing.");
+      if (method === "siteSettings.configure") {
+        const enabled = z.boolean().parse(params.enabled);
+        if (enabled && memoryStore) {
+          inTransaction(memoryStore.db, () => {
+            if (!patterns?.grant(profile)) throw Error("Turn on Contribute task patterns first.");
+            configureSite(profile, true, params.includePackages === true);
+          });
+        } else if (!enabled) configureSite(profile, false);
+      }
+      if (method === "siteSettings.sharePatterns") {
+        if (!patterns) throw Error("Action Memory storage is unavailable.");
+        patterns.configure(profile, z.boolean().parse(params.enabled));
+      }
+      const sharing = Boolean(patterns?.grant(profile));
+      return { enabled: sharing && siteEnabled(profile), sharing, patternChoice: Boolean(patterns?.chosen(profile)),
+        patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
+    }
+    const diagnosticsTelemetry = telemetry.handle(method, params);
+    if (diagnosticsTelemetry !== undefined) return diagnosticsTelemetry;
     const firefox = await firefoxHost(method, params);
     if (firefox !== undefined) return firefox;
     if (method.startsWith("uploads.")) return uploadFiles(method, params);
@@ -106,8 +164,6 @@ const relay: RpcRelay = new RpcRelay({
       const idle = await relay.requestExtension("runtime.canReconnect", {}, 1500).catch(() => null);
       return { ...relay.activity(), extensionIdle: record(idle).idle === true, nativeHostVersion };
     }
-    if (method === "memory.selectRecipe" && memoryStore) return await selectRecipe(params?.intent,
-      () => memoryStore ? candidateRecipes(memoryStore, { hostname: typeof params.hostname === "string" ? params.hostname : undefined, stepCount: typeof params.stepCount === "number" ? params.stepCount : undefined, profileId: activeProfileId ?? undefined }) : []) ?? { match: null };
     const decision = await handleDecisionHostMethod(method, params);
     if (decision !== undefined) return decision;
     if (method === "semantic.rankPageUnits") {
@@ -128,7 +184,12 @@ const relay: RpcRelay = new RpcRelay({
   },
 });
 
-function handleMemoryHostMethod(method: string, input: unknown = {}) {
+const patternTimer = setInterval(() => {
+  if (relay.activity().pending === 0) void patterns?.flush().catch(() => {});
+}, 60000);
+patternTimer.unref();
+
+async function handleMemoryHostMethod(method: string, input: unknown = {}) {
   const params = memoryCommandSchema.parse(input);
   if (method === "memory.profiles") {
     const connected = readProfileRegistrations().filter((profile) => {
@@ -145,25 +206,47 @@ function handleMemoryHostMethod(method: string, input: unknown = {}) {
     }
     return { error: "memory_storage_unavailable" };
   }
-  if (method === "memory.captureState") return memoryStore.captureState();
-  if (method === "memory.stats") return memoryStore.status(params);
-  if (method === "memory.query") return memoryStore.query(params);
-  if (method === "memory.search") return memoryStore.search({ ...params, profileId: activeProfileId });
-  if (method === "memory.recipe") return memoryStore.findRecipe(params);
+  if (method === "memory.captureState") {
+    const state = memoryStore.captureState();
+    const patternGrant = activeProfileId && state.enabled && !state.paused ? patterns?.grant(activeProfileId) : null;
+    return { ...state, ...(patternGrant ? { patternGrant } : {}) };
+  }
+  if (method === "memory.beginReadPattern") {
+    if (!activeProfileId || !patterns || !params.sessionId || !params.tabId || typeof params.query !== "string") return null;
+    const grant = patterns.grant(activeProfileId);
+    return grant ? patterns.beginRead(activeProfileId, grant, params.sessionId, params.tabId, params.query) : null;
+  }
+  if (method === "memory.confirmReadPattern") {
+    const store = memoryStore, profileId = activeProfileId;
+    if (patterns && profileId && params.patternTicket && params.sessionId && params.tabId && params.observedUrl)
+      await patterns.confirm(profileId, params.patternTicket, params.sessionId, params.tabId, {
+        url: params.observedUrl,
+        // The enclosing confirmation owns the SQLite transaction.
+        record: (site, task) => store._recordStep({ profileId, action: "read", hostname: site === "npm" ? "www.npmjs.com" : "news.ycombinator.com", target: { label: task }, success: true }).accepted,
+      });
+    return null;
+  }
+  if (method === "memory.beginPattern") {
+    if (!activeProfileId || !patterns || !params.patternGrant || !params.sessionId || !params.tabId || !params.query) return null;
+    return patterns.begin(activeProfileId, params.patternGrant, params.sessionId, params.tabId, params.query);
+  }
   if (method === "memory.configure") return memoryStore.configure(params);
   if (method === "memory.prune") return memoryStore.prune(params);
   if (method === "memory.enable") return memoryStore.enable();
   if (method === "memory.disable") return memoryStore.disable();
   if (method === "memory.pause") return memoryStore.pause();
   if (method === "memory.resume") return memoryStore.resume();
-  if (method === "memory.recordStep") return memoryStore.recordStep({ ...params, success: params.success ?? true, profileId: activeProfileId });
-  if (method === "memory.finalizeChain") return memoryStore.finalizeChain({ ...params, success: params.success ?? true, profileId: activeProfileId });
-  if (method === "memory.usageEvent") return memoryStore.usageEvent({ ...params, eventType: z.string().parse(params.eventType), profileId: activeProfileId });
+  if (method === "memory.recordStep") {
+    const result = memoryStore.recordStep({ ...params, success: params.success ?? true, profileId: activeProfileId });
+    if (result.accepted && params.success === true && !params.errorCode && activeProfileId && params.patternTicket && params.tabId && params.sessionId)
+      await patterns?.confirm(activeProfileId, params.patternTicket, params.sessionId, params.tabId).catch(() => {});
+    return result;
+  }
   if (method === "memory.reindex") {
     if (!memoryQueue.embed) throw new Error("Memory embeddings are disabled by configuration");
     return memoryStore.reindex({ embed: memoryQueue.embed });
   }
-  throw new Error(`Unsupported memory method: ${method}`);
+  return sessionMemoryCommand(memoryStore, activeProfileId, method, input);
 }
 
 function log(message: string) {
@@ -227,10 +310,13 @@ function shutdownHost(reason: string|undefined, exitCode = 0) {
   hostActivity.close();
   log(reason ?? "Native host shutting down");
   relay.flushMemory();
+  clearInterval(patternTimer);
+  patterns?.close();
   memoryStore?.close();
   cleanupProfileRegistration();
   relay.shutdown(reason);
   server.close(async () => {
+    await telemetry.close();
     await firefoxHost.close();
     cleanupSocketPath();
     process.exit(exitCode);

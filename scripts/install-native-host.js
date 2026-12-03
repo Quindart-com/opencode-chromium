@@ -14,6 +14,6 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   console.error("");
-  console.error("Usage: node scripts/install-native-host.js [--auto] [--extension-id <id> ...] [--browsers chrome,edge,brave,chromium|all] [--host-path <executable>]");
+  console.error("Usage: node scripts/install-native-host.js [--auto] [--extension-id <id> ...] [--browsers ID[,ID...]|all] [--host-path <executable>]");
   process.exit(1);
 }
