@@ -259,15 +259,17 @@ jobs:
         run: bunx playwright install --only-shell chromium
       - run: node scripts/verify-popup.js
       - run: node scripts/verify-onboarding.js && node scripts/verify-browsing-capabilities.js
+      - run: bun scripts/build-extension-zip.js --firefox
       - run: bun run firefox:submit -- --dry-run
       - name: Rebuild the Firefox extension from the AMO reviewer's source archive
         run: |
           source_dir=$(mktemp -d)
+          archive=$(echo dist-extension/*-firefox.zip)
           unzip -q dist-extension/*-firefox-source.zip -d "$source_dir"
           cd "$source_dir"
           bun install --frozen-lockfile --ignore-scripts
-          bun run build:extension:firefox
-          diff -qr "$GITHUB_WORKSPACE/extension-firefox" extension-firefox
+          bun run zip:extension:firefox
+          cmp "$GITHUB_WORKSPACE/$archive" "$archive"
       - run: node scripts/verify-uploads.js
       - run: node scripts/verify-cursor.js
 

@@ -204,7 +204,7 @@ try {
       return result;
     } }, storage: {
       local: {
-        get: async key => ({ localModelDeprecationDismissed: true, [key]: JSON.parse(localStorage.getItem(key) ?? (key === "localModelDeprecationDismissed" ? "true" : "null")) }),
+        get: async keys => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, JSON.parse(localStorage.getItem(key) ?? (key === "localModelDeprecationDismissed" ? "true" : "null"))])),
         set: async values => { for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value)); },
       },
       session: {
@@ -212,7 +212,7 @@ try {
         set: async values => { for (const [key, value] of Object.entries(values)) sessionStorage.setItem(key, JSON.stringify(value)); },
         remove: async key => { sessionStorage.removeItem(key); },
       },
-    }, runtime: {
+    }, management: { getSelf: async () => JSON.parse(sessionStorage.getItem("store-review-install") || "{}") }, runtime: {
       id: "fixture", getURL: value => value, getManifest: () => ({ version }),
       connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, disconnect() {} }),
       sendMessage: message => fetch("/rpc", { method: "POST", body: JSON.stringify(message) }).then(response => response.json()),
@@ -234,6 +234,79 @@ try {
   const section = async title => { await openGroup(["Decision assistance", "Local search and models"].includes(title) ? "assistance" : "maintenance"); await page.locator(".settings-list").getByRole("button", { name: title, exact: false }).click(); };
   const popupUrl = `http://127.0.0.1:${server.address().port}/popup.html`;
   await verifyRepositoryStar(page, popupUrl, screenshotDir, fixtureMessages);
+  const beforeReview = { sessions: 2, firstDay: 1, multipleDays: true };
+  const eligibleReview = { ...beforeReview, sessions: 3 };
+  const chromeStoreId = "hdljmmpfnhojebplbbgdgejoobmjcbml";
+  const firefoxStoreId = "opencode-browser-plugin@quindart.com";
+  const reviewPrompt = page.locator(".store-review");
+  const reviewLink = reviewPrompt.getByRole("link");
+  let storeChannel = "chrome", storeReads = 0;
+  const markerRoute = "**/store-channel.json";
+  await page.route(markerRoute, async route => {
+    storeReads++;
+    await route.fulfill(storeChannel ? { json: storeChannel } : { status: 404 });
+  });
+  const openReviewFixture = async (usage, id = chromeStoreId, installType = "normal") => {
+    await page.goto(popupUrl);
+    await page.evaluate(({ usage, id, installType }) => {
+      sessionStorage.setItem("store-review-install", JSON.stringify({ id, installType }));
+      localStorage.setItem("storeReviewUsage", JSON.stringify(usage));
+      localStorage.removeItem("storeReviewDismissed");
+    }, { usage, id, installType });
+    storeReads = 0;
+    await page.reload();
+    await page.getByText("Bridge connected", { exact: true }).waitFor();
+    await page.waitForLoadState("networkidle");
+  };
+  await openReviewFixture(beforeReview);
+  assert.equal(await reviewPrompt.count(), 0);
+  assert.equal(storeReads, 0);
+  await openReviewFixture({ ...eligibleReview, multipleDays: false });
+  assert.equal(await reviewPrompt.count(), 0);
+  await openReviewFixture(eligibleReview, chromeStoreId, "development");
+  assert.equal(await reviewPrompt.count(), 0);
+  assert.equal(storeReads, 0);
+  await openReviewFixture(eligibleReview, "different-store-id");
+  assert.equal(await reviewPrompt.count(), 0);
+  storeChannel = null;
+  await openReviewFixture(eligibleReview);
+  assert.equal(await reviewPrompt.count(), 0);
+  storeChannel = "chrome";
+  await openReviewFixture(eligibleReview);
+  assert.match(await reviewLink.getAttribute("href"), /^https:\/\/chromewebstore\.google\.com\/.+\/reviews$/);
+  assert.equal(await page.locator(".repository-star").count(), 0);
+  const dismiss = reviewPrompt.getByRole("button", { name: fixtureMessages.storeReviewDismiss });
+  await dismiss.evaluate(button => button.click());
+  assert.equal(await reviewPrompt.count(), 1);
+  await page.screenshot({ path: path.join(screenshotDir, "store-review-chrome.png") });
+  await dismiss.press("Enter");
+  await reviewPrompt.waitFor({ state: "detached" });
+  assert.equal(await page.locator(":focus").getAttribute("id"), "footer-setup-guide");
+  await page.reload();
+  await page.getByText("Bridge connected", { exact: true }).waitFor();
+  assert.equal(await reviewPrompt.count(), 0);
+
+  storeChannel = "firefox";
+  await page.setViewportSize({ width: 320, height: 580 });
+  await openReviewFixture(eligibleReview, firefoxStoreId);
+  assert.match(await reviewLink.getAttribute("href"), /^https:\/\/addons\.mozilla\.org\/.+\/reviews\/$/);
+  assert.equal(await reviewPrompt.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.screenshot({ path: path.join(screenshotDir, "store-review-firefox-narrow.png") });
+  const destination = await reviewLink.getAttribute("href");
+  await page.context().route(destination, route => route.fulfill({ body: "Synthetic store listing" }));
+  const [reviewTab] = await Promise.all([page.waitForEvent("popup"), reviewLink.click()]);
+  await reviewTab.waitForURL(destination);
+  await reviewTab.close();
+  await reviewPrompt.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("storeReviewDismissed")), "true");
+  await page.context().unroute(destination);
+  await page.unroute(markerRoute);
+  await page.evaluate(() => {
+    sessionStorage.removeItem("store-review-install");
+    localStorage.removeItem("storeReviewUsage");
+    localStorage.removeItem("storeReviewDismissed");
+  });
+  await page.setViewportSize({ width: 380, height: 580 });
   await page.goto(popupUrl);
   const connections = page.getByRole("region", { name: fixtureMessages.connectionsTitle, exact: true });
   await connections.getByText("Codex", { exact: true }).waitFor();

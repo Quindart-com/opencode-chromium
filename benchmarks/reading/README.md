@@ -1,6 +1,6 @@
-# Browser routing baseline
+# Browser routing benchmark
 
-This suite records what the current extension can do before changing its tool schemas, observation defaults, memory or hosted routing. All new cases use a disposable Chromium profile and loopback fixture pages. The separate registry admission test intercepts HTTPS before transport. The earlier live Hacker News and Jev results remain in their own report.
+This suite checks browser behavior when tool schemas, observation defaults, memory or hosted routing change. It uses a disposable Chromium profile and loopback fixture pages. The registry admission test intercepts HTTPS before transport.
 
 ## Repeat the measurement
 
@@ -27,10 +27,8 @@ The summary records independent operators, parent-relayed decisions, fixed workf
 - **Agent costs.** Tool wall time sums timed MCP calls per task. Browser setup, fixture navigation, operator deliberation and harness I/O are excluded and should not be compared to the navigation-inclusive action latency. Text tokens use `o200k_base` for request arguments and MCP text. Image blocks are counted separately. These are context estimates and exclude inference, repeated conversation history and image tokens.
 - **Registry accuracy.** Ten predeclared decisions exercise the actual site operation with a controlled synthetic tab and profile grant. Score eligible requests on the dispatched item and fields. For invalid requests, require a domain-specific refusal before dispatch. The network boundary captures the payload locally. This measures admission, not hosted latency or upstream data freshness.
 
-Frozen summary metrics are in `baseline-v1.json`. The per-attempt evidence archive is kept outside the repository. The measured product revision is `893a911`. The rebuilt runtime's bundle digest matched its earlier build.
-
-Before enabling an automatic route, compare verified actions, correct answers, wrong resource/source and wrong/extra effects first. Then compare text tokens, calls, and latency on matched tasks. The ten-read agent trial used the fixture-author session. Independent operators, a new site, and a contribution received on a fresh installation are separate tests for generalization and cross-install value.
+Compare verified actions, correct answers, wrong resource/source and wrong/extra effects first. Then compare text tokens, calls and latency on matched tasks. Independent operators, a new site and a contribution received on a fresh installation are separate tests for generalization and cross-install value. Write measurements and charts under `reports/`.
 
 ## Independent operator comparison
 
-The [neutral operator protocol](neutral-protocol.md) describes fresh CLI and local-model sessions, matched production catalogs on stock Firefox and Chromium, source receipts, mutation journals, cost attribution and separate process-tree measurements. [Recorded measurements](neutral-evidence-2026-11-30.json) include the observed platform failures.
+The [neutral operator protocol](neutral-protocol.md) describes fresh CLI and local-model sessions, matched production catalogs on stock Firefox and Chromium, source receipts, mutation journals, cost attribution and separate process-tree measurements.

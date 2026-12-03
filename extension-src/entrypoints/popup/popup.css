@@ -1175,6 +1175,31 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup #app-footer { border-top: 1px solid var(--surface-border); min-height: 29px; font-size: 10.5px; flex-wrap: nowrap; }
 .compact-popup #app-footer a { text-decoration: none; }
 .compact-popup #app-footer a:hover { text-decoration: underline; }
+.compact-popup #app-footer:has(.store-review) { flex-wrap: wrap; row-gap: 0; }
+.compact-popup .store-review {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  column-gap: 12px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--surface-border);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.compact-popup .store-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.compact-popup #app-footer .store-review a,
+.compact-popup .store-review button {
+  padding: 0;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  font: inherit;
+}
+.compact-popup #app-footer .store-review a { color: var(--accent); }
+.compact-popup .store-review button { color: var(--text-muted); border: 0; background: transparent; }
+.compact-popup .store-review button:hover { color: var(--text); text-decoration: underline; }
 .compact-popup .subpage-header { align-items: flex-start; min-height: 49px; gap: 11px; }
 .compact-popup .subpage-header h1 { font-size: 18px; }
 .compact-popup .back-button { width: 34px; height: 34px; margin: 0; border: 1px solid var(--surface-border); background: var(--surface); }

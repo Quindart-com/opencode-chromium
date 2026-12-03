@@ -22,16 +22,18 @@ const collect = (dir, prefix) => { for (const e of fs.readdirSync(dir, { withFil
 collect(path.join(root, "extension-src"), "extension-src");
 collect(path.join(root, "src/shared"), "src/shared");
 zip.addFile(path.join(root, "src/browser/url-policy.ts"), "src/browser/url-policy.ts", archiveOptions);
-for (const name of ["package.json", "bun.lock", "wxt.config.ts", "tsconfig.json", "LICENSE"]) zip.addFile(path.join(root, name), name, archiveOptions);
+for (const name of ["package.json", "bun.lock", "wxt.config.ts", "tsconfig.json", "LICENSE", "scripts/build-extension-zip.js", "scripts/extension-identity.js"]) {
+  zip.addFile(path.join(root, name), name, archiveOptions);
+}
 zip.addBuffer(Buffer.from(`Firefox source build — OpenCode Browser Plugin ${version}
 
 Install Bun 1.3.6 and Node.js 24. Extract the source archive into an empty directory and run
 
     bun install --frozen-lockfile --ignore-scripts
-    bun run build:extension:firefox
+    bun run zip:extension:firefox
 
 The locked dependencies are available from the public package registry.
-WXT writes the complete unpacked Firefox add-on to extension-firefox/.
+This writes the store archive to dist-extension/ and the unpacked build to extension-firefox/.
 `), "BUILD.txt", archiveOptions);
 await new Promise((resolve, reject) => { const stream = fs.createWriteStream(sourceFile); stream.on("error", reject).on("close", resolve); zip.outputStream.on("error", reject).pipe(stream); zip.end(); });
 const dryRun = process.argv.includes("--dry-run");

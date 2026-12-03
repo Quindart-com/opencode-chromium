@@ -1,12 +1,40 @@
 import { useEffect, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { t } from "../../i18n";
+import { dismissStoreReview, storeReviewInvitation } from "../../store-review";
 import { sendMessage, sendMessageShared } from "./api";
 import "./repository-star.css";
 
 type Reply = { result?: { state: "starred" | "unstarred" | "unavailable"; account?: string } };
 type Phase = "hidden" | "ready" | "saving" | "thanks" | "website";
 const pendingKey = "pendingRepositoryStar";
+
+export function FooterInvitation({ children }: { children: React.ReactNode }) {
+  const [reviewUrl, setReviewUrl] = useState<string | null>();
+  useEffect(() => {
+    let active = true;
+    void storeReviewInvitation().then(url => { if (active) setReviewUrl(url); });
+    return () => { active = false; };
+  }, []);
+  function dismiss(event: React.MouseEvent<HTMLElement>) {
+    if (!event.nativeEvent.isTrusted) { event.preventDefault(); return; }
+    const action = event.currentTarget;
+    void dismissStoreReview().then(() => {
+      if (document.activeElement === action || document.activeElement === document.body) {
+        document.getElementById("footer-setup-guide")?.focus();
+      }
+      setReviewUrl(null);
+    }).catch(() => {});
+  }
+
+  return <>{reviewUrl && <div className="store-review">
+    <span>{t("storeReviewPrompt")}</span>
+    <div className="store-review-actions">
+      <a href={reviewUrl} target="_blank" rel="noopener noreferrer" onClick={dismiss}>{t("storeReviewOpen")}</a>
+      <button type="button" onClick={dismiss}>{t("storeReviewDismiss")}</button>
+    </div>
+  </div>}{children}{reviewUrl === null && <RepositoryStar />}</>;
+}
 
 async function takeConfirmation(account: string) {
   const entry = (await browser.storage.session.get(pendingKey))[pendingKey] as { account?: string; expires?: number } | undefined;

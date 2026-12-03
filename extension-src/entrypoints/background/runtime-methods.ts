@@ -2,6 +2,7 @@ import { browser as chrome } from "wxt/browser";
 import { z } from "zod/mini";
 import { beforeDeadline } from "../../../src/shared/deadline.ts";
 import { record } from "../../../src/shared/values.ts";
+import { recordStoreReviewSession } from "../../store-review.ts";
 import { registerDownloadHandlers } from "./download-events.ts";
 import { finalizeOwnedTabs } from "./finalize-session.ts";
 import { registerDecisionImageCapture } from "./firefox-bridge.ts";
@@ -272,6 +273,7 @@ rpc.register("finalizeTabs", async (params) => {
       deliver: async tabIds => IS_FIREFOX ? undefined : groupReviewTabs(session, tabIds, chrome), untrack: tabId => untrackTab(id, tabId) });
     if (!session.tabIds.size) sessions.delete(id);
     await persistSessions().catch(() => {});
+    if (!result.partial && result.tabs.some(tab => tab.status === "released")) void recordStoreReviewSession();
     return result;
 });
 rpc.register("runtime.reconcileSessions", async (params) => {

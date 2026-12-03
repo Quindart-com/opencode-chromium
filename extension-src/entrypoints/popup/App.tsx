@@ -11,7 +11,7 @@ import RuntimeSetup from "./RuntimeSetup";
 import Icon from "./Icon";
 import MemoryView from "./MemoryView";
 import ProfileMenu from "./ProfileMenu";
-import RepositoryStar from "./RepositoryStar";
+import { FooterInvitation } from "./RepositoryStar";
 import SettingsView from "./SettingsView";
 import { VersionNotice } from "./RuntimeUpdates";
 
@@ -113,6 +113,7 @@ export default function App(): React.JSX.Element {
   const profileLabel = [profile?.profileLabel, t("thisBrowserShort")].filter(Boolean).join(" · ");
   const activity = <MemoryView key="memory" view={route === "statistics" ? "statistics" : "overview"} available={connected} onDetails={() => navigate("statistics")} onRetry={() => navigate("connection")} />;
   const decisions = <DecisionOverview key="decisions" expanded={route === "statistics"} available={connected} />;
+  const setupGuide = <a id="footer-setup-guide" href={browser.runtime.getURL("/welcome.html")} target="_blank" rel="noopener">{t("setupGuide")}</a>;
   return <main className={`compact-popup popup-${route}`} onKeyDown={event => {
     if (event.key === "Escape" && !event.defaultPrevented && history.length > 1) { event.preventDefault(); back(); }
   }}>
@@ -144,8 +145,8 @@ export default function App(): React.JSX.Element {
     </div>
     <div id="popup-feedback" />
     <footer id="app-footer">
-      {(route === "home" && connected) || route === "connections" ? <a href={browser.runtime.getURL("/welcome.html")} target="_blank" rel="noopener">{t("setupGuide")}</a> : <a id="repo-link" href="https://github.com/Quindart-com/opencode-chromium" target="_blank" rel="noopener">{t("sourceGithub")}</a>}
-      {route === "home" && connected && <RepositoryStar />}
+      {route === "home" && connected ? <FooterInvitation>{setupGuide}</FooterInvitation>
+        : route === "connections" ? setupGuide : <a id="repo-link" href="https://github.com/Quindart-com/opencode-chromium" target="_blank" rel="noopener">{t("sourceGithub")}</a>}
       <span id="app-version">v{browser.runtime.getManifest().version_name ?? browser.runtime.getManifest().version}</span>
     </footer>
   </main>;

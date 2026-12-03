@@ -102,16 +102,11 @@ The provider reported $0.00051429 for the 12 requests. This fixture tests disamb
 
 ## Published ranker and SDK results
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmarks/summary-dark.svg">
-  <img src="../assets/benchmarks/summary.svg" alt="Benchmark summary: exact labels 6 of 6 and paraphrases 1 of 6 in-process; 12 of 12 and 0 of 6 through the full browser pipeline" width="100%">
-</picture>
-
 **Version 2.0.5 · measured November 23, 2026** on Windows with Bun and Node 22.
 
 ### Target selection (in-process)
 
-The local ranker picks one control for each of 12 queries on a 30-control settings page. Raw data: [`accuracy.json`](../assets/benchmarks/accuracy.json).
+The local ranker picks one control for each of 12 queries on a 30-control settings page.
 
 | Query type | Correct top result | Median time |
 | --- | ---: | ---: |
@@ -121,7 +116,7 @@ The local ranker picks one control for each of 12 queries on a 30-control settin
 
 ### Full browser pipeline
 
-A disposable Chromium with the extension, native host and SDK searches the page, clicks the top result and checks the page state. There are 6 tasks and 3 rounds. Raw data: [`pipeline.json`](../assets/benchmarks/pipeline.json).
+A disposable Chromium with the extension, native host and SDK searches the page, clicks the top result and checks the page state. There are 6 tasks and 3 rounds.
 
 | Task type | Found, clicked and verified | Median time per task |
 | --- | ---: | ---: |
@@ -192,18 +187,7 @@ bun run benchmark:decisions:capped -- reports/decision-run.json   # path must no
 - `--cloud` reuses your saved OpenRouter key in a temporary provider directory. It makes at most 18 requests and does not change your saved provider choice.
 - `decisions:capped` checks current catalog prices and reserves $0.20 of a $5 budget before each request. It stops if a response omits usage or cost. Aborted requests stay reserved, because they may still be billed.
 
-## Updating the published results
-
-```sh
-bun run benchmark:accuracy
-bun run build && bun run build:extension
-bun run benchmark:production reports/production.json 3
-cp reports/benchmark-accuracy.json assets/benchmarks/accuracy.json
-cp reports/production.json assets/benchmarks/pipeline.json
-bun run benchmark:chart             # redraws summary.svg and summary-dark.svg
-```
-
-Then update the tables and the date at the top of this page. Each report records the package version, time, fixture hash and source fingerprints, so its numbers can be traced to the code that produced them.
+Run the commands above to write fresh measurements to `reports/`. Each report includes the version, time and fixture identity for the run.
 
 ## Limits
 

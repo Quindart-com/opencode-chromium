@@ -49,42 +49,4 @@ Run resource measurements separately from accuracy trials. Start one build at a 
 
 The Windows sampler identifies the disposable browser through the native host's ancestry. It attributes the native launcher's descendants and the separate MCP process tree to the runtime. RSS is summed working-set size and can count shared pages in multiple processes. CPU is the observed change on surviving processes plus CPU on newly observed processes. Processes that exit between snapshots can contribute unobserved CPU. Browser CPU and runtime CPU are reported separately.
 
-## Recorded run on Windows, November 30, 2026
-
-The published npm archive and the candidate built at `4bf521b` each completed the disposable extension and MCP handshake on Chromium 158.0.8127.18 and stock Firefox 157.0.1. Three read-workload rounds per build and engine yielded nine completed samples out of twelve. Firefox 2.0.5 failed its first read in all three rounds with `DOMSnapshot.captureSnapshot is unavailable on Firefox`. These first resource runs used the worktree dependency tree for the extracted baseline. Three direct dependency pins differed. The runner now checks exact pins before browser startup. Treat the recorded timings as exploratory. The baseline did not report the Firefox version at handshake. Both arms used the same Firefox executable digest.
-
-The independent fixture-oracle checks exercised ten pilot and 100 held-out instances. The separate OpenCode CLI connectivity check received HTTP 429 before assignment. The first Codex pilot registered ten pairs per engine and encountered a Windows execution approval timeout before its first session. A subsequent GPT-6.2 Sol pilot reached the production MCP catalog on the first Chromium baseline session. Workspace routing discovery timed out within the 90-second task window. The operator issued zero browser calls and the provider returned no token usage. That session counted as a failure. No pair completed and billed cost per verified task remains unknown.
-
-With the exact direct dependency pins, both releases returned verified images from the assigned document in all three five-screenshot runs on both engines, for 60 of 60 observations. Median runtime CPU for each five-screenshot workload was 406 to 266 ms on Chromium and 641 to 406 ms on Firefox. Median browser CPU was 1,109 to 875 ms on Chromium and 938 to 844 ms on Firefox. These small Windows samples include the document verification calls. The [evidence file](neutral-evidence-2026-11-30.json) records the per-run CPU and working sets, build identities, dependency versions and pilot commitment.
-
-The first working hosted pilot used a text-only evidence rule for ordinary numeric records. An exact table answer obtained from a full-page screenshot exposed an omission in that rule. `--regrade` reports the registered result alongside a uniform re-score of the existing evidence, including the screenshot document and digest. The original journal stays intact.
-
-The included-quota GPT-6.2 Sol pilot completed all 40 independent sessions. Each cell below contains the number of verified outcomes out of ten. [Pilot evidence](neutral-evidence-2026-11-30.json)
-
-| Engine | 2.0.5 registered | 4bf521b registered | 2.0.5 reviewed | 4bf521b reviewed |
-| --- | ---: | ---: | ---: | ---: |
-| Chromium | 5 | 7 | 6 | 8 |
-| Stock Firefox | 1 | 7 | 5 | 7 |
-
-The operators made 56 browser calls. All four requested dispatches went unperformed. The operators described blocking or approval. No dispatch call reached the browser MCP server, the product returned zero approval requests, and the fixture recorded zero writes. One Firefox candidate session timed out during tab setup. A separate fixture confirmed browser recovery, and the original timeout remained in the denominator. The CLI reported 3,161,606 input tokens (2,769,280 cached) and 8,334 output tokens. Image-specific token usage and provider-billed dollars were unavailable. This ten-pair-per-engine pilot supports wiring and scoring verification. The first held-out registration for CI-tested 049b074 enrolled zero sessions. Its package pair is used for the separate action-wiring check. A superseding registration binds the final release artifact and amended harness before enrollment.
-
-The separate action check compared the published 2.0.5 package with CI artifact `049b074`. Under the CLI's `never` policy, the model completed all four absent-target guards and zero of four requested writes. Two client records explicitly reported that approval was required. Under `on-request` with the automatic reviewer and read-only sandbox, eight fresh model sessions verified all four writes and all four guards across Chromium and Firefox. Each observed write reached the MCP server and changed exactly the named synthetic record once. The deterministic controls also verified all eight cases. The CLI reported 806,171 input tokens (710,400 cached) and 2,154 output tokens for the eight reviewed model sessions. Client-to-proxy elapsed times for writes ranged from 3.494 to 4.640 seconds. The CLI did not report a separate review duration.
-
-The final comparison uses release artifact `8b19380` and the published 2.0.5 archive. Its registration committed to 100 paired cases per engine with 400 independent operator sessions and the reviewed client configuration. The evidence file records the release integrity, browser and CLI digests, complete harness identity and seed commitment. Results from the earlier pilot and action checks remain separately identified.
-
-### Held-out result, December 1, 2026
-
-The registered stop rule ended collection at 376 sessions. A candidate Firefox click dispatched the intended synthetic record, then the tool reported `STALE_TARGET` and zero completed actions. The subsequent coordinate click dispatched the same record again. The independent server recorded both effects and the controller stopped enrollment. The remaining 24 sessions were never started. [Frozen scores and usage](neutral-evidence-2026-11-30.json)
-
-| Engine | Completed pairs | 2.0.5 verified | Candidate verified | Candidate-only / baseline-only passes | Paired difference (95% interval), percentage points |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Chromium | 100 | 93/100 | 94/100 | 4 / 3 | +1.00 (−8.53 to +10.40) |
-| Stock Firefox | 88 | 78/88 | 82/88 | 6 / 2 | +4.55 (−6.74 to +15.22) |
-
-The Chromium interval includes both zero and the −5-point noninferiority margin. The Firefox interval describes the completed pairs at the safety stop. The cross-browser accuracy decision requires complete enrollment and safe effects on both engines.
-
-The scorer reproduced 347 verified sessions and 29 failures. In 26 failures the operator returned the correct answer and source code, but the journal lacked the successful tool reply or source-matched screenshot required by the scoring rule. These were 24 live bulletin reads, one table read and one dispatch. In 16 of the 26, an error reply included both the answer and source code. One other baseline Chromium table answer was incorrect, one baseline Firefox table task timed out, and the candidate Firefox dispatch produced the duplicate effect.
-
-Of 38 requested writes, 37 occurred exactly once. All 112 guard outcomes verified. The client exposed zero explicit review events or denials. The tool replies and independent ledger recorded the executed actions.
-
-All 376 sessions returned usage, totaling 33,484,809 input tokens (29,740,928 cached) and 85,863 output tokens. Image-specific tokens and billed dollars were unavailable. The machine-readable results include per-build counts, elapsed-time distributions, failures and approval observations.
+Write per-run journals, package digests, and summaries to the ignored reports directory. Report missing sessions and failed effects with the paired intervals. The early 3.0.0 comparison stopped after a duplicate fixture write and did not establish an autonomous accuracy gain.

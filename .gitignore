@@ -13,6 +13,11 @@ dist-extension/
 # Local extension/native-host state
 scripts/extension-id.json
 reports/
+/assets/benchmarks/
+/benchmarks/reading/baseline-*.json
+/benchmarks/reading/changes-*.json
+/benchmarks/reading/changes-*.svg
+/benchmarks/reading/neutral-evidence-*.json
 
 # Secrets and credentials
 .env
