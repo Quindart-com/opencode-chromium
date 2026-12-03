@@ -14,7 +14,10 @@ import { decisionUsage } from "../native-host/dist/decisions/usage.js";
 import { SEMANTIC_MODELS } from "../native-host/dist/semantic-models.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const fixtureMessages = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(path.join(root, "extension-src/public/_locales/en/messages.json"), "utf8"))).map(([key, value]) => [key, value.message]));
+const messagesFor = (locale) => Object.fromEntries(Object.entries(JSON.parse(
+  fs.readFileSync(path.join(root, "extension", "_locales", locale, "messages.json"), "utf8"),
+)).map(([key, value]) => [key, value.message]));
+const fixtureMessages = messagesFor("en");
 const storeFixture = process.argv.includes("--store-fixture");
 const fixtureVersion = storeFixture ? JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version : "1.9.1";
 fs.mkdirSync(path.join(root, "reports"), { recursive: true });
@@ -549,7 +552,7 @@ try {
   decisionSettings = { ...decisionSettings, provider: "jev", route: "openrouter", shareText: true, ready: true };
   profileLabel = "A deliberately long browser profile label for a compact popup layout check";
   for (const locale of ["en", "fr", "es", "pt_BR", "ru", "zh_CN"]) {
-    const messages = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(path.join(root, "extension-src/public/_locales", locale, "messages.json"), "utf8"))).map(([key, value]) => [key, value.message]));
+    const messages = messagesFor(locale);
     await page.evaluate(data => sessionStorage.setItem("review-locale", JSON.stringify(data)), { messages, locale });
     for (const width of [320, 380]) {
       await page.setViewportSize({ width, height: 580 }); await page.reload();

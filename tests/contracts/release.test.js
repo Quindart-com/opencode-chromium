@@ -53,8 +53,8 @@ describe("popup privacy surface", () => {
       cache: { kind: "local" },
     });
     expect(sanitizeSemanticForPopup(null)).toBeNull();
-    const messages = JSON.parse(fs.readFileSync(path.join(root, "extension-src", "public", "_locales", "en", "messages.json"), "utf8"));
-    expect(messages.developerDetails.message).toBe("Developer details");
+    const messages = JSON.parse(fs.readFileSync(path.join(root, "extension-src", "public", "locales", "en.json"), "utf8"));
+    expect(messages.developerDetails).toBe("Developer details");
   });
 
   test("maskIdentifier reveals only the edges of an identifier", () => {
