@@ -92,7 +92,7 @@ no analytics. Help and release-note links open GitHub only when you select them.
   bundle (a standard Hugging Face transformer) to a local cache directory you
   can inspect and delete from the extension popup. Local semantic inference
   happens in the native host. Model downloads contact the model distributor.
-- **Local diagnostics.** Version 2.0.6 keeps diagnostics on your machine by default.
+- **Local diagnostics.** Version 3.0.0 keeps diagnostics on your machine by default.
   The diagnostics preference starts on. A separately configured build can send bounded, aggregated
   tool outcomes, allowlisted error codes, coarse timing, retry/recovery categories,
   release, browser family/major version and OS family through a Quindart endpoint
