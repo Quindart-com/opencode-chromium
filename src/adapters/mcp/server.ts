@@ -2,7 +2,7 @@
 import type { AgentBrowserRuntime } from "../../core/runtime.ts";
 import type { RuntimeTool } from "../../core/tool-definition.ts";
 import { record } from "../../shared/values.ts";
-import { imageCandidates,sanitizeImages } from "../image-content.ts";
+import { artifactResultText,collectImageContent,sanitizeImages } from "../image-content.ts";
 
 import { McpServer,ResourceTemplate } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
@@ -91,42 +91,13 @@ function equalSecret(first: string | undefined, second: string | undefined) {
 }
 
 function conciseText(result: unknown) {
-  const text = JSON.stringify(sanitizeImagePayloads(result)) ?? "null";
-  return text.length <= 4000 ? text : JSON.stringify({
-    ok: record(result).ok,
-    status: record(result).status,
-    sessionId: record(result).sessionId,
-    summary: record(result).summary ?? "Full output is available as the returned artifact resource.",
-    artifact: record(result).artifact,
-    ...(record(result).authorization ? { authorization: record(result).authorization } : {}),
-    ...contractMetadata(),
-  });
+  return artifactResultText(result, sanitizeImagePayloads(result), 4000,
+    "Full output is available as the returned artifact resource.", contractMetadata());
 }
 
 interface ServerOptions { transport: string; host: string; port: number; authTokenEnv: string; allowedOrigins: string[]; blockedOrigins: string[]; help?: boolean }
-const IMAGE_ATTACHMENT_LIMIT = 4;
-
-
-
-
-
-function mcpImageContent(result: unknown, runtime: Pick<AgentBrowserRuntime, "artifacts">): { type: "image"; data: string; mimeType: string }[] {
-  try {
-    const images = [];
-    for (const candidate of imageCandidates(result)) {
-      if (images.length >= IMAGE_ATTACHMENT_LIMIT) break;
-      if (typeof candidate.base64 === "string") {
-        images.push({ type: "image" as const, data: candidate.base64, mimeType: candidate.mimeType });
-      } else if (runtime?.artifacts) {
-        const artifact = runtime.artifacts.read(candidate.artifactId ?? candidate.uri ?? "");
-        if (artifact?.data) images.push({ type: "image" as const, data: Buffer.from(artifact.data).toString("base64"), mimeType: candidate.mimeType });
-      }
-    }
-    return images;
-  } catch {
-    // Image content is an enhancement; never fail the tool result for it.
-  }
-  return [];
+function mcpImageContent(result: unknown, runtime: Pick<AgentBrowserRuntime, "artifacts">) {
+  return collectImageContent(result, runtime?.artifacts, (mimeType, data) => ({ type: "image" as const, data, mimeType }));
 }
 
 function sanitizeImagePayloads(value: unknown): unknown { return sanitizeImages(value, "content"); }

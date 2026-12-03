@@ -72,3 +72,126 @@ export function nodeFrameId(nodeId: unknown): string | undefined {
   const id = decodeURIComponent(nodeId.split(":")[1] ?? "");
   return id === "main" ? undefined : id;
 }
+
+type Clip = { x: number; y: number; width: number; height: number };
+
+export function normalizeObservationClip(clip?: Clip) {
+  return clip && Number.isFinite(clip.x) && Number.isFinite(clip.y) && Number.isFinite(clip.width) && Number.isFinite(clip.height)
+    ? {
+        x: Math.round(clip.x),
+        y: Math.round(clip.y),
+        width: Math.max(1, Math.round(clip.width)),
+        height: Math.max(1, Math.round(clip.height)),
+      }
+    : null;
+}
+
+// Visual maps skip tiny rectangles. Inspection also keeps one more level of selector ancestry.
+export function observationElementsSource({ compactLimit, textLimit, minRectSize, selectorDepth }: { compactLimit: number; textLimit: number | "maxText"; minRectSize: number; selectorDepth: number }) {
+  return `
+    const compact = (value, max = ${compactLimit}) => String(value || '').replace(/\\s+/g, ' ').trim().slice(0, max);
+    const textOf = (element, max = ${textLimit}) => compact(element.innerText || (element.matches('input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]') ? '' : element.value) || element.textContent || '', max);
+    const textById = (id) => id ? compact((document.getElementById(id)?.innerText || document.getElementById(id)?.textContent || ''), 180) : '';
+    const visible = (element) => {
+      if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
+      for (const rect of element.getClientRects()) {
+        if (rect.width > ${minRectSize} && rect.height > ${minRectSize}) return true;
+      }
+      return false;
+    };
+    const boxFor = (element) => {
+      const rect = element.getBoundingClientRect();
+      return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
+    };
+    const inViewport = (element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.bottom >= 0 && rect.right >= 0 && rect.top <= innerHeight && rect.left <= innerWidth;
+    };
+    const selectorFor = (element) => {
+      if (element.id) return '#' + CSS.escape(element.id);
+      const parts = [];
+      for (let node = element; node && node.nodeType === Node.ELEMENT_NODE && node !== document.documentElement; node = node.parentElement) {
+        let part = node.localName;
+        if (!part) break;
+        const role = node.getAttribute('role');
+        if (role && parts.length === 0) part += '[role="' + CSS.escape(role) + '"]';
+        if (node.classList.length) part += '.' + [...node.classList].slice(0, 2).map((name) => CSS.escape(name)).join('.');
+        const parent = node.parentElement;
+        if (parent) {
+          const siblings = [...parent.children].filter((sibling) => sibling.localName === node.localName);
+          if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
+        }
+        parts.unshift(part);
+        if (parts.length >= ${selectorDepth}) break;
+      }
+      return parts.join(' > ');
+    };
+    const nameFor = (element) => {
+      const labelledBy = compact(String(element.getAttribute('aria-labelledby') || '').split(/\\s+/).map(textById).filter(Boolean).join(' '), 180);
+      return compact(element.getAttribute('aria-label') || labelledBy || element.getAttribute('placeholder') || element.getAttribute('alt') || element.getAttribute('title') || element.labels?.[0]?.innerText || '', 180);
+    };
+    const interactive = (element) => element.matches('a,button,input,textarea,select,[role="button"],[role="link"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="textbox"],[role="combobox"],[role="tab"],[tabindex],summary,label,[contenteditable],option');
+  `;
+}
+
+export function searchElementKindSource() {
+  return `
+    const kindFor = (element) => {
+      const tag = element.localName;
+      const role = element.getAttribute('role');
+      if (/^h[1-6]$/.test(tag)) return 'heading';
+      if (tag === 'a') return 'link';
+      if (tag === 'button' || role === 'button') return 'button';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || element.isContentEditable) return 'field';
+      if (tag === 'option') return 'option';
+      if (tag === 'form') return 'form';
+      if (tag === 'main' || tag === 'section' || tag === 'article' || tag === 'nav' || tag === 'aside' || role === 'region') return 'region';
+      if (element.hasAttribute('aria-live') || role === 'status' || role === 'alert') return 'status';
+      return role || 'element';
+    };
+  `;
+}
+
+export function observationScopeSource() {
+  return `
+    const intersectsClip = (element) => {
+      if (!requestedClip) return true;
+      const rect = element.getBoundingClientRect();
+      const left = Math.max(rect.left, requestedClip.x);
+      const top = Math.max(rect.top, requestedClip.y);
+      const right = Math.min(rect.right, requestedClip.x + requestedClip.width);
+      const bottom = Math.min(rect.bottom, requestedClip.y + requestedClip.height);
+      return right > left && bottom > top;
+    };
+    const rootForScope = () => {
+      if (requestedNodeId) {
+        return { root: agentNodeById(requestedNodeId), mode: 'node' };
+      }
+      if (requestedSelector) {
+        const node = agentUnique(requestedSelector);
+        if (node) return { root: node, mode: 'selector' };
+      }
+      if (requestedScope === 'focused' || requestedScope === 'auto') {
+        const root = agentDialogRoot();
+        if (root) return { root, mode: 'focused' };
+      }
+      return { root: document, mode: requestedScope === 'viewport' ? 'viewport' : 'page' };
+    };
+  `;
+}
+
+export function scopedCandidatesSource() {
+  return `
+    const scopeInfo = rootForScope();
+    const queryRoot = scopeInfo.root === document ? document : scopeInfo.root;
+    const rawCandidates = queryRoot === document
+      ? [...document.querySelectorAll(candidateSelector)]
+      : [queryRoot, ...queryRoot.querySelectorAll(candidateSelector)];
+    const candidates = [...new Set(rawCandidates)]
+      .filter(visible)
+      .filter((element) => scopeInfo.mode !== 'viewport' || inViewport(element))
+      .filter(intersectsClip)
+  `;
+}

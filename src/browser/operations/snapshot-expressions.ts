@@ -1,8 +1,7 @@
-import { pageStateSource } from "./page-state.ts";
+import { normalizeObservationClip,observationElementsSource,observationScopeSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
 export function domSnapshotExpression() {
   return `(() => {
     ${pageStateSource()}
-    const previousNodeMap = agentState.nodes;
     const selectorFor = (element) => {
       if (element.id) return '#' + CSS.escape(element.id);
       const parts = [];
@@ -63,88 +62,17 @@ export function pageSearchUnitsExpression(options: PageSearchOptions = {}) {
   const scope = options.scope !== undefined && ["auto", "page", "viewport", "focused"].includes(options.scope) ? options.scope : "auto";
   const rootSelector = typeof options.selector === "string" && options.selector.length > 0 ? options.selector : null;
   const containerNodeId = typeof options.containerNodeId === "string" && options.containerNodeId.length > 0 ? options.containerNodeId : null;
-  const clip = options.clip && Number.isFinite(options.clip.x) && Number.isFinite(options.clip.y) && Number.isFinite(options.clip.width) && Number.isFinite(options.clip.height)
-    ? {
-        x: Math.round(options.clip.x),
-        y: Math.round(options.clip.y),
-        width: Math.max(1, Math.round(options.clip.width)),
-        height: Math.max(1, Math.round(options.clip.height)),
-      }
-    : null;
+  const clip = normalizeObservationClip(options.clip);
   return `(() => {
     ${pageStateSource()}
-    const previousNodeMap = agentState.nodes;
     const maxUnits = ${JSON.stringify(maxUnits)};
     const requestedScope = ${JSON.stringify(scope)};
     const requestedSelector = ${JSON.stringify(rootSelector)};
-    const requestedContainerNodeId = ${JSON.stringify(containerNodeId)};
+    const requestedNodeId = ${JSON.stringify(containerNodeId)};
     const requestedClip = ${JSON.stringify(clip)};
-    const compact = (value, max = 500) => String(value || '').replace(/\\s+/g, ' ').trim().slice(0, max);
-    const textOf = (element, max = 500) => compact(element.innerText || (element.matches('input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]') ? '' : element.value) || element.textContent || '', max);
-    const textById = (id) => id ? compact((document.getElementById(id)?.innerText || document.getElementById(id)?.textContent || ''), 180) : '';
-    const visible = (element) => {
-      if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
-      const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
-      for (const rect of element.getClientRects()) {
-        if (rect.width > 0 && rect.height > 0) return true;
-      }
-      return false;
-    };
-    const boxFor = (element) => {
-      const rect = element.getBoundingClientRect();
-      return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
-    };
-    const inViewport = (element) => {
-      const rect = element.getBoundingClientRect();
-      return rect.bottom >= 0 && rect.right >= 0 && rect.top <= innerHeight && rect.left <= innerWidth;
-    };
-    const intersectsClip = (element) => {
-      if (!requestedClip) return true;
-      const rect = element.getBoundingClientRect();
-      const left = Math.max(rect.left, requestedClip.x);
-      const top = Math.max(rect.top, requestedClip.y);
-      const right = Math.min(rect.right, requestedClip.x + requestedClip.width);
-      const bottom = Math.min(rect.bottom, requestedClip.y + requestedClip.height);
-      return right > left && bottom > top;
-    };
-    const selectorFor = (element) => {
-      if (element.id) return '#' + CSS.escape(element.id);
-      const parts = [];
-      for (let node = element; node && node.nodeType === Node.ELEMENT_NODE && node !== document.documentElement; node = node.parentElement) {
-        let part = node.localName;
-        if (!part) break;
-        const role = node.getAttribute('role');
-        if (role && parts.length === 0) part += '[role="' + CSS.escape(role) + '"]';
-        if (node.classList.length) part += '.' + [...node.classList].slice(0, 2).map((name) => CSS.escape(name)).join('.');
-        const parent = node.parentElement;
-        if (parent) {
-          const siblings = [...parent.children].filter((sibling) => sibling.localName === node.localName);
-          if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
-        }
-        parts.unshift(part);
-        if (parts.length >= 4) break;
-      }
-      return parts.join(' > ');
-    };
-    const nameFor = (element) => {
-      const labelledBy = compact(String(element.getAttribute('aria-labelledby') || '').split(/\\s+/).map(textById).filter(Boolean).join(' '), 180);
-      return compact(element.getAttribute('aria-label') || labelledBy || element.getAttribute('placeholder') || element.getAttribute('alt') || element.getAttribute('title') || element.labels?.[0]?.innerText || '', 180);
-    };
-    const kindFor = (element) => {
-      const tag = element.localName;
-      const role = element.getAttribute('role');
-      if (/^h[1-6]$/.test(tag)) return 'heading';
-      if (tag === 'a') return 'link';
-      if (tag === 'button' || role === 'button') return 'button';
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || element.isContentEditable) return 'field';
-      if (tag === 'option') return 'option';
-      if (tag === 'form') return 'form';
-      if (tag === 'main' || tag === 'section' || tag === 'article' || tag === 'nav' || tag === 'aside' || role === 'region') return 'region';
-      if (element.hasAttribute('aria-live') || role === 'status' || role === 'alert') return 'status';
-      return role || 'element';
-    };
-    const interactive = (element) => element.matches('a,button,input,textarea,select,[role="button"],[role="link"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="textbox"],[role="combobox"],[tabindex],summary,label,[contenteditable],option');
+    ${observationElementsSource({ compactLimit: 500, textLimit: 500, minRectSize: 0, selectorDepth: 4 })}
+    ${searchElementKindSource()}
+    ${observationScopeSource()}
     const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')]
       .filter(visible)
       .map((element) => ({ element, level: Number(element.localName.slice(1)), text: textOf(element, 120) }))
@@ -164,21 +92,6 @@ export function pageSearchUnitsExpression(options: PageSearchOptions = {}) {
       return compact(nameFor(landmark) || landmark.getAttribute('role') || landmark.localName, 120) || null;
     };
     const idFor = agentNodeId;
-    const focusedRoot = agentDialogRoot;
-    const rootForScope = () => {
-      if (requestedContainerNodeId) {
-        return { root: agentNodeById(requestedContainerNodeId), mode: 'node' };
-      }
-      if (requestedSelector) {
-        const node = agentUnique(requestedSelector);
-        if (node) return { root: node, mode: 'selector' };
-      }
-      if (requestedScope === 'focused' || requestedScope === 'auto') {
-        const root = focusedRoot();
-        if (root) return { root, mode: 'focused' };
-      }
-      return { root: document, mode: requestedScope === 'viewport' ? 'viewport' : 'page' };
-    };
     const candidateSelector = 'a,button,input,textarea,select,[role],[tabindex],summary,label,[contenteditable],details,option,h1,h2,h3,h4,h5,h6,main,section,article,nav,aside,form,dialog,[aria-live]';
     const priority = (element) => {
       const kind = kindFor(element);
@@ -187,15 +100,7 @@ export function pageSearchUnitsExpression(options: PageSearchOptions = {}) {
       if (interactive(element)) return 2;
       return 1;
     };
-    const scopeInfo = rootForScope();
-    const queryRoot = scopeInfo.root === document ? document : scopeInfo.root;
-    const rawCandidates = queryRoot === document
-      ? [...document.querySelectorAll(candidateSelector)]
-      : [queryRoot, ...queryRoot.querySelectorAll(candidateSelector)];
-    const candidates = [...new Set(rawCandidates)]
-      .filter(visible)
-      .filter((element) => scopeInfo.mode !== 'viewport' || inViewport(element))
-      .filter(intersectsClip)
+    ${scopedCandidatesSource()}
       .filter((element) => interactive(element) || textOf(element, 240).length > 0)
       .sort((first, second) => {
         const byPriority = priority(second) - priority(first);

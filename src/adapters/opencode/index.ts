@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import { z } from "zod";
 import { markBrowserClientUsed,startBrowserClientPresence } from "../../browser/client-identity.ts";
 import { announceBrowserClient,resetBrowserClientConnections } from "../../browser/client.ts";
@@ -13,7 +12,7 @@ import type { BrowserContext,RuntimeTool } from "../../core/tool-definition.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
 import { memoryEnabledForServer } from "../../memory/index.ts";
 import { record } from "../../shared/values.ts";
-import { imageCandidates,sanitizeImages } from "../image-content.ts";
+import { artifactResultText,collectImageContent,sanitizeImages } from "../image-content.ts";
 import { trackRuntime } from "../runtime-activity.ts";
 
 
@@ -26,57 +25,25 @@ interface OpenCodeContext { runtime?: AgentBrowserRuntime; logger?: Pick<ReturnT
   tool?: { reload?(): unknown | Promise<unknown>; add?(name: string, tool: NativeTool): unknown | Promise<unknown>; transform?(input: (editor: ToolEditor) => unknown): unknown | Promise<unknown> };
   addTool?(name: string, tool: NativeTool): unknown | Promise<unknown>;
 }
-const IMAGE_ATTACHMENT_LIMIT = 4;
-
-
-
-
-
-function toAttachment(mimeType: string, data: Uint8Array) {
-  if (!data) return null;
-  const extension = IMAGE_EXTENSION_BY_MIME[mimeType] ?? "png";
-  return {
-    type: "file" as const,
-    mime: mimeType,
-    filename: `screenshot.${extension}`,
-    url: `data:${mimeType};base64,${Buffer.from(data).toString("base64")}`,
-  };
-}
 
 function imageAttachments(result: unknown, runtime: Pick<AgentBrowserRuntime, "artifacts">) {
-  try {
-    const attachments = [];
-    for (const candidate of imageCandidates(result)) {
-      if (attachments.length >= IMAGE_ATTACHMENT_LIMIT) break;
-      if (typeof candidate.base64 === "string") {
-        const attachment = toAttachment(candidate.mimeType, Buffer.from(candidate.base64, "base64"));
-        if (attachment) attachments.push(attachment);
-      } else if (runtime?.artifacts) {
-        const artifact = runtime.artifacts.read(candidate.artifactId ?? candidate.uri ?? "");
-        const attachment = artifact?.data ? toAttachment(candidate.mimeType, artifact.data) : null;
-        if (attachment) attachments.push(attachment);
-      }
-    }
-    return attachments.length > 0 ? attachments : undefined;
-  } catch {
-    // Attachments are an enhancement; never fail the tool result for them.
-  }
-  return undefined;
+  const attachments = collectImageContent(result, runtime?.artifacts, (mime, base64) => ({
+    type: "file" as const,
+    mime,
+    filename: "screenshot." + (IMAGE_EXTENSION_BY_MIME[mime] ?? "png"),
+    url: "data:" + mime + ";base64," + base64,
+  }), true);
+  return attachments.length ? attachments : undefined;
 }
 
 function sanitizeImagePayloads(value: unknown): unknown { return sanitizeImages(value, "attachment"); }
 
 function concise(result: unknown) {
-  const text = JSON.stringify(sanitizeImagePayloads(result)) ?? "null";
-  if (text.length <= 4096) return text;
-  return JSON.stringify({
-    ok: record(result).ok,
-    status: record(result).status,
-    sessionId: record(result).sessionId,
-    summary: record(result).summary ?? "The complete result is available through the artifact URI.",
-    artifact: record(result).artifact,
-    ...(record(result).authorization ? { authorization: record(result).authorization } : {}),
-  });
+  return artifactResultText(result, sanitizeImagePayloads(result), 4096, "The complete result is available through the artifact URI.");
+}
+
+function executeTool(runtime: AgentBrowserRuntime, name: string, definition: RuntimeTool, args: unknown, context: BrowserContext, agent: string) {
+  return trackRuntime(runtime).call(() => dispatchBrowserTool({ [name]: definition }, name, args, { ...context, agent }));
 }
 
 function nativeTool(name: string, definition: RuntimeTool, runtime: AgentBrowserRuntime) {
@@ -92,10 +59,7 @@ function nativeTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
     codemode: false,
     async execute(args: unknown, context: BrowserContext = {}) {
       markBrowserClientUsed();
-      const result = await trackRuntime(runtime).call(() => dispatchBrowserTool({ [name]: definition }, name, args, {
-        ...context,
-        agent: "opencode-v2",
-      }));
+      const result = await executeTool(runtime, name, definition, args, context, "opencode-v2");
       const output = concise(result);
       return {
         output,
@@ -113,10 +77,7 @@ function legacyTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
     description: definition.description,
     args: definition.inputSchema instanceof z.ZodObject ? definition.inputSchema.shape : {},
     async execute(args: unknown, context: BrowserContext) {
-      const result = await trackRuntime(runtime).call(() => dispatchBrowserTool({ [name]: definition }, name, args, {
-        ...context,
-        agent: "opencode",
-      }));
+      const result = await executeTool(runtime, name, definition, args, context, "opencode");
       return {
         title: typeof record(result).summary === "string" ? String(record(result).summary) : `Completed ${name}`,
         output: concise(result),

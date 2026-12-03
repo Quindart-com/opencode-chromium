@@ -1,4 +1,4 @@
-import { pageStateSource } from "./page-state.ts";
+import { normalizeObservationClip,observationElementsSource,observationScopeSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
 export type InspectionOptions = { maxResults?: number; scope?: string; selector?: string; nodeId?: string; query?: string; detail?: string; clip?: { x: number; y: number; width: number; height: number }; tabId?: number; depth?: number; maxChildren?: number; maxText?: number };
 export function visualMapExpression(options: InspectionOptions = {}) {
   const maxResults = options.maxResults !== undefined && Number.isInteger(options.maxResults) && options.maxResults > 0 ? Math.min(options.maxResults, 250) : 80;
@@ -7,17 +7,9 @@ export function visualMapExpression(options: InspectionOptions = {}) {
   const containerNodeId = typeof options.nodeId === "string" && options.nodeId.length > 0 ? options.nodeId : null;
   const query = typeof options.query === "string" && options.query.length > 0 ? options.query : "";
   const detail = options.detail === "debug" ? "debug" : "lean";
-  const clip = options.clip && Number.isFinite(options.clip.x) && Number.isFinite(options.clip.y) && Number.isFinite(options.clip.width) && Number.isFinite(options.clip.height)
-    ? {
-        x: Math.round(options.clip.x),
-        y: Math.round(options.clip.y),
-        width: Math.max(1, Math.round(options.clip.width)),
-        height: Math.max(1, Math.round(options.clip.height)),
-      }
-    : null;
+  const clip = normalizeObservationClip(options.clip);
   return `(() => {
     ${pageStateSource()}
-    const previousNodeMap = agentState.nodes;
     const maxResults = ${JSON.stringify(maxResults)};
     const requestedScope = ${JSON.stringify(scope)};
     const requestedSelector = ${JSON.stringify(rootSelector)};
@@ -25,58 +17,8 @@ export function visualMapExpression(options: InspectionOptions = {}) {
     const requestedQuery = ${JSON.stringify(query)};
     const requestedDetail = ${JSON.stringify(detail)};
     const requestedClip = ${JSON.stringify(clip)};
-    const compact = (value, max = 240) => String(value || '').replace(/\\s+/g, ' ').trim().slice(0, max);
-    const textOf = (element, max = 240) => compact(element.innerText || (element.matches('input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]') ? '' : element.value) || element.textContent || '', max);
-    const textById = (id) => id ? compact((document.getElementById(id)?.innerText || document.getElementById(id)?.textContent || ''), 180) : '';
-    const visible = (element) => {
-      if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
-      const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
-      for (const rect of element.getClientRects()) {
-        if (rect.width > 1 && rect.height > 1) return true;
-      }
-      return false;
-    };
-    const boxFor = (element) => {
-      const rect = element.getBoundingClientRect();
-      return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
-    };
-    const inViewport = (element) => {
-      const rect = element.getBoundingClientRect();
-      return rect.bottom >= 0 && rect.right >= 0 && rect.top <= innerHeight && rect.left <= innerWidth;
-    };
-    const intersectsClip = (element) => {
-      if (!requestedClip) return true;
-      const rect = element.getBoundingClientRect();
-      const left = Math.max(rect.left, requestedClip.x);
-      const top = Math.max(rect.top, requestedClip.y);
-      const right = Math.min(rect.right, requestedClip.x + requestedClip.width);
-      const bottom = Math.min(rect.bottom, requestedClip.y + requestedClip.height);
-      return right > left && bottom > top;
-    };
-    const selectorFor = (element) => {
-      if (element.id) return '#' + CSS.escape(element.id);
-      const parts = [];
-      for (let node = element; node && node.nodeType === Node.ELEMENT_NODE && node !== document.documentElement; node = node.parentElement) {
-        let part = node.localName;
-        if (!part) break;
-        const role = node.getAttribute('role');
-        if (role && parts.length === 0) part += '[role="' + CSS.escape(role) + '"]';
-        if (node.classList.length) part += '.' + [...node.classList].slice(0, 2).map((name) => CSS.escape(name)).join('.');
-        const parent = node.parentElement;
-        if (parent) {
-          const siblings = [...parent.children].filter((sibling) => sibling.localName === node.localName);
-          if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
-        }
-        parts.unshift(part);
-        if (parts.length >= 4) break;
-      }
-      return parts.join(' > ');
-    };
-    const nameFor = (element) => {
-      const labelledBy = compact(String(element.getAttribute('aria-labelledby') || '').split(/\\s+/).map(textById).filter(Boolean).join(' '), 180);
-      return compact(element.getAttribute('aria-label') || labelledBy || element.getAttribute('placeholder') || element.getAttribute('alt') || element.getAttribute('title') || element.labels?.[0]?.innerText || '', 180);
-    };
+    ${observationElementsSource({ compactLimit: 240, textLimit: 240, minRectSize: 1, selectorDepth: 4 })}
+    ${observationScopeSource()}
     const kindFor = (element) => {
       const tag = element.localName;
       const role = element.getAttribute('role');
@@ -97,23 +39,7 @@ export function visualMapExpression(options: InspectionOptions = {}) {
       if (/^h[1-6]$/.test(tag)) return 'heading';
       return role || tag || 'element';
     };
-    const interactive = (element) => element.matches('a,button,input,textarea,select,[role="button"],[role="link"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="textbox"],[role="combobox"],[role="tab"],[tabindex],summary,label,[contenteditable],option');
     const idFor = agentNodeId;
-    const focusedRoot = agentDialogRoot;
-    const rootForScope = () => {
-      if (requestedNodeId) {
-        return { root: agentNodeById(requestedNodeId), mode: 'node' };
-      }
-      if (requestedSelector) {
-        const node = agentUnique(requestedSelector);
-        if (node) return { root: node, mode: 'selector' };
-      }
-      if (requestedScope === 'focused' || requestedScope === 'auto') {
-        const root = focusedRoot();
-        if (root) return { root, mode: 'focused' };
-      }
-      return { root: document, mode: requestedScope === 'viewport' ? 'viewport' : 'page' };
-    };
     const lexicalScore = (value) => {
       const query = compact(requestedQuery, 240).toLowerCase();
       if (!query) return 0;
@@ -131,15 +57,7 @@ export function visualMapExpression(options: InspectionOptions = {}) {
       return Boolean(hit && hit !== element && !element.contains(hit));
     };
     const candidateSelector = 'a,button,input,textarea,select,[role],[tabindex],summary,label,[contenteditable],details,option,svg,[aria-label],[title],dialog,form,h1,h2,h3,h4,h5,h6';
-    const scopeInfo = rootForScope();
-    const queryRoot = scopeInfo.root === document ? document : scopeInfo.root;
-    const rawCandidates = queryRoot === document
-      ? [...document.querySelectorAll(candidateSelector)]
-      : [queryRoot, ...queryRoot.querySelectorAll(candidateSelector)];
-    const candidates = [...new Set(rawCandidates)]
-      .filter(visible)
-      .filter((element) => scopeInfo.mode !== 'viewport' || inViewport(element))
-      .filter(intersectsClip)
+    ${scopedCandidatesSource()}
       .filter((element) => interactive(element) || nameFor(element) || textOf(element, 80))
       .map((element) => {
         const label = nameFor(element) || textOf(element, 160) || kindFor(element);
@@ -210,60 +128,9 @@ export function pageInspectExpression(options: InspectionOptions = {}) {
     const maxDepth = ${JSON.stringify(depth)};
     const maxChildren = ${JSON.stringify(maxChildren)};
     const maxText = ${JSON.stringify(maxText)};
-    const compact = (value, max = 500) => String(value || '').replace(/\\s+/g, ' ').trim().slice(0, max);
-    const textOf = (element, max = maxText) => compact(element.innerText || (element.matches('input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]') ? '' : element.value) || element.textContent || '', max);
-    const textById = (id) => id ? compact((document.getElementById(id)?.innerText || document.getElementById(id)?.textContent || ''), 180) : '';
-    const visible = (element) => {
-      if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
-      const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
-      for (const rect of element.getClientRects()) {
-        if (rect.width > 0 && rect.height > 0) return true;
-      }
-      return false;
-    };
-    const selectorFor = (element) => {
-      if (element.id) return '#' + CSS.escape(element.id);
-      const parts = [];
-      for (let node = element; node && node.nodeType === Node.ELEMENT_NODE && node !== document.documentElement; node = node.parentElement) {
-        let part = node.localName;
-        if (!part) break;
-        const role = node.getAttribute('role');
-        if (role && parts.length === 0) part += '[role="' + CSS.escape(role) + '"]';
-        if (node.classList.length) part += '.' + [...node.classList].slice(0, 2).map((name) => CSS.escape(name)).join('.');
-        const parent = node.parentElement;
-        if (parent) {
-          const siblings = [...parent.children].filter((sibling) => sibling.localName === node.localName);
-          if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
-        }
-        parts.unshift(part);
-        if (parts.length >= 5) break;
-      }
-      return parts.join(' > ');
-    };
-    const nameFor = (element) => {
-      const labelledBy = compact(String(element.getAttribute('aria-labelledby') || '').split(/\\s+/).map(textById).filter(Boolean).join(' '), 180);
-      return compact(element.getAttribute('aria-label') || labelledBy || element.getAttribute('placeholder') || element.getAttribute('alt') || element.getAttribute('title') || element.labels?.[0]?.innerText || '', 180);
-    };
-    const kindFor = (element) => {
-      const tag = element.localName;
-      const role = element.getAttribute('role');
-      if (/^h[1-6]$/.test(tag)) return 'heading';
-      if (tag === 'a') return 'link';
-      if (tag === 'button' || role === 'button') return 'button';
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || element.isContentEditable) return 'field';
-      if (tag === 'option') return 'option';
-      if (tag === 'form') return 'form';
-      if (tag === 'main' || tag === 'section' || tag === 'article' || tag === 'nav' || tag === 'aside' || role === 'region') return 'region';
-      if (element.hasAttribute('aria-live') || role === 'status' || role === 'alert') return 'status';
-      return role || 'element';
-    };
-    const interactive = (element) => element.matches('a,button,input,textarea,select,[role="button"],[role="link"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="textbox"],[role="combobox"],[tabindex],summary,label,[contenteditable],option');
+    ${observationElementsSource({ compactLimit: 500, textLimit: "maxText", minRectSize: 0, selectorDepth: 5 })}
+    ${searchElementKindSource()}
     const idFor = agentNodeId;
-    const boxFor = (element) => {
-      const rect = element.getBoundingClientRect();
-      return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
-    };
     const styleFor = (element) => {
       const style = getComputedStyle(element);
       return {
@@ -289,7 +156,7 @@ zIndex: style.zIndex,
         text: type === 'password' ? '' : textOf(element, textMax),
         selector: selectorFor(element),
         boundingBox: boxFor(element),
-        inViewport: (() => { const rect = element.getBoundingClientRect(); return rect.bottom >= 0 && rect.right >= 0 && rect.top <= innerHeight && rect.left <= innerWidth; })(),
+        inViewport: inViewport(element),
         interactive: interactive(element),
       };
       const role = element.getAttribute('role');

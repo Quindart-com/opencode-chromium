@@ -289,3 +289,17 @@ export function interactionHelpersSource() {
     };
   `;
 }
+
+export function domNodeHoverTargetExpression(nodeId: string) {
+  return `(() => {
+    ${interactionHelpersSource()}
+    return hoverTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));
+  })()`;
+}
+
+export function selectorHoverTargetExpression(selector: string) {
+  return `(() => {
+    ${interactionHelpersSource()}
+    return hoverTarget(querySelectorStrict(${JSON.stringify(selector)}));
+  })()`;
+}

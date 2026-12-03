@@ -3,7 +3,7 @@ import type { BrowserContext } from "../../core/tool-definition.ts";
 import type { BrowserOperationDependencies as Dependencies } from "../operation-definition.ts";
 import { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
 import { focusExpression,selectionSnapshotExpression } from './focus-expressions.ts';
-import { interactionHelpersSource } from './interaction-helpers.ts';
+import { domNodeHoverTargetExpression,interactionHelpersSource,selectorHoverTargetExpression } from './interaction-helpers.ts';
 export { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
 export { pageInspectExpression,visualMapExpression } from './inspection-expressions.ts';
 export { pageSearchUnitsExpression } from './snapshot-expressions.ts';
@@ -24,13 +24,6 @@ export function selectorClickTargetExpression(selector: string) {
 
 export function createInteractionRuntime(dependencies: Dependencies) {
   const { cdp, runtimeEvaluate, pointCursor, inputGesture, activate, finiteNumber, pageBackend, pointerInput, agentContextId } = dependencies;
-function domNodeClickTargetExpression(nodeId: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return clickTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));
-  })()`;
-}
-
 function backgroundClickExpression(targetExpression: string, options: { button?: string; clickCount?: number; trusted?: boolean } = {}) {
   const clickOptions = {
     button: options.button ?? "left",
@@ -47,13 +40,6 @@ function backgroundClickExpression(targetExpression: string, options: { button?:
 
 function domNodeClickExpression(nodeId: string, options: { trusted?: boolean } = {}) {
   return backgroundClickExpression(`nodeByIdStrict(${JSON.stringify(nodeId)})`, options);
-}
-
-function domNodeHoverTargetExpression(nodeId: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));
-  })()`;
 }
 
 function domNodeEditableExpression(nodeId: string, options: EditableOptions = {}) {
@@ -116,13 +102,6 @@ function hoverAtPointExpression(x: number, y: number) {
       tagName: element.localName,
       text: (element.innerText || element.value || element.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
     };
-  })()`;
-}
-
-function selectorHoverTargetExpression(selector: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(querySelectorStrict(${JSON.stringify(selector)}));
   })()`;
 }
 
@@ -388,5 +367,5 @@ async function scrollTab(context: BrowserContext, tabId: number, args: { scrollX
   return { scrolled: didScroll(result.before, result.after), fallbackUsed: true, tabId, ...point, scrollX: args.scrollX, scrollY: args.scrollY, before, after: result.after };
 }
 
-  return { performClick, focusWithPointer, domNodeClickTargetExpression, backgroundClickExpression, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickTargetExpression, selectorClickExpression, clickAtPointExpression, hoverAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, verifyFocusedEditableExpression, setFocusedSelectValueExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollPoint, scrollSnapshotExpression, scrollFallbackExpression, didScroll, scrollTab };
+  return { performClick, focusWithPointer, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickExpression, clickAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab };
 }

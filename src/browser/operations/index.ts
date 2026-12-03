@@ -33,7 +33,7 @@ const tool = Object.assign(defineBrowserOperation, { schema: z });
 type SearchResult = z.infer<typeof candidateSchema>;
 
 const operationSession = createOperationSessionRuntime();
-const { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, contextValue, sessionKey, sessionParams, explicitProfileId, markProfileUsed, resolveSessionProfileId, profileSessionParams, targetProfileIdsForSession, parseExtensionResult, extensionProfileRequest, extensionRequest, addProfileToTabResult, attachedTabKeys, enabledDomainsByTabKey, tabCacheKey, clearTabCache, clearSessionCache, cdpRequestOptions, ensureAttached, isDebuggerDetachedError, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify, compactConsoleValue, consoleEventText, consoleEventLevel, consoleEventUrl, compactDialogEvents, runtimeEvaluate, agentContextId, ensureConsoleCapture, tabFacts, isGuardedTab, cursorEnabled } = operationSession;
+const { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionProfileRequest, extensionRequest, addProfileToTabResult, tabCacheKey, clearTabCache, clearSessionCache, ensureAttached, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify, compactConsoleValue, compactDialogEvents, runtimeEvaluate, agentContextId, ensureConsoleCapture, tabFacts, cursorEnabled } = operationSession;
 export const compactConsoleEvents = operationSession.compactConsoleEvents;
 function pageSearchLabel(result: SearchResult) {
   return compactConsoleValue(result.name || result.text || result.selector || result.kind).slice(0, 220) || null;
@@ -346,7 +346,7 @@ function mergeVisualMapModelResult(mapInput: unknown, visualInput: unknown, orig
 }
 
 const interactionRuntime = createInteractionRuntime({ cdp, runtimeEvaluate, pointCursor, moveCursor, inputGesture, stringify, activate, extensionRequest, finiteNumber, pageBackend, pointerInput, agentContextId });
-const { performClick, focusWithPointer, domNodeClickTargetExpression, backgroundClickExpression, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickTargetExpression, selectorClickExpression, clickAtPointExpression, hoverAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, verifyFocusedEditableExpression, setFocusedSelectValueExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollPoint, scrollSnapshotExpression, scrollFallbackExpression, didScroll, scrollTab } = interactionRuntime;
+const { performClick, focusWithPointer, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickExpression, clickAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab } = interactionRuntime;
 async function waitForPageReady(context: BrowserContext, tabId: number, waitUntil: string = "domcontentloaded", timeoutMs: number = 15000) {
   if (waitUntil === "none") return { waitUntil, readyState: null };
   const expected = waitUntil === "load" ? ["complete"] : ["interactive", "complete"];
@@ -439,7 +439,22 @@ const networkInspectOperation = Object.assign(tool({
 }), { capabilityOnly: true });
 
 export const createBrowserOperations = async () => {
-  const dependencies = { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, contextValue, sessionKey, sessionParams, explicitProfileId, markProfileUsed, resolveSessionProfileId, profileSessionParams, targetProfileIdsForSession, parseExtensionResult, extensionProfileRequest, extensionRequest, addProfileToTabResult, attachedTabKeys, enabledDomainsByTabKey, tabCacheKey, clearTabCache, clearSessionCache, cdpRequestOptions, ensureAttached, isDebuggerDetachedError, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify, compactConsoleValue, consoleEventText, consoleEventLevel, consoleEventUrl, compactDialogEvents, compactConsoleEvents, agentContextId, ensureConsoleCapture, tabFacts, isGuardedTab, cursorEnabled, pointerInput, pageSearchLabel, leanPageSearchResult, compactPageSearchResult, compactModelUse, shapePageSearchRanking, parseJsonObject, cdpParamsFromArgs, escapeHtml, decodeDataUrl, documentForDataUrl, navigateDataUrl, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, pageBackend, performClick, focusWithPointer, environmentController, navigateHistory, grantClipboardPermission, validClip, visualMapCaptureClip, shouldRunVisualModel, captureVisualMapScreenshot, visualElementForDetail, mergeVisualMapModelResult, domNodeClickTargetExpression, backgroundClickExpression, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickTargetExpression, selectorClickExpression, clickAtPointExpression, hoverAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, verifyFocusedEditableExpression, setFocusedSelectValueExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollPoint, scrollSnapshotExpression, scrollFallbackExpression, didScroll, scrollTab, waitForPageReady, applyEnvironment, resetEnvironment, fetchSourceMapFromPageExpression, fetchConsoleSourceMaps, networkInspectOperation, keepHiddenTabRendering };
+  const dependencies = {
+    selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS,
+    screenshotMime, sessionKey, sessionParams, markProfileUsed, resolveSessionProfileId,
+    targetProfileIdsForSession, extensionProfileRequest, extensionRequest, addProfileToTabResult, clearTabCache,
+    clearSessionCache, ensureAttached, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor,
+    pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify,
+    compactDialogEvents, compactConsoleEvents, agentContextId, ensureConsoleCapture, cursorEnabled,
+    shapePageSearchRanking, cdpParamsFromArgs, navigateDataUrl, mouseStep, interpolatePath, runtimeEvaluate,
+    finiteNumber, performClick, focusWithPointer, environmentController, navigateHistory,
+    grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult,
+    domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickExpression,
+    clickAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression,
+    focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint,
+    insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab, waitForPageReady, applyEnvironment,
+    resetEnvironment, fetchConsoleSourceMaps, keepHiddenTabRendering,
+  };
   const tools = {
     ...createSessionOperations(dependencies),
     ...createInputOperations(dependencies),
