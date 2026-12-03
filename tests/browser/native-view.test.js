@@ -14,6 +14,7 @@ test("a background read uses its layout viewport and a genuinely unrendered tab 
   const visual = { clientWidth: 0, clientHeight: 0 }, layout = { clientWidth: 800, clientHeight: 600 };
   const operations = createInputOperations({
     sessionKey: () => "background-read",
+    resolveSessionProfileId: async () => "test-profile",
     cdp: async (_context, _tab, method) => method === "DOMSnapshot.captureSnapshot" ? document : { cssVisualViewport: visual, cssLayoutViewport: layout },
   });
   const read = async () => JSON.parse(await operations.browser_read_view.execute({ tabId: 1, delta: true }, {}));
@@ -26,6 +27,28 @@ test("a background read uses its layout viewport and a genuinely unrendered tab 
   const recovered = await read();
   assert.match(recovered.view, /Delivery ready/);
   assert.equal(recovered.delta, undefined);
+});
+
+test("delta history stays with the selected browser profile", async () => {
+  let selected = "first-profile";
+  const label = { "first-profile": "First profile content", "second-profile": "Second profile content" };
+  const operations = createInputOperations({
+    sessionKey: () => "same-session",
+    resolveSessionProfileId: async () => selected,
+    cdp: async (context, _tab, method) => {
+      if (method !== "DOMSnapshot.captureSnapshot") return { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } };
+      return snapshot(["body", {}, [0, 0, 800, 600], [["p", {}, [8, 8, 120, 20], [label[context.profileId ?? selected]]]]]);
+    },
+  });
+  const read = async () => JSON.parse(await operations.browser_read_view.execute({ tabId: 1, delta: true }, {}));
+  assert.match((await read()).view, /First profile content/);
+  selected = "second-profile";
+  const firstRead = await read();
+  assert.match(firstRead.view, /Second profile content/);
+  assert.doesNotMatch(firstRead.view, /First profile content/);
+  assert.equal(firstRead.delta, undefined);
+  label["second-profile"] = "Second profile changed";
+  assert.equal((await read()).delta, true);
 });
 
 // Builds a DOMSnapshot-shaped document from a small tree. Elements: [tag, attrs, box, children, extra];

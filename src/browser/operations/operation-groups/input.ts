@@ -14,7 +14,7 @@ export { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
 const tool = Object.assign(defineBrowserOperation, { schema: z });
 export function createInputOperations(dependencies: Dependencies) {
   const views = new Map<string, NativeView>();
-  const { sessionKey, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, stringify, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
+  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, stringify, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
   return {
       browser_move: tool({
         description: "Move the visible OpenCode cursor overlay in a Chromium tab.",
@@ -264,10 +264,12 @@ export function createInputOperations(dependencies: Dependencies) {
           delta: tool.schema.boolean().default(false),
         },
         async execute(args, context) {
-          const key = `${sessionKey(context)}:${args.tabId}`;
+          const profileId = await resolveSessionProfileId(context);
+          const target = { ...context, profileId };
+          const key = JSON.stringify([sessionKey(context), profileId, args.tabId]);
           const [snapshot, metrics] = await Promise.all([
-            cdp(context, args.tabId, "DOMSnapshot.captureSnapshot", { computedStyles: VIEW_STYLES, includeDOMRects: false }),
-            cdp(context, args.tabId, "Page.getLayoutMetrics", {}),
+            cdp(target, args.tabId, "DOMSnapshot.captureSnapshot", { computedStyles: VIEW_STYLES, includeDOMRects: false }),
+            cdp(target, args.tabId, "Page.getLayoutMetrics", {}),
           ]);
           const visual = metrics.cssVisualViewport;
           const viewport = visual?.clientWidth > 0 && visual.clientHeight > 0 ? visual : metrics.cssLayoutViewport ?? visual;
