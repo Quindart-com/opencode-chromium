@@ -62,12 +62,6 @@
   "notConnected": {
     "message": "未连接"
   },
-  "localAutomation": {
-    "message": "本地浏览器自动化"
-  },
-  "extensionViews": {
-    "message": "扩展程序视图"
-  },
   "overview": {
     "message": "概览"
   },
@@ -143,15 +137,6 @@
   "uploadTitle": {
     "message": "允许上传文件？"
   },
-  "uploadSendOne": {
-    "message": "智能体想要将此文件发送至："
-  },
-  "uploadSendMany": {
-    "message": "智能体想要将这些文件发送至："
-  },
-  "uploadWebsiteWarning": {
-    "message": "网站可以读取并保留上传的文件。"
-  },
   "uploadFileLocation": {
     "message": "文件位置"
   },
@@ -176,9 +161,6 @@
   "uploadPreview": {
     "message": "$1 的预览"
   },
-  "profilesTitle": {
-    "message": "选择浏览器配置文件"
-  },
   "copySetup": {
     "message": "复制设置命令"
   },
@@ -194,9 +176,6 @@
   "copySelector": {
     "message": "复制供智能体使用的选择器"
   },
-  "renameProfile": {
-    "message": "重命名此配置文件（可选）"
-  },
   "profileLabel": {
     "message": "配置文件名称"
   },
@@ -205,9 +184,6 @@
   },
   "localSearchModels": {
     "message": "本地搜索和模型"
-  },
-  "searchMeaning": {
-    "message": "按语义搜索"
   },
   "enableSemantic": {
     "message": "启用语义检索"
@@ -224,14 +200,8 @@
   "resultDetail": {
     "message": "结果详情"
   },
-  "retrievalModels": {
-    "message": "检索模型"
-  },
   "developerDetails": {
     "message": "开发者详情"
-  },
-  "cacheLocation": {
-    "message": "缓存位置"
   },
   "localModelCache": {
     "message": "本地模型缓存"
@@ -242,14 +212,8 @@
   "configure": {
     "message": "配置"
   },
-  "usagePerformance": {
-    "message": "用量和性能"
-  },
   "calls": {
     "message": "调用次数"
-  },
-  "selectedAbstained": {
-    "message": "已选择 / 已弃权"
   },
   "tokens": {
     "message": "输入 / 输出令牌"
@@ -260,17 +224,11 @@
   "responseTime": {
     "message": "平均 / 最近响应"
   },
-  "callsAvoided": {
-    "message": "已避免的调用"
-  },
   "actionMemory": {
     "message": "操作记忆"
   },
   "enableMemory": {
     "message": "启用记忆"
-  },
-  "disableMemory": {
-    "message": "停用记忆"
   },
   "storageLimit": {
     "message": "存储限制"
@@ -286,12 +244,6 @@
   },
   "cleanupNow": {
     "message": "立即清理"
-  },
-  "replayMemory": {
-    "message": "重放与记忆"
-  },
-  "activityStats": {
-    "message": "活动和记忆统计"
   },
   "showActivity": {
     "message": "显示活动范围"
@@ -317,9 +269,6 @@
   "fileUploads": {
     "message": "文件上传"
   },
-  "allowUnconfirmed": {
-    "message": "允许无需确认的上传"
-  },
   "uploadDefault": {
     "message": "默认关闭。请检查文件名和目标地址，然后允许或取消每次上传。关闭请求会取消上传。"
   },
@@ -337,9 +286,6 @@
   },
   "closeGuide": {
     "message": "关闭指南"
-  },
-  "newRelease": {
-    "message": "本次更新"
   },
   "beforeAfter": {
     "message": "比较页面状态"
@@ -392,21 +338,6 @@
   "firefoxInstructions": {
     "message": "查看 Firefox 说明"
   },
-  "openExtension": {
-    "message": "打开扩展程序。"
-  },
-  "askAgent": {
-    "message": "让智能体浏览网页。"
-  },
-  "chooseSharing": {
-    "message": "选择要共享的内容。"
-  },
-  "readyBrowse": {
-    "message": "准备好浏览了吗？"
-  },
-  "checkConnection": {
-    "message": "在“概览”中检查连接，然后返回智能体。"
-  },
   "openPanel": {
     "message": "打开浏览器面板"
   },
@@ -419,23 +350,11 @@
   "welcomeIntro": {
     "message": "连接你的编程智能体"
   },
-  "welcomeChanges": {
-    "message": "以下是新增功能及其位置。"
-  },
   "welcomeDescription": {
     "message": "在当前打开的浏览器中使用 OpenCode Browser。"
   },
   "welcomeFirefox": {
     "message": "启动 Firefox，在本地回环端口上启用 Remote Agent，然后连接相应的浏览器配置文件。仅靠扩展无法生成受信任的输入事件。"
-  },
-  "welcomeOverview": {
-    "message": "“概览”检查本地运行时。“配置文件”可为此浏览器命名，例如“工作”或“个人”。"
-  },
-  "welcomeExample": {
-    "message": "试试：“在我的个人浏览器中打开 example.com 并描述该页面。”"
-  },
-  "welcomeSharing": {
-    "message": "设置中的决策辅助默认关闭。共享截图需要单独启用；上传文件时会请求确认。"
   },
   "welcomeReadFailure": {
     "message": "无法读取您的更新偏好。请重试。"
@@ -461,20 +380,11 @@
   "checkingConnection": {
     "message": "正在检查连接"
   },
-  "connectBrowser": {
-    "message": "连接浏览器"
-  },
-  "runtimeExplanation": {
-    "message": "原生进程正在响应。请查看下方的代理连接，确认哪些代理链接处于活动状态。"
-  },
   "runtimeChecking": {
     "message": "正在查找本地运行时。您的设置保留在此设备上。"
   },
   "runtimeInstall": {
     "message": "安装本地桥接程序，将此扩展连接到编程智能体。"
-  },
-  "unnamedProfile": {
-    "message": "未命名的配置文件"
   },
   "copyUnavailable": {
     "message": "无法复制。请改为选中下方命令。"
@@ -488,29 +398,14 @@
   "localSearch": {
     "message": "本地搜索"
   },
-  "checkingConfiguration": {
-    "message": "正在检查配置…"
-  },
   "assistanceNeedsConnection": {
     "message": "需要连接。请配置服务以启用辅助功能；本地搜索仍可使用。"
-  },
-  "assistanceOff": {
-    "message": "云端辅助已关闭。搜索和重放仍可使用。"
   },
   "notReported": {
     "message": "未报告"
   },
-  "usageDetails": {
-    "message": "仅统计提供商报告的令牌和费用。其他工具的用量单独计算。"
-  },
   "selectorHelp": {
     "message": "复制配置文件选择器并交给智能体，以便在您选择的浏览器中执行操作。"
-  },
-  "searchHelp": {
-    "message": "在本地查找相关页面内容。关键词搜索仍可使用。"
-  },
-  "autoSearchHelp": {
-    "message": "自动搜索兼顾相关性和速度。大多数用户可以保留默认设置。"
   },
   "memoryDescription": {
     "message": "在本地保存成功的浏览器操作，加快重复任务。"
@@ -524,9 +419,6 @@
   "cleanupHelp": {
     "message": "未成功的操作会自动过期，已确认的操作会保留。"
   },
-  "memoryStatsHelp": {
-    "message": "共享操作记忆 · 按浏览器配置文件统计。"
-  },
   "decisionHelp": {
     "message": "查找相关目标并选择已保存的操作方案。智能体控制操作；重放会保留安全检查。"
   },
@@ -536,14 +428,8 @@
   "environmentAlternative": {
     "message": "已保存密钥的可选替代方案。该变量必须存在于本地主机的环境中。"
   },
-  "testKeyHelp": {
-    "message": "使用一次小型、计费的模拟决策测试密钥和所选模型。"
-  },
   "removeKey": {
     "message": "删除已保存的密钥"
-  },
-  "envVariable": {
-    "message": "高级 · 环境变量"
   },
   "variableName": {
     "message": "变量名称"
@@ -559,15 +445,6 @@
   },
   "whatsNew": {
     "message": "更新内容"
-  },
-  "howUpdate": {
-    "message": "如何更新"
-  },
-  "copyUpdate": {
-    "message": "复制更新命令"
-  },
-  "updateHelp": {
-    "message": "需要更新帮助？"
   },
   "openSetup": {
     "message": "打开设置说明"
@@ -586,12 +463,6 @@
   },
   "providerConsent": {
     "message": "启用辅助功能会将限定范围的搜索或重放意图及候选项描述发送给 $1。智能体仍控制操作。"
-  },
-  "imageFallback": {
-    "message": "允许实验性图像备用方案"
-  },
-  "imageScreenshots": {
-    "message": "允许为不明确的视觉目标发送截图"
   },
   "imageJevNotice": {
     "message": "默认关闭。仅在文本决策不确定后，才可能向 $1 发送一张小截图。所有配置文件合计每 UTC 分钟最多请求一张图像，每 UTC 日最多 20 张。图像令牌额外收费，数量取决于图像。"
@@ -613,12 +484,6 @@
   },
   "memoryChecking": {
     "message": "正在检查记忆状态…"
-  },
-  "memoryOn": {
-    "message": "记忆已启用。保存的操作有助于完成重复任务。"
-  },
-  "memoryOff": {
-    "message": "记忆已关闭。请在设置中启用它以保存重复任务。"
   },
   "loadingStats": {
     "message": "正在加载统计信息…"
@@ -673,9 +538,6 @@
   },
   "useModel": {
     "message": "使用"
-  },
-  "onDemand": {
-    "message": "按需"
   },
   "delete": {
     "message": "删除"
@@ -737,20 +599,8 @@
   "migrationText": {
     "message": "内嵌模型已弃用，将迁移到可选软件包。迁移期间仍可使用，移除前至少提前 90 天通知。您的记忆记录和缓存模型会保留。"
   },
-  "updateInstall": {
-    "message": "受管理的智能体进程退出后，安装与扩展匹配的 CLI 版本。正在运行的会话保留当前版本。"
-  },
   "storeAutoUpdate": {
     "message": "Chrome 网上应用店的更新会自动安装。请检查扩展更新；如果版本仍在审核中，请等待批准。无需降级本地工具。"
-  },
-  "globalNpm": {
-    "message": "对于全局 npm 安装，请运行："
-  },
-  "postUpdate": {
-    "message": "首次更新后，等当前工作完成，再重新打开浏览器和智能体应用。然后在“设置 → 更新”中启用自动更新。受管理的安装会等待智能体进程退出。固定版本的命令和开发检出仍由您控制。"
-  },
-  "updateInstallHelp": {
-    "message": "更新本地主机使用的安装。如果重新启动后通知仍然显示，请为该安装重新运行本地主机设置。"
   },
   "connectReopen": {
     "message": "连接本地主机，然后重新打开“设置”。"
@@ -863,23 +713,8 @@
   "versionBehind": {
     "message": "扩展版本落后于本地工具"
   },
-  "checkToolVersion": {
-    "message": "检查本地工具版本"
-  },
   "updateTools": {
     "message": "更新本地浏览器工具"
-  },
-  "versionMissing": {
-    "message": "某个本地组件未报告其版本，因此无法检查所有版本是否匹配。"
-  },
-  "versionMismatch": {
-    "message": "已安装的版本不同。保持版本一致有助于避免意外的浏览器错误。"
-  },
-  "updateCopied": {
-    "message": "更新命令已复制。"
-  },
-  "updateCopyFail": {
-    "message": "无法复制。请选中上方命令。"
   },
   "reminderFail": {
     "message": "无法保存提醒。请重试。"
@@ -938,17 +773,11 @@
   "apiKey": {
     "message": "API 密钥"
   },
-  "exampleLabels": {
-    "message": "工作、个人、测试"
-  },
   "decision": {
     "message": "决策"
   },
   "localHost": {
     "message": "本地主机"
-  },
-  "recommendedDim": {
-    "message": "$1 维 — 推荐的平衡选择"
   },
   "modelDownload": {
     "message": "正在为 $2 下载 $1…$3"
@@ -979,9 +808,6 @@
   },
   "embeddingLabel": {
     "message": "$1 嵌入维度"
-  },
-  "connectedThrough": {
-    "message": "通过 $1 连接"
   },
   "copyPath": {
     "message": "复制路径"
@@ -1015,9 +841,6 @@
   },
   "providerCheck": {
     "message": "请检查提供商设置和 API 密钥。"
-  },
-  "providerLuna": {
-    "message": "Luna 需要 OpenRouter。"
   },
   "providerNeedKey": {
     "message": "请输入 API 密钥，或在高级设置中配置环境变量。"
@@ -1157,29 +980,11 @@
   "modelQwen": {
     "message": "当前本地检索方案：使用 Qwen3 嵌入广泛搜索页面，再用 Qwen3 重排序选出最终相关上下文。"
   },
-  "noClientVersion": {
-    "message": "未报告客户端版本"
-  },
-  "connectedClients": {
-    "message": "已连接的 CLI/MCP：$1"
-  },
-  "notConnectedState": {
-    "message": "未连接"
-  },
-  "profileChecking": {
-    "message": "正在检查…"
-  },
   "profileSaving": {
     "message": "正在保存…"
   },
-  "deepSearchOnly": {
-    "message": "仅限深度搜索"
-  },
   "memoryUnknown": {
     "message": "未知"
-  },
-  "copyProfileHelp": {
-    "message": "无法复制。请显示配置文件 ID 并手动复制。"
   },
   "runtimeStaged": {
     "message": "下载已验证。正在检查所有浏览器会话是否已结束。"
@@ -1205,98 +1010,20 @@
   "runtimeWaiting": {
     "message": "等待活动参与者：$1。"
   },
-  "postUpdateMaster": {
-    "message": "当前工作完成后，运行设置并重新连接一次 MCP。未来兼容更新会在后台下载，并在所有浏览器会话结束后切换，同时保持受管理的 MCP 连接。固定版本的命令和开发检出仍由您控制。"
-  },
   "harnessConnections": {
     "message": "代理连接"
-  },
-  "refreshConnections": {
-    "message": "刷新"
-  },
-  "connectionLayers": {
-    "message": "分别检查本地桥接和每个代理连接。"
   },
   "localBridge": {
     "message": "扩展 ↔ 本地桥接"
   },
-  "bridgeResponding": {
-    "message": "有响应"
-  },
-  "bridgeUnavailable": {
-    "message": "无响应"
-  },
-  "connectionsUnsupported": {
-    "message": "连接详情需要更新本地运行时。请运行设置，然后重新连接代理。"
-  },
-  "connectionsUnavailable": {
-    "message": "无法检查连接详情。请运行下方的诊断命令。"
-  },
-  "noHarnessConnections": {
-    "message": "未检测到代理连接。桥接已连接不代表 Codex、OpenCode 或 DeepSeek 已加载工具。"
-  },
-  "harnessResponding": {
-    "message": "已收到心跳"
-  },
-  "harnessStale": {
-    "message": "心跳已超时"
-  },
-  "harnessUnidentified": {
-    "message": "旧版客户端 · 无法识别身份"
-  },
   "runtimeVersionLabel": {
     "message": "运行时"
-  },
-  "harnessVersionLabel": {
-    "message": "代理"
-  },
-  "harnessToolReceived": {
-    "message": "已收到工具调用"
-  },
-  "harnessInitialized": {
-    "message": "已初始化 · 尚未检测到工具调用"
-  },
-  "harnessPending": {
-    "message": "$1 个待处理"
-  },
-  "harnessLastSeen": {
-    "message": "最近心跳：$1"
-  },
-  "disconnectHarnessConfirm": {
-    "message": "要断开此浏览器连接吗？代理将保持运行，并可能在下次请求或心跳时重新连接。请先完成其浏览器任务。"
-  },
-  "disconnectBridge": {
-    "message": "断开连接"
-  },
-  "cancelConnectionAction": {
-    "message": "取消"
-  },
-  "harnessDisconnected": {
-    "message": "浏览器连接已断开。请从代理重新连接，或再次调用浏览器工具。"
   },
   "bridgeReconnecting": {
     "message": "正在重新连接本地桥接…"
   },
   "reconnectBridge": {
     "message": "重新连接本地桥接"
-  },
-  "copyDoctor": {
-    "message": "复制诊断命令"
-  },
-  "doctorCopied": {
-    "message": "已复制诊断命令。"
-  },
-  "reconnectHarnessHelp": {
-    "message": "重新连接代理"
-  },
-  "reconnectCodexHelp": {
-    "message": "Codex：在插件设置中停用并启用此插件，以重新加载 MCP 工具。可能需要新建聊天。"
-  },
-  "reconnectOpenCodeHelp": {
-    "message": "OpenCode：运行 opencode reload。现有会话将在下一步采用新配置。"
-  },
-  "reconnectDshHelp": {
-    "message": "DeepSeek Harness：重新加载 MCP 插件，或重新打开已配置的配置文件。"
   },
   "harnessToolsExplanation": {
     "message": "初始化和实时心跳可确认浏览器连接。工具注册和可用性由代理自身控制。"
@@ -1373,12 +1100,6 @@
   "bridgeReady": {
     "message": "CLI 已就绪"
   },
-  "reconnectAgent": {
-    "message": "重新连接"
-  },
-  "reconnectNamed": {
-    "message": "重新连接 $1"
-  },
   "connectNamed": {
     "message": "连接 $1"
   },
@@ -1387,9 +1108,6 @@
   },
   "updateCli": {
     "message": "更新 CLI"
-  },
-  "agentsKeepRunning": {
-    "message": "会话保持打开"
   },
   "runConnectionChecks": {
     "message": "运行诊断"
@@ -1457,9 +1175,6 @@
   "statusAmbiguous": {
     "message": "Claude 客户端未识别"
   },
-  "connectionTroubleshooting": {
-    "message": "连接帮助"
-  },
   "decisionAdvanced": {
     "message": "高级设置"
   },
@@ -1496,17 +1211,11 @@
   "agentSelector": {
     "message": "代理选择器"
   },
-  "assistanceBridgeUnavailable": {
-    "message": "本地桥接连接后可用"
-  },
   "availableToAgent": {
     "message": "智能体工具"
   },
   "bridgeVersion": {
     "message": "桥接版本"
-  },
-  "browserAgent": {
-    "message": "浏览器代理"
   },
   "connectingAgent": {
     "message": "正在连接…"
@@ -1522,9 +1231,6 @@
   },
   "deepSearchModels": {
     "message": "深度搜索模型"
-  },
-  "harnessConnectionCount": {
-    "message": "已连接 $1 / $2"
   },
   "historyLocal": {
     "message": "历史记录保留在此设备上。"
@@ -1586,26 +1292,11 @@
   "searchModel": {
     "message": "搜索模型"
   },
-  "serviceStatistics": {
-    "message": "服务统计信息"
-  },
   "storageCleanup": {
     "message": "存储与清理"
   },
   "storageSummary": {
     "message": "$1 上限 · $2 天后移除"
-  },
-  "usageHeading": {
-    "message": "使用情况"
-  },
-  "viewActivity": {
-    "message": "查看"
-  },
-  "backToSettings": {
-    "message": "返回设置"
-  },
-  "backToHome": {
-    "message": "返回主页"
   },
   "browserProfile": {
     "message": "浏览器配置文件"
@@ -1618,12 +1309,6 @@
   },
   "localSearchOff": {
     "message": "本地搜索已关闭"
-  },
-  "cloudOn": {
-    "message": "云端已开启"
-  },
-  "cloudOff": {
-    "message": "云端已关闭"
   },
   "onLabel": {
     "message": "开启"

@@ -62,12 +62,6 @@
   "notConnected": {
     "message": "Not connected"
   },
-  "localAutomation": {
-    "message": "Local browser automation"
-  },
-  "extensionViews": {
-    "message": "Extension views"
-  },
   "overview": {
     "message": "Overview"
   },
@@ -143,15 +137,6 @@
   "uploadTitle": {
     "message": "Allow file upload?"
   },
-  "uploadSendOne": {
-    "message": "An agent wants to send this file to:"
-  },
-  "uploadSendMany": {
-    "message": "An agent wants to send these files to:"
-  },
-  "uploadWebsiteWarning": {
-    "message": "The website can read and keep the uploaded files."
-  },
   "uploadFileLocation": {
     "message": "File location"
   },
@@ -176,9 +161,6 @@
   "uploadPreview": {
     "message": "Preview of $1"
   },
-  "profilesTitle": {
-    "message": "Choose a browser profile"
-  },
   "copySetup": {
     "message": "Copy setup command"
   },
@@ -194,9 +176,6 @@
   "copySelector": {
     "message": "Copy agent selector"
   },
-  "renameProfile": {
-    "message": "Rename this profile (optional)"
-  },
   "profileLabel": {
     "message": "Profile label"
   },
@@ -205,9 +184,6 @@
   },
   "localSearchModels": {
     "message": "Local search and models"
-  },
-  "searchMeaning": {
-    "message": "Search by meaning"
   },
   "enableSemantic": {
     "message": "Enable semantic retrieval"
@@ -224,14 +200,8 @@
   "resultDetail": {
     "message": "Result detail"
   },
-  "retrievalModels": {
-    "message": "Retrieval models"
-  },
   "developerDetails": {
     "message": "Developer details"
-  },
-  "cacheLocation": {
-    "message": "Cache location"
   },
   "localModelCache": {
     "message": "Local model cache"
@@ -242,14 +212,8 @@
   "configure": {
     "message": "Configure"
   },
-  "usagePerformance": {
-    "message": "Usage and performance"
-  },
   "calls": {
     "message": "Call attempts"
-  },
-  "selectedAbstained": {
-    "message": "Selected / abstained"
   },
   "tokens": {
     "message": "Input / output tokens"
@@ -260,17 +224,11 @@
   "responseTime": {
     "message": "Average / last response"
   },
-  "callsAvoided": {
-    "message": "Calls avoided"
-  },
   "actionMemory": {
     "message": "Action memory"
   },
   "enableMemory": {
     "message": "Enable memory"
-  },
-  "disableMemory": {
-    "message": "Disable memory"
   },
   "storageLimit": {
     "message": "Storage limit"
@@ -286,12 +244,6 @@
   },
   "cleanupNow": {
     "message": "Clean up now"
-  },
-  "replayMemory": {
-    "message": "Replay and memory"
-  },
-  "activityStats": {
-    "message": "Activity and memory statistics"
   },
   "showActivity": {
     "message": "Show activity for"
@@ -317,9 +269,6 @@
   "fileUploads": {
     "message": "File uploads"
   },
-  "allowUnconfirmed": {
-    "message": "Allow uploads without confirmation"
-  },
   "uploadDefault": {
     "message": "Off by default. Review the file names and destination, then allow or cancel each upload. Closing the request cancels it."
   },
@@ -337,9 +286,6 @@
   },
   "closeGuide": {
     "message": "Close guide"
-  },
-  "newRelease": {
-    "message": "New in this release"
   },
   "beforeAfter": {
     "message": "Compare page states"
@@ -392,21 +338,6 @@
   "firefoxInstructions": {
     "message": "Open Firefox instructions"
   },
-  "openExtension": {
-    "message": "Open the extension."
-  },
-  "askAgent": {
-    "message": "Ask your agent to browse."
-  },
-  "chooseSharing": {
-    "message": "Choose what you share."
-  },
-  "readyBrowse": {
-    "message": "Ready to browse?"
-  },
-  "checkConnection": {
-    "message": "Check the connection in Overview, then return to your agent."
-  },
   "openPanel": {
     "message": "Open browser panel"
   },
@@ -419,23 +350,11 @@
   "welcomeIntro": {
     "message": "Connect your coding agent"
   },
-  "welcomeChanges": {
-    "message": "Here’s what’s new, and where to find it."
-  },
   "welcomeDescription": {
     "message": "Use OpenCode Browser with the browser you already have open."
   },
   "welcomeFirefox": {
     "message": "Launch Firefox with its Remote Agent on a loopback port, then connect the matching browser profile. The add-on alone cannot provide trusted input."
-  },
-  "welcomeOverview": {
-    "message": "Overview checks the local runtime. Profiles lets you name this browser, such as “work” or “personal.”"
-  },
-  "welcomeExample": {
-    "message": "Try: “Open example.com in my personal browser and describe the page.”"
-  },
-  "welcomeSharing": {
-    "message": "Settings keeps decision assistance off by default. Screenshot sharing is a separate opt-in; uploads ask for confirmation."
   },
   "welcomeReadFailure": {
     "message": "Could not read your update preference. Try again."
@@ -461,20 +380,11 @@
   "checkingConnection": {
     "message": "Checking connection"
   },
-  "connectBrowser": {
-    "message": "Connect your browser"
-  },
-  "runtimeExplanation": {
-    "message": "The native host is responding. Check Harness connections below to see which agent links are alive."
-  },
   "runtimeChecking": {
     "message": "Looking for the local runtime. Your settings stay on this device."
   },
   "runtimeInstall": {
     "message": "Install the local bridge to connect this extension to your coding agent."
-  },
-  "unnamedProfile": {
-    "message": "Unnamed profile"
   },
   "copyUnavailable": {
     "message": "Copy unavailable. Select the command below instead."
@@ -488,29 +398,14 @@
   "localSearch": {
     "message": "Local search"
   },
-  "checkingConfiguration": {
-    "message": "Checking your configuration…"
-  },
   "assistanceNeedsConnection": {
     "message": "Connection needed. Configure the service to enable assistance; local search stays available."
-  },
-  "assistanceOff": {
-    "message": "Cloud assistance is off. Search and replay remain available."
   },
   "notReported": {
     "message": "Not reported"
   },
-  "usageDetails": {
-    "message": "Only provider-reported tokens and cost are counted. Harness usage is separate."
-  },
   "selectorHelp": {
     "message": "Copy a profile selector and give it to your agent. This keeps automation in the browser you choose."
-  },
-  "searchHelp": {
-    "message": "Find relevant page content locally. Keyword search stays available."
-  },
-  "autoSearchHelp": {
-    "message": "Automatic search balances relevance and speed. Most users can keep the defaults."
   },
   "memoryDescription": {
     "message": "Save successful browser actions locally to speed up repeat tasks."
@@ -524,9 +419,6 @@
   "cleanupHelp": {
     "message": "Unsuccessful actions age out automatically. Confirmed actions remain."
   },
-  "memoryStatsHelp": {
-    "message": "Shared action memory · statistics by browser profile."
-  },
   "decisionHelp": {
     "message": "Find relevant targets and choose saved recipes. Your agent controls the actions; replay keeps its safety checks."
   },
@@ -536,14 +428,8 @@
   "environmentAlternative": {
     "message": "Optional alternative to a saved key. The variable must exist in the native host’s environment."
   },
-  "testKeyHelp": {
-    "message": "Tests your key and selected model with one small, billable synthetic decision."
-  },
   "removeKey": {
     "message": "Remove saved key"
-  },
-  "envVariable": {
-    "message": "Advanced · Environment variable"
   },
   "variableName": {
     "message": "Variable name"
@@ -559,15 +445,6 @@
   },
   "whatsNew": {
     "message": "What’s new"
-  },
-  "howUpdate": {
-    "message": "How to update"
-  },
-  "copyUpdate": {
-    "message": "Copy update command"
-  },
-  "updateHelp": {
-    "message": "Need help updating?"
   },
   "openSetup": {
     "message": "Open setup instructions"
@@ -586,12 +463,6 @@
   },
   "providerConsent": {
     "message": "Enabling assistance sends bounded search or replay intent and candidate descriptions to $1. Your agent remains in control of actions."
-  },
-  "imageFallback": {
-    "message": "Allow experimental image fallback"
-  },
-  "imageScreenshots": {
-    "message": "Allow screenshots for ambiguous visual targets"
   },
   "imageJevNotice": {
     "message": "Off by default. Only after an unsure text decision, one small screenshot may be sent to $1. At most one image request per UTC minute and 20 per UTC day across profiles. Image tokens cost extra; token counts depend on the image."
@@ -613,12 +484,6 @@
   },
   "memoryChecking": {
     "message": "Checking memory state…"
-  },
-  "memoryOn": {
-    "message": "Memory is on. Saved actions help with repeat tasks."
-  },
-  "memoryOff": {
-    "message": "Memory is off. Enable it in Settings to save repeat tasks."
   },
   "loadingStats": {
     "message": "Loading statistics…"
@@ -673,9 +538,6 @@
   },
   "useModel": {
     "message": "Use"
-  },
-  "onDemand": {
-    "message": "On demand"
   },
   "delete": {
     "message": "Delete"
@@ -737,20 +599,8 @@
   "migrationText": {
     "message": "Embedded models are deprecated and will move to an optional package. They stay available during migration, with at least 90 days’ notice before removal. Your memory records and cached models are preserved."
   },
-  "updateInstall": {
-    "message": "Install the CLI version matching your extension after managed agent processes have exited. Running sessions keep their current version."
-  },
   "storeAutoUpdate": {
     "message": "Chrome Web Store updates install automatically. Check for an extension update; if the release is still under review, wait for approval. You do not need to downgrade your local tools."
-  },
-  "globalNpm": {
-    "message": "For a global npm installation, run:"
-  },
-  "postUpdate": {
-    "message": "After this first update, reopen your browser and agent app when current work has finished. Then enable automatic updates under Settings → Updates. Managed installations wait for agent processes to exit. Pinned commands and development checkouts stay under your control."
-  },
-  "updateInstallHelp": {
-    "message": "Update the installation used by your native host. If the notice remains after restarting, rerun the native-host setup for that installation."
   },
   "connectReopen": {
     "message": "Connect the native host, then reopen Settings."
@@ -863,23 +713,8 @@
   "versionBehind": {
     "message": "Your extension is behind your local tools"
   },
-  "checkToolVersion": {
-    "message": "Check your local tool version"
-  },
   "updateTools": {
     "message": "Update your local browser tools"
-  },
-  "versionMissing": {
-    "message": "A local component does not report its version, so we cannot check whether everything matches."
-  },
-  "versionMismatch": {
-    "message": "Your installed versions differ. Keeping them aligned helps avoid unexpected browser errors."
-  },
-  "updateCopied": {
-    "message": "Update command copied."
-  },
-  "updateCopyFail": {
-    "message": "Could not copy. Select the command above."
   },
   "reminderFail": {
     "message": "Could not save the reminder. Please try again."
@@ -938,17 +773,11 @@
   "apiKey": {
     "message": "API key"
   },
-  "exampleLabels": {
-    "message": "work, personal, staging"
-  },
   "decision": {
     "message": "Decision"
   },
   "localHost": {
     "message": "Local host"
-  },
-  "recommendedDim": {
-    "message": "$1 dimensions — recommended balance"
   },
   "modelDownload": {
     "message": "Downloading $1 for $2...$3"
@@ -979,9 +808,6 @@
   },
   "embeddingLabel": {
     "message": "$1 embedding size"
-  },
-  "connectedThrough": {
-    "message": "Connected through $1"
   },
   "copyPath": {
     "message": "Copy path"
@@ -1015,9 +841,6 @@
   },
   "providerCheck": {
     "message": "Check your provider settings and API key."
-  },
-  "providerLuna": {
-    "message": "Luna requires OpenRouter."
   },
   "providerNeedKey": {
     "message": "Enter an API key or configure the environment variable in Advanced settings."
@@ -1157,29 +980,11 @@
   "modelQwen": {
     "message": "Current local retrieval stack: Qwen3 embeddings for broad page search plus Qwen3 reranking for the final relevant context."
   },
-  "noClientVersion": {
-    "message": "No client version reported"
-  },
-  "connectedClients": {
-    "message": "Connected CLI/MCP: $1"
-  },
-  "notConnectedState": {
-    "message": "Not connected"
-  },
-  "profileChecking": {
-    "message": "Checking..."
-  },
   "profileSaving": {
     "message": "Saving..."
   },
-  "deepSearchOnly": {
-    "message": "deep search only"
-  },
   "memoryUnknown": {
     "message": "unknown"
-  },
-  "copyProfileHelp": {
-    "message": "Copy unavailable. Reveal the profile ID and copy it manually."
   },
   "runtimeStaged": {
     "message": "Download verified. Checking that every browser session has finished."
@@ -1205,98 +1010,20 @@
   "runtimeWaiting": {
     "message": "Waiting on active participants: $1."
   },
-  "postUpdateMaster": {
-    "message": "Run setup and reconnect MCP once after current work finishes. Future compatible updates download in the background and switch when all browser sessions finish, keeping managed MCP connections open. Pinned commands and development checkouts stay under your control."
-  },
   "harnessConnections": {
     "message": "Harness connections"
-  },
-  "refreshConnections": {
-    "message": "Refresh"
-  },
-  "connectionLayers": {
-    "message": "The local bridge and each agent connection are checked separately."
   },
   "localBridge": {
     "message": "Extension ↔ local bridge"
   },
-  "bridgeResponding": {
-    "message": "Responding"
-  },
-  "bridgeUnavailable": {
-    "message": "Not responding"
-  },
-  "connectionsUnsupported": {
-    "message": "Connection details need an updated local runtime. Run setup, then reconnect your agent."
-  },
-  "connectionsUnavailable": {
-    "message": "Connection details could not be checked. Run the doctor command below."
-  },
-  "noHarnessConnections": {
-    "message": "No harness connection observed. A connected bridge does not mean Codex, OpenCode or DeepSeek has loaded its tools."
-  },
-  "harnessResponding": {
-    "message": "Heartbeat received"
-  },
-  "harnessStale": {
-    "message": "Heartbeat overdue"
-  },
-  "harnessUnidentified": {
-    "message": "Older client · identity unavailable"
-  },
   "runtimeVersionLabel": {
     "message": "Runtime"
-  },
-  "harnessVersionLabel": {
-    "message": "Harness"
-  },
-  "harnessToolReceived": {
-    "message": "Tool call received"
-  },
-  "harnessInitialized": {
-    "message": "Initialized · no tool call observed yet"
-  },
-  "harnessPending": {
-    "message": "$1 pending"
-  },
-  "harnessLastSeen": {
-    "message": "Last heartbeat: $1"
-  },
-  "disconnectHarnessConfirm": {
-    "message": "Disconnect this browser link? The harness stays open and may reconnect on its next request or heartbeat. Finish its browser work first."
-  },
-  "disconnectBridge": {
-    "message": "Disconnect link"
-  },
-  "cancelConnectionAction": {
-    "message": "Cancel"
-  },
-  "harnessDisconnected": {
-    "message": "Browser link disconnected. Reconnect from the harness or run another browser call."
   },
   "bridgeReconnecting": {
     "message": "Reconnecting the local bridge…"
   },
   "reconnectBridge": {
     "message": "Reconnect local bridge"
-  },
-  "copyDoctor": {
-    "message": "Copy doctor command"
-  },
-  "doctorCopied": {
-    "message": "Doctor command copied."
-  },
-  "reconnectHarnessHelp": {
-    "message": "Reconnect an agent"
-  },
-  "reconnectCodexHelp": {
-    "message": "Codex: disable and enable this plugin in Plugins settings to reload its MCP tools. A new chat may be required."
-  },
-  "reconnectOpenCodeHelp": {
-    "message": "OpenCode: run opencode reload. Existing sessions adopt the configuration at the next step."
-  },
-  "reconnectDshHelp": {
-    "message": "DeepSeek Harness: reload its MCP plugin or reopen the configured profile."
   },
   "harnessToolsExplanation": {
     "message": "Initialization and a live heartbeat confirm the browser link. Tool registration and availability inside the harness are controlled by that harness."
@@ -1373,12 +1100,6 @@
   "bridgeReady": {
     "message": "CLI ready"
   },
-  "reconnectAgent": {
-    "message": "Reconnect"
-  },
-  "reconnectNamed": {
-    "message": "Reconnect $1"
-  },
   "connectNamed": {
     "message": "Connect $1"
   },
@@ -1387,9 +1108,6 @@
   },
   "updateCli": {
     "message": "Update CLI"
-  },
-  "agentsKeepRunning": {
-    "message": "Your sessions stay open"
   },
   "runConnectionChecks": {
     "message": "Run checks"
@@ -1457,9 +1175,6 @@
   "statusAmbiguous": {
     "message": "Claude client not identified"
   },
-  "connectionTroubleshooting": {
-    "message": "Connection help"
-  },
   "decisionAdvanced": {
     "message": "Advanced settings"
   },
@@ -1496,17 +1211,11 @@
   "agentSelector": {
     "message": "Agent selector"
   },
-  "assistanceBridgeUnavailable": {
-    "message": "Unavailable until the bridge connects"
-  },
   "availableToAgent": {
     "message": "Agent tools"
   },
   "bridgeVersion": {
     "message": "Bridge version"
-  },
-  "browserAgent": {
-    "message": "Browser agent"
   },
   "connectingAgent": {
     "message": "Connecting…"
@@ -1522,9 +1231,6 @@
   },
   "deepSearchModels": {
     "message": "Deep search models"
-  },
-  "harnessConnectionCount": {
-    "message": "$1 of $2 connected"
   },
   "historyLocal": {
     "message": "History stays on this device."
@@ -1586,26 +1292,11 @@
   "searchModel": {
     "message": "Search model"
   },
-  "serviceStatistics": {
-    "message": "Service statistics"
-  },
   "storageCleanup": {
     "message": "Storage & cleanup"
   },
   "storageSummary": {
     "message": "$1 limit · Remove after $2 days"
-  },
-  "usageHeading": {
-    "message": "Usage"
-  },
-  "viewActivity": {
-    "message": "View"
-  },
-  "backToSettings": {
-    "message": "Back to settings"
-  },
-  "backToHome": {
-    "message": "Back to Home"
   },
   "browserProfile": {
     "message": "Browser profile"
@@ -1618,12 +1309,6 @@
   },
   "localSearchOff": {
     "message": "Local search off"
-  },
-  "cloudOn": {
-    "message": "Cloud on"
-  },
-  "cloudOff": {
-    "message": "Cloud off"
   },
   "onLabel": {
     "message": "On"

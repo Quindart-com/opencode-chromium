@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { checkTagVersion } from "../../scripts/check-tag-version.js";
 import { checkVersionBump, compareVersions, isManifestVersionSyncRetry } from "../../scripts/check-version-bump.js";
-import { maskIdentifier } from "../../extension-src/entrypoints/popup/privacy.ts";
+import { maskIdentifier } from "../../src/shared/values.ts";
 import { publicProfile, sanitizeSemanticForPopup } from "../../extension-src/entrypoints/background/runtime-profile.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");

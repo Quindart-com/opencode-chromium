@@ -11,7 +11,7 @@ import {
 } from "./api";
 import Icon from "./Icon";
 import { routeTitles, type Navigate, type PopupRoute } from "./navigation";
-import { maskIdentifier } from "./privacy";
+import { maskIdentifier } from "../../../src/shared/values";
 
 const knownModelDescriptions = new Map<string, string>([
   ["Default English page retrieval with a compact 22.6M parameter Snowflake embedding model. Use lexical or auto explicitly when lower latency is preferred.", "modelXs"],
