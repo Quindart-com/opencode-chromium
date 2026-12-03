@@ -114,7 +114,7 @@
     "test:tarball": "bun scripts/test-tarball.js",
     "pack": "bun scripts/pack.js",
     "schema:report": "bun scripts/schema-report.js",
-    "schema:budget": "bun scripts/schema-budget.js",
+    "schema:budget": "bun run check:schemas",
     "client:report": "bun scripts/local-client-report.js",
     "adapter:report": "bun scripts/parity-report.js",
     "extension:prepare": "wxt prepare",
