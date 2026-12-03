@@ -46,6 +46,8 @@ let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => m
 let runtimeUpdates = { supported: true, enabled: true, state: "waiting", targetVersion: "1.9.3", installedVersion: "1.9.2", components: [
   { component: "extension", version: fixtureVersion, state: "current" }, { component: "active-worker", version: "1.9.1", state: "draining" },
 ] };
+let updateSaveBarrier, updateStatusBarrier;
+let rejectUpdatePreference = false;
 let updateStartCode = null, bridgeReconnects = 0;
 let profileLabel = "Primary";
 // Set around the rename check so the stored label arrives after the user has typed.
@@ -111,8 +113,18 @@ const server = http.createServer(async (req, res) => {
         if (uploadReadDelayMs) await new Promise(resolve => setTimeout(resolve, uploadReadDelayMs));
         result = { result: uploadSettings };
       }
-      else if (message.type === "GET_RUNTIME_UPDATES") result = { result: runtimeUpdates };
-      else if (message.type === "SET_RUNTIME_UPDATES") { runtimeUpdates = { ...runtimeUpdates, enabled: message.enabled }; result = { result: runtimeUpdates }; }
+      else if (message.type === "GET_RUNTIME_UPDATES") {
+        await updateStatusBarrier;
+        result = { result: runtimeUpdates };
+      } else if (message.type === "SET_RUNTIME_UPDATES") {
+        await updateSaveBarrier;
+        if (rejectUpdatePreference) result = { result: { supported: false, state: "bridge_required" } };
+        else {
+          runtimeUpdates = { ...runtimeUpdates, enabled: message.enabled };
+          const { components, ...preferenceStatus } = runtimeUpdates;
+          result = { result: preferenceStatus };
+        }
+      }
       else if (message.type === "SET_UPLOAD_SETTINGS") { uploadSettings = { allowWithoutConfirmation: message.allowWithoutConfirmation === true }; result = { result: uploadSettings }; }
       else if (message.type === "MEMORY_CALL") {
         if (message.method === "memory.profiles") result = { currentProfileId: "primary", profiles: [...store.profiles.list().map((profile) => ({ ...profile, connected: true })), ...additionalProfiles] };
@@ -470,17 +482,52 @@ try {
   await capture("updates");
   failedSummaryTypes.add("SET_RUNTIME_UPDATES");
   await automatic.click();
-  await page.locator(".settings-updates .feedback").filter({ hasText: /.+/ }).waitFor();
+  await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
   assert.equal(await automatic.isChecked(), true, "failed changes restore the saved update preference");
   failedSummaryTypes.clear();
-  await automatic.uncheck();
-  await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
-  assert.equal(runtimeUpdates.enabled, false);
+  const components = page.locator(".runtime-components li");
+  const installed = await components.allTextContents();
+  let releaseSave, releaseStatus;
+  updateSaveBarrier = new Promise(resolve => { releaseSave = resolve; });
+  updateStatusBarrier = new Promise(resolve => { releaseStatus = resolve; });
+  try {
+    await automatic.uncheck();
+    assert.equal(await automatic.isDisabled(), true, "the toggle waits for the preference save");
+    await page.getByText(fixtureMessages.profileSaving, { exact: true }).waitFor();
+    assert.deepEqual(await components.allTextContents(), installed, "installed components stay visible while the preference saves");
+    releaseSave();
+    await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
+    assert.equal(runtimeUpdates.enabled, false);
+    assert.deepEqual(await components.allTextContents(), installed, "a partial save reply must not remove installed components");
+    assert.equal(await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).isEnabled(), true);
+    runtimeUpdates = { ...runtimeUpdates, components: runtimeUpdates.components.map(component =>
+      component.component === "active-worker" ? { ...component, version: "1.9.2" } : component) };
+  } finally {
+    releaseSave(); releaseStatus();
+    updateSaveBarrier = updateStatusBarrier = undefined;
+  }
+  await components.filter({ hasText: fixtureMessages.componentWorker }).getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
   await page.waitForTimeout(10100);
   assert.equal(await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).isVisible(), true, "successful feedback survives the 10-second update poll");
+
+  failedSummaryTypes.add("GET_RUNTIME_UPDATES");
   await automatic.check();
   await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
+  const retryUpdates = page.locator(".settings-updates").getByRole("button", { name: fixtureMessages.retry, exact: true });
+  await retryUpdates.waitFor();
+  assert.equal(await components.count(), installed.length, "a failed status refresh keeps the last installed components visible");
   assert.equal(runtimeUpdates.enabled, true);
+  failedSummaryTypes.clear();
+  await retryUpdates.click();
+  await retryUpdates.waitFor({ state: "hidden" });
+
+  rejectUpdatePreference = true;
+  await automatic.uncheck();
+  await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
+  assert.equal(await automatic.isChecked(), true, "unsupported writes do not change the recorded preference");
+  assert.equal(await components.count(), installed.length);
+  rejectUpdatePreference = false;
+
   await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
   await page.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
   updateStartCode = "major_approval_required";

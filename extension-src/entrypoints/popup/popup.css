@@ -1240,4 +1240,6 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
   .compact-popup .home-connections .agent-online ~ .agent-online { display: none; }
 }
 .compact-popup .update-summary { font-size: 14px; font-weight: 550; color: var(--accent); }
+.compact-popup .runtime-preference-feedback { min-block-size: 1.5em; }
+.compact-popup .runtime-preference-feedback:empty { display: block; }
 .compact-popup .release-notes-link { display: inline-block; margin: 12px; }
