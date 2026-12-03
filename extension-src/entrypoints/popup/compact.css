@@ -57,7 +57,6 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup #app-header { height: 36px; min-height: 36px; padding: 0; gap: 10px; flex-wrap: nowrap; }
 .compact-popup #app-logo { width: 30px; height: 30px; border-radius: 0; box-shadow: none; }
 .compact-popup #app-identity { flex: 1; }
-.compact-popup #app-subtitle { margin: 1px 0 0; color: var(--text-muted); font-size: 11px; line-height: 14px; }
 .compact-popup .home-stack { display: flex; flex-direction: column; gap: 18px; }
 .compact-popup .profile-trigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 38px; padding: 8px 12px; border: 1px solid var(--surface-border); border-radius: 10px; background: var(--surface); color: var(--text); text-align: left; font-size: 12px; }
 .compact-popup .profile-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -171,8 +170,6 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup input[type=range] { padding: 0; min-height: 28px; accent-color: var(--accent); }
 .compact-popup .quota-track { background: var(--surface-border); height: 4px; }
 .compact-popup .quota-fill { background: var(--accent); }
-.compact-popup .strategy-row, .compact-popup .advanced-row { flex-wrap: wrap; gap: 6px; }
-.compact-popup .strategy-option { min-height: 28px; }
 .compact-popup .version-notice { margin-top: 16px; padding: 12px; border: 1px solid var(--warn-border); background: var(--surface); border-radius: 10px; }
 
 /* Activity has plain aligned statistics; charts and comparisons are disclosed. */
@@ -198,8 +195,6 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup .connection-controls > button { flex: 1; }
 .compact-popup .profile-form { margin-bottom: 16px; }
 .compact-popup .profile-form label { display: block; margin-bottom: 6px; }
-.compact-popup .profile-form .input-row { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
-.compact-popup .profile-form .input-row button { align-self: flex-end; }
 .compact-popup .identifier-value { font-family: ui-monospace, monospace; overflow-wrap: anywhere; margin: 12px 0; }
 @container popup (max-width: 360px) {
   .compact-popup { padding: 12px; }
