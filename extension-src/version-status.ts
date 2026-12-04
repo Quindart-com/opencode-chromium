@@ -1,6 +1,6 @@
 import { compareVersions,isNewerVersion,validVersion as isValidVersion } from "../src/shared/semver.ts";
 
-export type VersionStatus = {
+export interface ConnectionVersionStatus {
   state?: string;
   versionChecked?: boolean;
   nativeHostVersion?: string | null;
@@ -9,6 +9,9 @@ export type VersionStatus = {
   browserCompatible?: boolean;
   browserContractVersion?: number;
   runtimeBrowserContractVersions?: number[];
+}
+
+export type VersionStatus = ConnectionVersionStatus & {
   versionReminder?: { key: string; until: number } | null;
 };
 
