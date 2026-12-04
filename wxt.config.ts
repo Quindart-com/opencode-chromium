@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { defineConfig } from "wxt";
 
 const firefox = process.argv.includes("firefox");
+const popupImageAliases = new Map([
+  ["images/harness/codex-light.png", "images/popup/codex.png"],
+  ["images/icon48.png", "images/popup/logo.png"],
+]);
 export default defineConfig({
   srcDir: "extension-src",
   publicDir: "extension-src/public",
@@ -12,13 +16,16 @@ export default defineConfig({
   hooks: {
     // Keep the translator-facing catalog flat and emit the browser's message format.
     "build:publicAssets": (_wxt, files) => {
-      for (const [index, file] of files.entries()) {
-        const locale = /^locales\/([a-z]{2}(?:_[A-Z]{2})?)\.json$/.exec(file.relativeDest.replaceAll("\\", "/"))?.[1];
-        if (!locale || !("absoluteSrc" in file)) continue;
+      files.forEach((file, index) => {
+        const destination = file.relativeDest.replaceAll("\\", "/");
+        const alias = popupImageAliases.get(destination);
+        if (alias) files.push({ ...file, relativeDest: alias });
+        const locale = /^locales\/([a-z]{2}(?:_[A-Z]{2})?)\.json$/.exec(destination)?.[1];
+        if (!locale || !("absoluteSrc" in file)) return;
         const messages = JSON.parse(readFileSync(file.absoluteSrc, "utf8")) as Record<string, string>;
         const catalog = Object.fromEntries(Object.entries(messages).map(([key, message]) => [key, { message }]));
         files[index] = { relativeDest: `_locales/${locale}/messages.json`, contents: JSON.stringify(catalog, null, 2) + "\n" };
-      }
+      });
     },
   },
   manifest: {

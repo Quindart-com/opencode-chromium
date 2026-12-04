@@ -3,21 +3,14 @@ import { SourceMapResolver } from "../../../shared/source-maps.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
 import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
-export { keyDispatchEvents,parseKeyPress } from "../../keyboard.ts";
-export { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
-export { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
 
-// The browser operation engine is intentionally adapter-neutral. MCP, OpenCode,
-// and direct SDK adapters all consume this same operation registry.
-
-const tool = Object.assign(defineBrowserOperation, { schema: z });
 export function createEventOperations(dependencies: Dependencies) {
   const { sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionRequest, clearSessionCache, ensureAttached, executeCdpRequest, cdp, activate, enableInspection, ensureConsoleCapture, stringify, compactDialogEvents, compactConsoleEvents, cdpParamsFromArgs, sleep, waitForPageReady, fetchConsoleSourceMaps } = dependencies;
   return {
-      browser_enable_inspection: tool({
+      browser_enable_inspection: defineBrowserOperation({
         description: "Enable CDP Runtime, Log, Network, Page, DOM, and Accessibility inspection domains for a tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           await activate(context, args.tabId);
@@ -26,14 +19,14 @@ export function createEventOperations(dependencies: Dependencies) {
         },
       }),
 
-browser_console_logs: tool({
+browser_console_logs: defineBrowserOperation({
         description: "Read compact captured console and log events from a Chromium tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          limit: tool.schema.number().int().positive().default(50),
-          raw: tool.schema.boolean().default(false).describe("Return raw CDP payloads instead of compact grouped diagnostics."),
-          includeStack: tool.schema.boolean().default(false).describe("Include full stack traces in compact output."),
-          sourceMap: tool.schema.boolean().default(false).describe("Resolve source-mapped stack frames by fetching maps through the page context."),
+          tabId: z.number().int().positive(),
+          limit: z.number().int().positive().default(50),
+          raw: z.boolean().default(false).describe("Return raw CDP payloads instead of compact grouped diagnostics."),
+          includeStack: z.boolean().default(false).describe("Include full stack traces in compact output."),
+          sourceMap: z.boolean().default(false).describe("Resolve source-mapped stack frames by fetching maps through the page context."),
         },
         async execute(args, context) {
           // Console capture needs the Runtime and Log domains. They are not
@@ -51,11 +44,11 @@ browser_console_logs: tool({
           return stringify({ ...compactConsoleEvents(response, { raw: args.raw, includeStack: args.includeStack, sourceMapped: true, resolver }), ...note });
         },
       }),
-      browser_dialog_events: tool({
+      browser_dialog_events: defineBrowserOperation({
         description: "Read captured JavaScript dialog lifecycle events from a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          limit: tool.schema.number().int().positive().default(50),
+          tabId: z.number().int().positive(),
+          limit: z.number().int().positive().default(50),
         },
         async execute(args, context) {
           const response = await extensionRequest(context, "getCdpEvents", {
@@ -66,11 +59,11 @@ browser_console_logs: tool({
           return stringify(compactDialogEvents(response));
         },
       }),
-      browser_network_events: tool({
+      browser_network_events: defineBrowserOperation({
         description: "Read captured Network.* CDP events from a Chromium tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          limit: tool.schema.number().int().positive().default(100),
+          tabId: z.number().int().positive(),
+          limit: z.number().int().positive().default(100),
         },
         async execute(args, context) {
           return stringify(await extensionRequest(context, "getCdpEvents", {
@@ -80,42 +73,42 @@ browser_console_logs: tool({
           }));
         },
       }),
-      browser_clear_events: tool({
+      browser_clear_events: defineBrowserOperation({
         description: "Clear captured CDP events for a Chromium tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           return stringify(await extensionRequest(context, "clearCdpEvents", { tabId: args.tabId }));
         },
       }),
-      browser_download_events: tool({
+      browser_download_events: defineBrowserOperation({
         description: "Read download lifecycle events attributed to this browser session, optionally limited to one controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive().optional(),
-          limit: tool.schema.number().int().positive().default(100),
+          tabId: z.number().int().positive().optional(),
+          limit: z.number().int().positive().default(100),
         },
         async execute(args, context) {
           return stringify(await extensionRequest(context, "getDownloadEvents", { tabId: args.tabId, limit: args.limit }));
         },
       }),
-      browser_clear_download_events: tool({
+      browser_clear_download_events: defineBrowserOperation({
         description: "Clear only this browser session's attributed download events, optionally limited to one controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive().optional(),
+          tabId: z.number().int().positive().optional(),
         },
         async execute(args, context) {
           return stringify(await extensionRequest(context, "clearDownloadEvents", { tabId: args.tabId }));
         },
       }),
-      browser_cdp: tool({
+      browser_cdp: defineBrowserOperation({
         description: "Run a raw Chrome DevTools Protocol command against a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          method: tool.schema.string().describe("CDP method, for example Runtime.evaluate"),
-          params: tool.schema.record(tool.schema.string(), tool.schema.unknown()).optional().describe("CDP command parameters as an object."),
-          paramsJson: tool.schema.string().optional().describe("CDP command parameters as a JSON object string. Use this if arbitrary object params are not exposed by the client."),
-          timeoutMs: tool.schema.number().int().positive().optional(),
+          tabId: z.number().int().positive(),
+          method: z.string().describe("CDP method, for example Runtime.evaluate"),
+          params: z.record(z.string(), z.unknown()).optional().describe("CDP command parameters as an object."),
+          paramsJson: z.string().optional().describe("CDP command parameters as a JSON object string. Use this if arbitrary object params are not exposed by the client."),
+          timeoutMs: z.number().int().positive().optional(),
         },
         async execute(args, context) {
           if ((await extensionRequest(context, "getInfo")).engine === "gecko") throw new Error("unsupported_capability: raw CDP is Chromium-only");
@@ -123,7 +116,7 @@ browser_console_logs: tool({
           return stringify(await executeCdpRequest(context, args.tabId, args.method, cdpParamsFromArgs(args), args.timeoutMs));
         },
       }),
-      browser_turn_end: tool({
+      browser_turn_end: defineBrowserOperation({
         description: "End the current browser turn by detaching debuggers and hiding cursors without closing tabs.",
         args: {},
         async execute(_args, context) {
@@ -135,14 +128,14 @@ browser_console_logs: tool({
           return stringify({ profiles: results });
         },
       }),
-      browser_trace_record: tool({
+      browser_trace_record: defineBrowserOperation({
         description: "Record a CDP performance trace for a controlled tab and return computed insights.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          reload: tool.schema.boolean().default(true).describe("Reload the tab so the trace covers a cold navigation."),
-          waitUntil: tool.schema.enum(["none", "domcontentloaded", "load"]).default("load"),
-          durationMs: tool.schema.number().int().positive().max(30000).optional().describe("Capture duration in milliseconds when reload is false."),
-          timeoutMs: tool.schema.number().int().positive().default(60000),
+          tabId: z.number().int().positive(),
+          reload: z.boolean().default(true).describe("Reload the tab so the trace covers a cold navigation."),
+          waitUntil: z.enum(["none", "domcontentloaded", "load"]).default("load"),
+          durationMs: z.number().int().positive().max(30000).optional().describe("Capture duration in milliseconds when reload is false."),
+          timeoutMs: z.number().int().positive().default(60000),
         },
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context);
@@ -195,13 +188,13 @@ browser_console_logs: tool({
           }
         },
       }),
-      browser_trace_analyze: tool({
+      browser_trace_analyze: defineBrowserOperation({
         description: "Analyze an existing performance trace JSON document into summary and insights.",
         args: {
-          trace: tool.schema.string().describe("Concatenated Chrome tracing event JSON array."),
-          url: tool.schema.string().optional(),
-          insight: tool.schema.string().max(120).optional().describe("Filter results to a single insight id."),
-          timeoutMs: tool.schema.number().int().positive().default(30000),
+          trace: z.string().describe("Concatenated Chrome tracing event JSON array."),
+          url: z.string().optional(),
+          insight: z.string().max(120).optional().describe("Filter results to a single insight id."),
+          timeoutMs: z.number().int().positive().default(30000),
         },
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context);

@@ -3,7 +3,7 @@ import path from "node:path";
 import { CODEX_MARKETPLACE_UPDATE } from "../cli/codex-marketplace.ts";
 import { packageRoot } from "../cli/config.ts";
 import { applyRegistryChanges,planNativeHosts,runtimeDir } from "../cli/native-host.ts";
-import { launcherSource } from "../cli/runtime-link.ts";
+import { launcherSource,opencodeV2Launcher } from "../cli/runtime-link.ts";
 import { parseRuntimeActivation,withRuntimeLock } from "../control/state.ts";
 import { packagedRuntime } from "../control/update.ts";
 import { PRODUCT } from "../shared/product.ts";
@@ -14,7 +14,6 @@ import { managedConfiguration,nativeCodexPluginEnabled,type HarnessId } from "./
 import { detectHarnesses,planHarness,type Harness } from "./harnesses.js";
 import { refreshBrowserMarketplace } from "./marketplace.ts";
 import { selectHarnesses } from "./menu.js";
-import { opencodeV2Launcher } from "./opencode-v2.ts";
 import { offerRestart } from "./restart.js";
 import { planSkills } from "./skills.js";
 import { ensureManagedRelease,supervisorFiles } from "./supervisor.ts";

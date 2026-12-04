@@ -63,14 +63,14 @@ export function fileInputExpression(nodeId: string | undefined, selector = "inpu
   })()`;
 }
 
-export function createFileInputOperation({ tool, cdp, enableCdpDomains, stringify, agentContextId }: { tool: typeof defineBrowserOperation & { schema: typeof z }; cdp: PageCdpRequest<BrowserContext>; agentContextId?(context: BrowserContext, tabId: number): Promise<number | null>; enableCdpDomains(context: BrowserContext, tabId: number, domains: "DOM"[], options: { optional: boolean }): Promise<void>; stringify(value: unknown): string }) {
-  return tool({
+export function createFileInputOperation({ cdp, enableCdpDomains, stringify, agentContextId }: { cdp: PageCdpRequest<BrowserContext>; agentContextId?(context: BrowserContext, tabId: number): Promise<number | null>; enableCdpDomains(context: BrowserContext, tabId: number, domains: "DOM"[], options: { optional: boolean }): Promise<void>; stringify(value: unknown): string }) {
+  return defineBrowserOperation({
     description: "Set files on a specific file input by page node ID or CSS selector using CDP.",
     args: {
-      tabId: tool.schema.number().int().positive(),
-      nodeId: tool.schema.string().optional(),
-      selector: tool.schema.string().optional(),
-      files: tool.schema.array(tool.schema.string()).describe("Absolute file paths to attach"),
+      tabId: z.number().int().positive(),
+      nodeId: z.string().optional(),
+      selector: z.string().optional(),
+      files: z.array(z.string()).describe("Absolute file paths to attach"),
     },
     async execute(args, context) {
       validateUploadFiles(args.files, context.filePolicy ?? null);

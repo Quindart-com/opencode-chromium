@@ -1,18 +1,29 @@
 import { z } from "zod";
 import { nodeFrameId } from "../browser/operations/page-state.ts";
-import { partialDispatchError } from "../shared/execution-state.ts";
+import { memoryReplayThreshold } from "../memory/index.ts";
+import { partialDispatchError } from "../shared/page-error.ts";
 import { record } from "../shared/values.ts";
 import { BrowserRuntimeError } from "./errors.ts";
 import { errorDetails,stopsBrowserChain } from "./failure-context.ts";
 import { screenshotResultSchema } from "./operation-results.ts";
 import type { ObserveInput,RunInput,Step } from "./registry.ts";
-import { replayGateRejection } from "./replay-gate.ts";
 import { requiresApproval } from './run-validation.ts';
 import { READ_ACTIONS,clamp,completedStepCount,isStaleTargetError,memoryMatchSchema,parseLegacyResult,rememberedStepMismatch,type MemoryCapture,type PriorResults,type ReplayOutcome,type RunStepResult,type StepExecution,type StepOutcome,type StepWarning } from "./runtime-foundation.ts";
 import { RuntimeInteraction } from "./runtime-interaction.ts";
 import type { RuntimeSession } from "./runtime-types.ts";
 import { PAGE_PROTECTION_WARNING,TRANSITION_ACTIONS,classifyTabTransition,type TabSnapshot } from "./tab-transition.ts";
 import { measureTelemetryStage,noteTelemetryDispatch,noteTelemetryRetry } from "./telemetry.ts";
+
+// Recalled recipes still need live targets and approvals before they can execute.
+type ReplayCandidate = { deterministic?: boolean; failed_count?: number; decisionConfidence?: number; similarity?: number };
+function replayGateRejection(match: ReplayCandidate, memoryState?: { embedding_profile?: string | null }) {
+  if (match.deterministic === true) return null;
+  if (Number(match.failed_count ?? 0) > 0) return "negative_lesson";
+  if (match.decisionConfidence !== undefined) return Number(match.decisionConfidence) >= 0.95 ? null : "below_similarity";
+  const similarity = Number(match.similarity);
+  if (!Number.isFinite(similarity) || similarity < memoryReplayThreshold(memoryState?.embedding_profile ?? null)) return "below_similarity";
+  return null;
+}
 
 export class RuntimeMemory extends RuntimeInteraction {
   async observeWithMemory(args: ObserveInput, tabId: number, session: RuntimeSession) {

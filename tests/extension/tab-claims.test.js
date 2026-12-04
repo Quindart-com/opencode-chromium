@@ -5,7 +5,7 @@ import { CommandHealth } from "../../extension-src/entrypoints/background/comman
 import { registerRuntimeMethods } from "../../extension-src/entrypoints/background/runtime-methods.ts";
 import { createTabClaims } from "../../extension-src/entrypoints/background/tab-claims.ts";
 import { TabOwnershipTransitions } from "../../extension-src/entrypoints/background/tab-ownership.ts";
-import { createBrowserAgent } from "../../src/adapters/sdk/factory.ts";
+import { createBrowserAgent } from "../../src/adapters/sdk/index.ts";
 import { createSessionOperations } from "../../src/browser/operations/operation-groups/session.ts";
 
 const profile = "fixture-profile";

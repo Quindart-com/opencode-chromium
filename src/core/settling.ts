@@ -4,8 +4,7 @@ import { record } from "../shared/values.ts";
 import { stopsBrowserChain } from "./failure-context.ts";
 import { BrowserRuntimeError } from "./errors.ts";
 import type { Step } from "./registry.ts";
-import type { RuntimePort } from "./runtime-port.ts";
-import type { RuntimeSession } from "./runtime-types.ts";
+import type { RuntimePort,RuntimeSession } from "./runtime-types.ts";
 
 const automatic = new Set(["navigate", "reload", "back", "forward", "click", "doubleClick"]);
 const DOM_QUIET_MS = 500;

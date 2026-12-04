@@ -1,4 +1,4 @@
-import { summarizeTelemetryBatches } from "../../src/telemetry/report.ts";
+import { summarizeTelemetryBatches } from "../../src/telemetry/collector.ts";
 import { afterEach,expect,test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";

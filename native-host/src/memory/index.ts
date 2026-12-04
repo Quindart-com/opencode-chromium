@@ -5,7 +5,6 @@ export {
 } from "./config.ts";
 export { EmbedQueue } from "./embed.ts";
 export { chainSearchText,safeSelector,sanitizeLabel,sanitizeTarget } from "./privacy.ts";
-export { chainLengthWeight,daysBetween,negativeValue,negligibleThreshold,recencyWeight } from "./purge.ts";
 export { canonicalRecipeSteps,chainV2Fingerprint,parseRecipeJson,recipeRecord,requestRecipeFingerprint,shortFingerprint } from "./recipe.ts";
 export { buildSignature,fingerprintFor,verbForCapability } from "./signature.ts";
-export { MemoryStore,openMemoryStore } from "./store-maintenance.ts";
+export { MemoryStore,chainLengthWeight,daysBetween,negativeValue,negligibleThreshold,openMemoryStore,recencyWeight } from "./store-maintenance.ts";
