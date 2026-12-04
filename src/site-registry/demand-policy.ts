@@ -1,25 +1,24 @@
 import { catalogDemandIndex, publicCatalogResource, publicCatalogTab } from "./catalog.ts";
+import { openRegistryResponse } from "./client.ts";
 
-export function createDemandPolicy(request = fetch, now = Date.now) {
+async function* demandIndexBytes(url: string, signal: AbortSignal): AsyncGenerator<Uint8Array> {
+  const response = await openRegistryResponse(url, { method: "GET", signal });
+  if (response.statusCode !== 200) {
+    response.destroy();
+    throw Error("SITE_DEMAND_POLICY_UNAVAILABLE");
+  }
+  yield* response;
+}
+
+export function createDemandPolicy(request = demandIndexBytes, now = Date.now) {
   let cached: { origin: string; until: number; result: Promise<ReadonlyMap<string, ReturnType<typeof catalogDemandIndex.parse>["sites"][number]["routes"]>> } | undefined;
   async function load(origin: string) {
-    const response = await request(origin + "/v1/demand-index", {
-      redirect: "error", credentials: "omit", signal: AbortSignal.timeout(1800),
-    });
-    if (!response.ok || !response.body) throw Error("SITE_DEMAND_POLICY_UNAVAILABLE");
-    const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let text = "", size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > 32768) throw Error("SITE_DEMAND_POLICY_TOO_LARGE");
-        text += decoder.decode(value, { stream: true });
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
+    for await (const value of request(origin + "/v1/demand-index", AbortSignal.timeout(5000))) {
+      size += value.byteLength;
+      if (size > 32768) throw Error("SITE_DEMAND_POLICY_TOO_LARGE");
+      text += decoder.decode(value, { stream: true });
     }
     return new Map(catalogDemandIndex.parse(JSON.parse(text + decoder.decode())).sites.map(entry => [entry.site, entry.routes]));
   }

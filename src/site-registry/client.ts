@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, randomUUID, sign, createPublicKey } from "node:crypto";
 import fs from "node:fs";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type IncomingMessage, type RequestOptions } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { TcpNetConnectOpts } from "node:net";
 import path from "node:path";
@@ -11,6 +11,7 @@ import { validPatternBatch } from "./patterns.ts";
 
 export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-read" | "catalog-job" | "catalog-propose";
 type ReadRoute = "lookup" | "read" | "submit" | "withdraw" | CatalogRoute;
+const productionRegistryOrigin = "https://fabulous-rooster-260.convex.site";
 
 function validOrigin(origin: string) {
   return /^https:\/\/[a-z0-9]+(?:-[a-z0-9]+)*\.convex\.site$/.test(origin) ||
@@ -21,9 +22,12 @@ export function configuredRegistryOrigin() {
   let origin = process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
   if (!origin) {
     try { origin = fs.readFileSync(path.join(runtimeDirectory(), "site-registry-origin"), "utf8").trim(); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      origin = productionRegistryOrigin;
+    }
   }
-  if (!origin || !validOrigin(origin))
+  if (!validOrigin(origin))
     throw Object.assign(new Error("SITE_REGISTRY_UNCONFIGURED"), { code: "SITE_REGISTRY_UNCONFIGURED", retryable: false });
   return origin;
 }
@@ -104,6 +108,20 @@ export async function registryRequest(
   return signedRegistryRequest(registryOrigin, route, input, fs.readFileSync(files.key), signal);
 }
 
+export function openRegistryResponse(url: string, options: RequestOptions, body?: string) {
+  // Give each address family time to connect on a slower network.
+  const connection: Pick<TcpNetConnectOpts, "autoSelectFamily" | "autoSelectFamilyAttemptTimeout"> = {
+    autoSelectFamily: true,
+    autoSelectFamilyAttemptTimeout: 1500,
+  };
+  const transport = url.startsWith("https:") ? httpsRequest : httpRequest;
+  return new Promise<IncomingMessage>((resolve, reject) => {
+    const request = transport(url, { ...connection, ...options }, resolve);
+    request.on("error", reject);
+    request.end(body);
+  });
+}
+
 export async function signedRegistryRequest(registryOrigin: string, route: ReadRoute | "patterns" | "forget-patterns", input: unknown, key: Buffer | string, signal?: AbortSignal) {
   // Only a category-free deletion may use the signer's original destination after opt-out.
   if (!validOrigin(registryOrigin)) throw Error("SITE_DESTINATION_CHANGED");
@@ -124,33 +142,17 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
     key,
     dsaEncoding: "ieee-p1363",
   }).toString("base64");
-  // Keep the address-family fallback local to registry traffic. The short Node default
-  // can abandon reachable addresses on a higher-latency connection.
-  const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
-    const connection: Pick<TcpNetConnectOpts, "autoSelectFamily" | "autoSelectFamilyAttemptTimeout"> = {
-      autoSelectFamily: true,
-      autoSelectFamilyAttemptTimeout: 1500,
-    };
-    const transport = registryOrigin.startsWith("https:") ? httpsRequest : httpRequest;
-    const request = transport(
-      registryOrigin + resource,
-      {
-        method: "POST",
-        ...connection,
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
-        headers: {
-          "Content-Type": "application/json",
-          "X-Proof": proof,
-          "X-Time": stamp,
-          "X-Install": owner,
-          "X-Nonce": nonce,
-        },
-      },
-      resolve,
-    );
-    request.on("error", reject);
-    request.end(body);
-  });
+  const response = await openRegistryResponse(registryOrigin + resource, {
+    method: "POST",
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
+    headers: {
+      "Content-Type": "application/json",
+      "X-Proof": proof,
+      "X-Time": stamp,
+      "X-Install": owner,
+      "X-Nonce": nonce,
+    },
+  }, body);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of response) {

@@ -48,6 +48,14 @@ try {
   const version = execFileSync("node", ["dist/cli/index.js", "version"], { cwd: packageRoot, encoding: "utf8", timeout: 15000, windowsHide: true });
   if (JSON.parse(version).version !== packageJson.version) throw new Error("Installed CLI version mismatch");
   const codexHome = path.join(temp, "codex"), config = path.join(codexHome, "config.toml"), runtime = path.join(temp, "runtime");
+  const registryEnv = { ...process.env, OPENCODE_BROWSER_RUNTIME_DIR: runtime };
+  delete registryEnv.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
+  execFileSync("node", ["--input-type=module", "-e", `
+    import { configuredRegistryOrigin, siteEnabled } from "./dist/site-registry/client.js";
+    if (configuredRegistryOrigin() !== "https://fabulous-rooster-260.convex.site")
+      throw new Error("Fresh installs must use the production site registry");
+    if (siteEnabled("fresh-install")) throw new Error("Fresh installs must require consent for shared reads");
+  `], { cwd: packageRoot, env: registryEnv, stdio: "pipe", timeout: 15000, windowsHide: true });
   fs.mkdirSync(codexHome, { recursive: true });
   const before = '# retained preference\nmodel = "chosen"\n[mcp_servers.other]\ncommand = "keep"\n';
   fs.writeFileSync(config, before);

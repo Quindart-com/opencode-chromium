@@ -59,11 +59,11 @@ export async function verifyFirefoxPatternControls({ port, runtimeDir, origin, r
     }
     const contribute = '[aria-label="Contribute task patterns"]', reads = '[aria-label="Shared site reads"]', memory = "#memory-enabled";
     const checked = (selector, value) => wait("document.querySelector(" + JSON.stringify(selector) + ")?.getAttribute('aria-checked') === '" + value + "'");
-    await open();
-    await checked(memory, true);
-    assert.equal(await evaluate("document.querySelector(" + JSON.stringify(contribute) + ") === null"), true);
+    // Keep the test registry local; without this file the host uses the production default.
     fs.writeFileSync(originFile, origin);
     await open();
+    await checked(memory, true);
+    // Existing Action Memory users start with sharing off.
     await checked(contribute, false);
     await activate(memory);
     await checked(memory, false);
@@ -86,14 +86,15 @@ export async function verifyFirefoxPatternControls({ port, runtimeDir, origin, r
     await checked(contribute, true);
     await activate(reads);
     await checked(reads, true);
-    fs.unlinkSync(originFile);
+    // A destination change retires the grant; use another loopback origin, not the production default.
+    fs.writeFileSync(originFile, "http://127.0.0.1:9");
     await open();
     await checked(memory, true);
-    await wait("!document.querySelector(" + JSON.stringify(contribute) + ")");
+    await checked(contribute, false);
     fs.writeFileSync(originFile, origin);
     await open();
     await checked(contribute, false);
     await checked(reads, false);
-    report.checks.push("existing local memory, synthetic input ignored, trusted keyboard consent, persistent opt-out, origin removal and restoration");
+    report.checks.push("existing local memory, synthetic input ignored, trusted keyboard consent, persistent opt-out, origin change and restoration");
   } finally { driver.kill(); }
 }

@@ -263,7 +263,7 @@ In the standard release, diagnostics stay on your device. Remote reporting requi
 
 ## Task patterns
 
-To improve shared site reads, OpenCode Browser shares which supported public sites and tasks your agent completes while Action Memory is on. No URLs, page text or credentials are sent. It turns on when you turn on Action Memory; if Action Memory was already on, it starts off. Change it anytime in **Settings → Contribute task patterns**; shared site reads need it on. See the [privacy policy](docs/PRIVACY.md).
+OpenCode Browser connects to its shared site registry without setup. To improve shared site reads, task pattern sharing reports which supported public sites and tasks your agent completes while Action Memory is on. Reports exclude full URLs, page text and credentials. Sharing turns on when you turn on Action Memory beside the sharing notice. If Action Memory was already on, sharing starts off. Change it anytime in **Settings → Contribute task patterns**. Enable **Shared site reads** separately to let your agent use the registry for reads. See the [privacy policy](docs/PRIVACY.md).
 
 ## Updates
 

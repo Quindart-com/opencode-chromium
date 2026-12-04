@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 SECRET = re.compile(rb"-----BEGIN (?:EC |RSA |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{60,}|sk-(?:proj-)?[A-Za-z0-9_-]{40,}|AKIA[0-9A-Z]{16}")
 HOST = re.compile(rb"https://([a-z0-9-]+)\.convex\.(?:site|cloud)\b", re.I)
 FIXTURES = {b"fixture-registry", b"offline-pattern-fixture"}
+PUBLIC_REGISTRY = b"https://fabulous-rooster-260.convex.site"
 HOME = str(Path.home()).replace("\\", "/").rstrip("/").encode().lower()
 def inspect(name, data, release=False, depth=0):
     path = PurePosixPath(name)
@@ -21,7 +22,10 @@ def inspect(name, data, release=False, depth=0):
             for member in archive.infolist():
                 inspect(member.filename, archive.read(member), release, depth + 1)
         return
-    if SECRET.search(data) or any(match[1].lower() not in FIXTURES for match in HOST.finditer(data)):
+    if SECRET.search(data) or any(
+        match[0].lower() != PUBLIC_REGISTRY and match[1].lower() not in FIXTURES
+        for match in HOST.finditer(data)
+    ):
         raise ValueError("Credential or deployment URL in " + name)
     if len(HOME) > 5 and HOME + b"/" in data.replace(b"\\", b"/").lower():
         raise ValueError("Local home path in " + name)

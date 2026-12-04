@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createServer, type IncomingMessage, type RequestListener } from "node:http";
 import { createSiteOperations } from "../../src/browser/site-operations.ts";
-import { configureSite, createSiteResolver, pilotSite, siteGrant, storyId, validateSiteRead } from "../../src/site-registry/client.ts";
+import { configuredRegistryOrigin, configureSite, createSiteResolver, pilotSite, registryRequest, siteGrant, storyId, validateSiteRead } from "../../src/site-registry/client.ts";
 import { catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
 import { fieldsForTask } from "../../src/site-registry/intent.ts";
 import { createDemandPolicy } from "../../src/site-registry/demand-policy.ts";
@@ -91,10 +91,10 @@ test("a generated catalog answers another resource without any site-specific run
 
 test("demand considers only admitted routes and does not transmit the visited hostname or resource during discovery", async () => {
   const seen: string[] = [];
-  const policy = createDemandPolicy((async (input: string | URL) => {
-    seen.push(String(input));
-    return Response.json({ v: 1, sites: [{ site, routes: [route] }] });
-  }) as typeof fetch);
+  const policy = createDemandPolicy(async function* (input) {
+    seen.push(input);
+    yield Buffer.from(JSON.stringify({ v: 1, sites: [{ site, routes: [route] }] }));
+  });
   const registry = "http://127.0.0.1:43210";
   expect(await policy(registry, "https://secret.example/projects/example")).toBeNull();
   expect(await policy(registry, "https://catalog.example/private/example")).toBeNull();
@@ -103,6 +103,26 @@ test("demand considers only admitted routes and does not transmit the visited ho
   expect(seen).toEqual([registry + "/v1/demand-index"]);
   const url = publicCatalogTab("https://catalog.example/projects/%2Fexample")!;
   expect(publicCatalogResource(url, manifest.operations[0]!.route)).toBeNull();
+});
+
+test("the default demand request is unsigned and rejects redirects", async () => {
+  const requests: Array<{ path: string | undefined; method: string | undefined; proof: unknown; cookie: unknown }> = [];
+  let redirect = false;
+  await serveRegistry((request, response) => {
+    requests.push({ path: request.url, method: request.method, proof: request.headers["x-proof"], cookie: request.headers.cookie });
+    if (redirect) {
+      response.writeHead(302, { location: "/unexpected" });
+      return response.end();
+    }
+    response.end(JSON.stringify({ v: 1, sites: [{ site, routes: [route] }] }));
+  });
+  const origin = configuredRegistryOrigin(), url = "https://catalog.example/projects/example";
+  expect(await createDemandPolicy()(origin, url)).toBe(site);
+  redirect = true;
+  expect(await createDemandPolicy()(origin, url)).toBeNull();
+  expect(requests).toEqual(Array.from({ length: 2 }, () => ({
+    path: "/v1/demand-index", method: "GET", proof: undefined, cookie: undefined,
+  })));
 });
 
 test("the generation receipt survives an accepted submission whose reply was lost", async () => {
@@ -211,10 +231,24 @@ test("a query-based public catalog takes precedence when advertised and preserve
   expect(requests.at(-1)?.path).toBe("/v1/read");
 });
 
-test("saved read grants fail closed without an origin, including warm cached lookups", async () => {
+test("a fresh installation defaults to production and still requires a grant for shared reads", async () => {
+  const root = registryDirectory();
+  const production = "https://fabulous-rooster-260.convex.site";
+  expect(configuredRegistryOrigin()).toBe(production);
+  await expect(registryRequest("fresh-profile", "catalog-index", { v: 1 })).rejects.toThrow("SITE_REGISTRY_DISABLED");
+  configureSite("fresh-profile", true);
+  expect(siteGrant("fresh-profile")?.split("\n")[0]).toBe(production);
+  expect(fs.existsSync(path.join(root, "site-registry-origin"))).toBe(false);
+});
+
+test("saved grants and cached lookups do not follow a destination change", async () => {
   const root = registryDirectory();
   const origin = path.join(root, "site-registry-origin");
   fs.writeFileSync(origin, "http://127.0.0.1:45678");
+  process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN = "http://127.0.0.1:56789";
+  expect(configuredRegistryOrigin()).toBe("http://127.0.0.1:56789");
+  delete process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
+  expect(configuredRegistryOrigin()).toBe("http://127.0.0.1:45678");
   configureSite("reader", true);
   let requests = 0;
   const resolve = createSiteResolver(async () => { requests++; return { matches: [] }; }, {persist: true});
@@ -224,6 +258,7 @@ test("saved read grants fail closed without an origin, including warm cached loo
   expect(siteGrant("reader")).toBeNull();
   await expect(resolve("reader", "author")).rejects.toThrow("SITE_REGISTRY_DISABLED");
   fs.writeFileSync(origin, "https://example.org");
+  expect(configuredRegistryOrigin).toThrow("SITE_REGISTRY_UNCONFIGURED");
   expect(siteGrant("reader")).toBeNull();
   expect(requests).toBe(1);
   configureSite("reader", false);

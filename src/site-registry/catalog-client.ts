@@ -18,7 +18,7 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
     const hit = cache.get(key);
     if (hit && hit.expiry > now()) return hit.pending;
     if (cache.size >= 128) cache.delete(cache.keys().next().value!);
-    const pending = request(target.profile, route, { v: 1, ...(site ? { site } : {}) }, AbortSignal.timeout(1800), target.grant);
+    const pending = request(target.profile, route, { v: 1, ...(site ? { site } : {}) }, AbortSignal.timeout(5000), target.grant);
     cache.set(key, { expiry: now() + cacheMs, pending });
     // Share in-flight fetches, and retry transient errors later. Keep negative
     // protocol results briefly to avoid probing older installations on every read.
@@ -60,7 +60,7 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
       const resource = publicCatalogResource(target.url, operation.route);
       if (!resource) throw Error("SITE_HANDLE_MISMATCH");
       const input = { v: 1 as const, site: target.url.hostname, operation: operation.id, revision: operation.revision, resource };
-      const response = await request(target.profile, "catalog-read", input, AbortSignal.timeout(2500), target.grant);
+      const response = await request(target.profile, "catalog-read", input, AbortSignal.timeout(6000), target.grant);
       return verifiedCatalogResult(response, input, operation);
     },
   };

@@ -145,16 +145,23 @@ jobs:
         run: npm publish "./$TARBALL" --access public --ignore-scripts
 
       - name: Verify public npm artifact integrity
+        shell: bash
+        timeout-minutes: 8
         env:
           VERSION: ${{ needs.release-metadata.outputs.version }}
         run: |
-          for attempt in 1 2 3 4 5 6; do
-            actual=$(npm view "opencode-chromium@$VERSION" dist.integrity || true)
-            if [[ "$actual" == "$INTEGRITY" ]]; then exit 0; fi
-            if [[ -n "$actual" ]]; then break; fi
-            sleep 5
+          # npm can accept a publish before the version is visible to public readers.
+          for attempt in {1..30}; do
+            if actual=$(npm view "opencode-chromium@$VERSION" dist.integrity \
+              --prefer-online --fetch-retries=0 --fetch-timeout=5000) && [[ -n "$actual" ]]; then
+              if [[ "$actual" == "$INTEGRITY" ]]; then exit 0; fi
+              echo "::error::Public npm integrity did not match the scanned and installed tarball."
+              printf 'Expected %s\nReceived %s\n' "$INTEGRITY" "$actual" >&2
+              exit 1
+            fi
+            if (( attempt < 30 )); then sleep 10; fi
           done
-          echo "Public npm integrity did not match the scanned and installed tarball." >&2
+          echo "::error::npm did not return a public integrity for opencode-chromium@$VERSION after 30 attempts."
           exit 1
 
   github-release:
