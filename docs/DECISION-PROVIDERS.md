@@ -54,5 +54,3 @@ One synthetic two-button fixture through OpenRouter on October 22 produced:
 | Text + 384×288 JPEG | 763 | $0.000032046 | 607 ms | Correct target |
 
 These are single requests using a 5-second measurement timeout, not a benchmark or a latency guarantee. The runtime retains its 1.5-second total budget. Token differences include image and request-structure overhead. At the measured smaller size, 1,000 text-plus-image fallback pairs would cost about $0.0495 at the current rate; other pages can differ. Request caps bound frequency, not dollar spending. Set an upstream API-key spending limit for a financial cap; cancelled requests may still be billed.
-
-The synthetic probe defaults to offline checks. To reproduce it, build its Node runner with `bun build scripts/verify-jev-images.ts --target=node --packages=external --outfile=reports/verify-jev-images.mjs`, then run `node reports/verify-jev-images.mjs`. Add `--cloud` for exactly three billable requests using an existing credential. It opens its own headless browser and leaves saved provider settings unchanged.
