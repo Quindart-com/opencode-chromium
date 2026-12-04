@@ -56,8 +56,3 @@ export function selectProfile<T extends BrowserProfile>(profiles: readonly T[], 
   if (single) return single;
   throw new ProfileSelectionError("PROFILE_SELECTION_REQUIRED", "Multiple browser profiles are connected; provide an exact profile ID or label.", profiles.map(publicProfile));
 }
-
-export function assertProfileSession(session: { profileId?: string | null }, profile: Pick<BrowserProfile, "profileId">): void {
-  if (!session.profileId || session.profileId === profile.profileId) return;
-  throw new ProfileSelectionError("PROFILE_SWITCH_REQUIRES_NEW_SESSION", "A browser session is bound to one profile; open a new session before switching profiles.");
-}

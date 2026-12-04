@@ -454,7 +454,3 @@ export async function inspectNetworkEvents(events: unknown, options: NetworkOpti
     events: outputEvents,
   };
 }
-
-export function shapeNetworkInspection(events: unknown, options: NetworkOptions = {}) {
-  return inspectNetworkEvents(events, { ...options, includeBody: "none" });
-}

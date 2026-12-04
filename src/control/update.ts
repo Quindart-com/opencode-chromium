@@ -55,10 +55,6 @@ export function queryRuntimeActivity(profile: Pick<ProfileRegistration, "ipcPath
     });
   });
 }
-export async function probeRuntimeActivity(profile: Pick<ProfileRegistration, "ipcPath" | "hostPid">) {
-  const result = await queryRuntimeActivity(profile);
-  return result?.extensionIdle !== true || Number(result?.unmanaged ?? result?.clients) > 0 || Number(result?.pending) > 0;
-}
 function write(file: string, value: object) {
   atomicJson(file, value);
 }

@@ -111,4 +111,3 @@ export function createAgentWorld({ cdp, key }: { cdp: PageCdpRequest<BrowserCont
   };
   return world;
 }
-export type AgentWorld = ReturnType<typeof createAgentWorld>;
