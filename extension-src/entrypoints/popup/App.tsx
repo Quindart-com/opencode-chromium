@@ -129,6 +129,7 @@ export default function App(): React.JSX.Element {
     </header>}
     <div className="popup-scroll" ref={scroller}>
       {route === "home" && <div className="home-stack">
+        <VersionNotice status={status} />
         <HarnessConnections status={status} home onNavigate={navigate} />
         <HomeStatus status={status} onNavigate={navigate} />
         <MemoryView view="summary" available={connected} onView={() => navigate("activity")} />
@@ -141,7 +142,7 @@ export default function App(): React.JSX.Element {
       {["find", "fill", "capture", "tools"].includes(route) && <CapabilityDetail route={route} status={status} onNavigate={navigate} />}
       {["settings", "uploads", "assistance", "maintenance", "decision", "models", "storage", "updates", "connection", "advancedDecision", "advancedModels", "deepModels", "developer"].includes(route) &&
         <SettingsView route={route} profileLabel={profile?.profileLabel} status={status} onNavigate={navigate} />}
-      {route === "updates" && <VersionNotice status={status} />}
+      {route === "updates" && <VersionNotice status={status} inUpdates />}
     </div>
     <div id="popup-feedback" />
     <footer id="app-footer">

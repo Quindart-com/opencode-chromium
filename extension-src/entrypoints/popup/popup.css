@@ -1107,6 +1107,9 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup .quota-track { background: var(--surface-border); height: 4px; }
 .compact-popup .quota-fill { background: var(--accent); }
 .compact-popup .version-notice { margin-top: 16px; padding: 12px; border: 1px solid var(--warn-border); background: var(--surface); border-radius: 10px; }
+.compact-popup .home-stack .version-notice { margin-top: 0; }
+.compact-popup .version-notice > p { margin-top: 5px; }
+.compact-popup .version-notice-actions:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 9px; }
 
 /* Activity has plain aligned statistics; charts and comparisons are disclosed. */
 .compact-popup .usage-filters { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; margin: 0 0 10px; }
