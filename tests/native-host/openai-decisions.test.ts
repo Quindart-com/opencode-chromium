@@ -63,3 +63,21 @@ test.each([
   const instance = provider((async () => response(decision)) as typeof fetch);
   expect(await instance.decide(request)).toMatchObject({ status: "abstained", reason: "insufficient_confidence", usage });
 });
+
+test("direct Luna records usage for a named refusal", async () => {
+  const instance = provider((async () => Response.json({
+    model, answers: [{ type: "refusal", name: "decision" }], usage,
+  })) as typeof fetch);
+  expect(await instance.decide(request)).toMatchObject({ status: "abstained", reason: "provider_refusal", model, usage });
+});
+
+test("direct Luna rejects malformed probability distributions", async () => {
+  const duplicate = answer();
+  duplicate.probabilities.push({ value: "c2", probability: 0.83 });
+  const unknown = answer("outside-the-list");
+  const unnormalized = answer("c2", 0.95, { c1: 0.5, c2: 0.83, c3: 0.02, __abstain: 0.13 });
+  for (const decision of [duplicate, unknown, unnormalized]) {
+    const instance = provider((async () => response(decision)) as typeof fetch);
+    expect(await instance.decide(request)).toMatchObject({ status: "abstained", reason: "invalid_decision" });
+  }
+});

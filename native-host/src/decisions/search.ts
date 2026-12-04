@@ -148,11 +148,12 @@ export async function decisionSearch(params: unknown, local: (input: Record<stri
           (jevVisual ? " bounds1000 coordinates are fractions of the viewport scaled to 1000." : ""), candidates: compact };
       if (!rememberedText) decisionBudget.called();
       const first = rememberedText ?? await decide(request, deadline);
-      if (!rememberedText && first.status === "abstained" && first.reason === "insufficient_confidence") decisionBudget.store(baseKey + ":text", first);
+      const textUncertain = first.status === "abstained" && first.reason === "insufficient_confidence";
+      if (!rememberedText && textUncertain) decisionBudget.store(baseKey + ":text", first);
       // An image is a second opinion only for a valid but unsure text answer.
       // Authentication, transport, deadline and credit failures never escalate.
       const imageEligible = status.provider === "openai-decisions" && visual || jevVisual;
-      const fallback = imageEligible && first.status === "abstained" && first.reason === "insufficient_confidence" &&
+      const fallback = imageEligible && textUncertain &&
         performance.now() - started < 1150 && (imageRequestAvailable() || decisionBudget.get(baseKey + ":visual") === true);
       const image = fallback ? await captureBeforeDeadline(capture!, deadline) : undefined;
       const parsedImage = image && (await import("./provider.js")).decisionImageSchema.safeParse(image);
@@ -166,7 +167,7 @@ export async function decisionSearch(params: unknown, local: (input: Record<stri
       const second = sharedImage && imageRequestAvailable() && decisionBudget.allow();
       if (second) decisionBudget.called();
       const result = second ? await decide({ ...request, image: sharedImage }, deadline) : first;
-      const reason = imageEligible && !second && first.status === "abstained" && !imageRequestAvailable() ? "image_budget_exhausted" : result.reason ?? null;
+      const reason = imageEligible && !second && textUncertain && !imageRequestAvailable() ? "image_budget_exhausted" : result.reason ?? null;
       const candidateId = result.candidateId ? localIds.get(result.candidateId) ?? null : null;
       const ranking = result.ranking?.flatMap(id => {
         const key = localIds.get(id);

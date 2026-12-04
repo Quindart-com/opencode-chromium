@@ -37,12 +37,35 @@ export const DEFAULT_DECISION_TIMEOUT_MS = 1500;
 // confidence and a strong winner in its normalized distribution.
 const LUNA_MIN_CONFIDENCE = 0.65;
 const LUNA_MIN_CHOICE_PROBABILITY = 0.70;
+const probabilitySchema = z.number().min(0).max(1);
+const tokenUsageSchema = z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative() });
+const choiceSchema = z.object({ type: z.literal("choice"), choice: z.string(), confidence: probabilitySchema });
 const responseSchema = z.object({
   model: z.string(),
-  answers: z.object({ decision: z.object({ type: z.literal("choice"), choice: z.string(),
-    probabilities: z.record(z.string(), z.number().min(0).max(1)), confidence: z.number().min(0).max(1) }) }),
-  usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative(), cost: z.number().nonnegative().optional() }),
+  answers: z.object({ decision: choiceSchema.extend({ probabilities: z.record(z.string(), probabilitySchema) }) }),
+  usage: tokenUsageSchema.extend({ cost: z.number().nonnegative().optional() }),
 });
+const openAIResponseSchema = z.object({
+  model: z.string(),
+  answers: z.tuple([z.discriminatedUnion("type", [
+    choiceSchema.extend({ name: z.literal("decision"), probabilities: z.array(z.object({ value: z.string(), probability: probabilitySchema })) }),
+    z.object({ type: z.literal("refusal"), name: z.literal("decision") }),
+  ])]),
+  usage: tokenUsageSchema,
+});
+
+function parseDecisionResponse(raw: unknown, route: string) {
+  if (route !== "openai") {
+    const { model, usage, answers } = responseSchema.parse(raw);
+    return { model, usage, answer: answers.decision };
+  }
+  const { model, usage, answers: [answer] } = openAIResponseSchema.parse(raw);
+  if (answer.type === "refusal") return { model, usage, answer: null };
+  const probabilities = Object.fromEntries(answer.probabilities.map(({ value, probability }) => [value, probability]));
+  if (Object.keys(probabilities).length !== answer.probabilities.length) throw new DecisionFailure({ code: "invalid_decision" });
+  return { model, usage, answer: { ...answer, probabilities } };
+}
+
 const semaphore = Semaphore.makeUnsafe(2);
 async function readDecisionJson(response: Response, maxBytes: number): Promise<unknown> {
   const reader = response.body?.getReader();
@@ -87,16 +110,15 @@ export class JevProvider implements DecisionProvider {
         if (jevImage && !boundedJevImage(request.image!)) throw new DecisionFailure({ code: "invalid_image" });
         const criteria = Object.fromEntries(request.candidates.map(candidate => [candidate.id, candidate.description]));
         criteria.__abstain = "None of the candidates can be selected reliably from this context.";
-        const assetId = randomUUID();
-        const nativeImage = jevImage && this.route === "typesafe";
-        const state = nativeImage ? { text: request.context, screenshot: assetId } : request.image ?
+        const assetId = jevImage ? randomUUID() : undefined;
+        const state = assetId ? { text: request.context, screenshot: assetId } : request.image ?
           [request.context, { type: "image_url", image_url: { url: request.image, detail: "low" } }] : request.context;
         const body = this.route === "openai" ? {
           model: this.model, input: request.image ? [{ role: "user", content: [{ type: "input_text", text: request.context }, { type: "input_image", image_url: request.image }] }] : request.context,
           questions: [{ type: "choice", name: "decision", instructions: request.instructions, choices: Object.entries(criteria).map(([value, description]) => ({ value, description })) }],
         } : {
           model: this.model, state,
-          ...(nativeImage ? { assets: { [assetId]: {
+          ...(assetId ? { assets: { [assetId]: {
             type: "image", format: request.image!.startsWith("data:image/png") ? "png" : "jpeg",
             data_base64: request.image!.split(",")[1],
           } } } : {}),
@@ -105,27 +127,25 @@ export class JevProvider implements DecisionProvider {
         if (!this.canSend()) throw new DecisionFailure({ code: "settings_changed" });
         if (effectSignal.aborted || signal?.aborted) throw new DecisionFailure({ code: "cancelled" });
         const response = await this.fetcher(decisionServices[this.route].endpoint, {
-          method: "POST", signal: effectSignal, headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json", ...(nativeImage ? { "TypeSafe-Danger-Zone-Images": "true" } : {}) },
+          method: "POST", signal: effectSignal, headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json", ...(assetId ? { "TypeSafe-Danger-Zone-Images": "true" } : {}) },
           body: JSON.stringify(body),
         });
         if (!response.ok) throw new DecisionFailure({ code: response.status === 429 && this.route === "openai" ? await openAI429Reason(response) : ({ 401: "invalid_key", 403: "access_denied", 402: "insufficient_credit", 429: "rate_limited" } as Record<number, string>)[response.status] ?? "provider_http_error" });
-        const raw = await readDecisionJson(response, 128000);
-        const directSchema = z.object({ model: z.string(), answers: z.array(z.object({ type: z.literal("choice"), name: z.literal("decision"), choice: z.string(), probabilities: z.array(z.object({ value: z.string(), probability: z.number().min(0).max(1) })), confidence: z.number().min(0).max(1) })).length(1), usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative() }) });
-        const direct = this.route === "openai" ? directSchema.parse(raw) : null;
-        if (direct && new Set(direct.answers[0]!.probabilities.map(p => p.value)).size !== direct.answers[0]!.probabilities.length) throw new DecisionFailure({ code: "invalid_decision" });
-        const result = direct ? responseSchema.parse({ model: direct.model, usage: direct.usage, answers: { decision: { ...direct.answers[0], probabilities: Object.fromEntries(direct.answers[0]!.probabilities.map(p => [p.value, p.probability])) } } }) : responseSchema.parse(raw);
-        const answer = result.answers.decision;
+        const { model, usage, answer } = parseDecisionResponse(await readDecisionJson(response, 128000), this.route);
+        if (!decisionModelMatches(this.model, model, this.route)) throw new DecisionFailure({ code: "invalid_decision" });
+        const elapsedMs = performance.now() - started;
+        if (!answer) return { model, usage, elapsedMs, status: "abstained" as const, reason: "provider_refusal" };
         const ids = Object.keys(criteria);
-        const modelMatches = decisionModelMatches(this.model, result.model, this.route);
-        if (!modelMatches || !ids.includes(answer.choice) || answer.probabilities[answer.choice] !== Math.max(...Object.values(answer.probabilities)) || Object.keys(answer.probabilities).length !== ids.length ||
-          ids.some(id => answer.probabilities[id] === undefined) ||
-          Math.abs(Object.values(answer.probabilities).reduce((sum, p) => sum + p, 0) - 1) > 0.01) {
+        const probabilities = Object.values(answer.probabilities);
+        const winner = answer.probabilities[answer.choice];
+        if (!ids.includes(answer.choice) || winner !== Math.max(...probabilities) || probabilities.length !== ids.length ||
+          ids.some(id => !Object.hasOwn(answer.probabilities, id)) || Math.abs(probabilities.reduce((sum, p) => sum + p, 0) - 1) > 0.01) {
           throw new DecisionFailure({ code: "invalid_decision" });
         }
-        const common = { model: result.model, confidence: answer.confidence, usage: result.usage, elapsedMs: performance.now() - started };
+        const common = { model, confidence: answer.confidence, usage, elapsedMs };
         const luna = this.route === "openai" && this.model === "gpt-6-luna";
         if (answer.choice === "__abstain" || answer.confidence < (luna ? LUNA_MIN_CONFIDENCE : 0.8) ||
-          (luna && answer.probabilities[answer.choice]! < LUNA_MIN_CHOICE_PROBABILITY)) {
+          (luna && winner < LUNA_MIN_CHOICE_PROBABILITY)) {
           return { ...common, status: "abstained" as const, reason: "insufficient_confidence" };
         }
         return { ...common, status: "selected" as const, candidateId: answer.choice,

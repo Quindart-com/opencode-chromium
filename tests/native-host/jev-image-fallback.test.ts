@@ -74,13 +74,31 @@ for (const route of ["openai", "openrouter"] as const) {
 
   test(`Luna via ${route} never captures on provider errors or when the image quota is exhausted`, async () => {
     configureProvider({ ...settings, provider: "openai-decisions", route });
-    for (const status of [401, 402, 429, 500]) { query = randomUUID(); network(0.4, status); await search(); }
+    for (const [status, reason] of [[401, "invalid_key"], [402, "insufficient_credit"], [429, "rate_limited"], [500, "provider_http_error"]] as const) {
+      query = randomUUID();
+      process.env.TEST_JEV_IMAGE_KEY = randomUUID();
+      network(0.4, status);
+      expect((await search())?.decision).toMatchObject({ reason });
+    }
     expect(calls.length).toBe(4); expect(captures).toBe(0);
-    reserveImageRequest(); query = randomUUID(); network();
+    reserveImageRequest(); query = randomUUID(); process.env.TEST_JEV_IMAGE_KEY = randomUUID(); network();
     expect((await search())?.decision).toMatchObject({ reason: "image_budget_exhausted" });
     expect(captures).toBe(0);
   });
 }
+
+test("a Luna refusal never triggers screenshot fallback and keeps its reason when the image quota is exhausted", async () => {
+  configureProvider({ ...settings, provider: "openai-decisions", route: "openai" });
+  expect(reserveImageRequest()).toBe(true);
+  globalThis.fetch = (async (_url, init) => {
+    calls.push(JSON.parse(String(init?.body)));
+    return Response.json({ model: "gpt-6-luna", answers: [{ type: "refusal", name: "decision" }],
+      usage: { input_tokens: 100, output_tokens: 0 } });
+  }) as typeof fetch;
+  expect((await search())?.decision).toMatchObject({ status: "abstained", reason: "provider_refusal" });
+  expect(calls).toHaveLength(1);
+  expect(captures).toBe(0);
+});
 
 test("Jev asks text first, then one image only on a valid unsure answer", async () => {
   network(); const result = await search();
