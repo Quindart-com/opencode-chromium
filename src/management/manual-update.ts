@@ -20,19 +20,22 @@ export async function publishedVersion(metadata: () => Promise<unknown> = npmMet
   return data.version;
 }
 export async function installPublishedUpdate(dir: string, {
-  latest = publishedVersion, updater = createRuntimeUpdater({ dir }), globalInstall = installGlobalRelease, refreshSkills = refreshInstalledSkills, refreshMarketplace = refreshBrowserMarketplace,
-}: { latest?: typeof publishedVersion; updater?: ReturnType<typeof createRuntimeUpdater>; globalInstall?: typeof installGlobalRelease; refreshSkills?: typeof refreshInstalledSkills; refreshMarketplace?: typeof refreshBrowserMarketplace } = {}) {
+  latest = publishedVersion, updater = createRuntimeUpdater({ dir }), approvedMajor = false,
+  globalInstall = installGlobalRelease, refreshSkills = refreshInstalledSkills, refreshMarketplace = refreshBrowserMarketplace,
+}: { latest?: typeof publishedVersion; updater?: ReturnType<typeof createRuntimeUpdater>; approvedMajor?: boolean; globalInstall?: typeof installGlobalRelease; refreshSkills?: typeof refreshInstalledSkills; refreshMarketplace?: typeof refreshBrowserMarketplace } = {}) {
   const before = updater.status({ includeParticipants: false });
   if (!before.supported || !releaseVersion(before.installedVersion)) return { ok: false, code: "unmanaged_runtime" };
   const version = await latest();
   if (newerRelease(before.installedVersion, version)) return { ok: true, code: "updated", version: before.installedVersion };
-  await updater.tick(version, { manual: true });
+  await updater.tick(version, { manual: true, approvedMajor });
   const status = updater.status({ includeParticipants: false });
-  if (status.state === "retry" || status.state === "reconnect_required") return { ok: false, code: status.state };
+  if (status.state === "approval_required" || status.state === "retry" || status.state === "reconnect_required") return { ok: false, code: status.state, version };
+  const waiting = status.stagedVersion === version;
+  if (status.installedVersion !== version && !waiting) return { ok: false, code: "release_unavailable", version };
   await globalInstall(version);
   const activation = record(JSON.parse(fs.readFileSync(path.join(dir, "runtime.json"), "utf8")) as unknown), staged = record(activation.stagedRelease);
   const root = staged.version === version ? staged.root : activation.root;
   if (typeof root === "string") refreshSkills(root);
   const marketplace = await refreshMarketplace({ version, dir });
-  return { ok: true, code: status.stagedVersion ? "update_waiting" : "updated", version, marketplace };
+  return { ok: true, code: waiting ? "update_waiting" : "updated", version, marketplace };
 }

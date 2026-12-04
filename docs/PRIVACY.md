@@ -78,7 +78,8 @@ receives connection information such as your IP address.
 
 ## Content boundaries
 
-Snapshot and pixel-diff baselines are temporary local artifacts. When requested,
+Snapshot and pixel-diff baselines are temporary local artifacts. Saved screenshots
+and page extracts in the runtime's artifact store are encrypted at rest. When requested,
 their page text or images are delivered to your connected agent, whose model
 provider may receive that content. The setup guide is bundled locally; it has
 no analytics. Help and release-note links open GitHub only when you select them.
@@ -163,14 +164,13 @@ Memory dashboard (extension popup → Action Memory).
 
 ## GitHub star button
 
-When you open the connected extension's Home view, the local native host uses
-your signed-in GitHub CLI to ask GitHub whether that account has starred this
-public repository. If GitHub confirms it has not, the popup offers a star button.
-Pressing it asks GitHub to add the star and checks the result. GitHub controls
-the visibility of your stars. Your GitHub credentials stay with the CLI. The
-popup can remember the account in browser session storage to show the confirmation
-when you return within 15 minutes. This feature sends no browsing history
-and its results are excluded from plugin diagnostics.
+When you select **Star on GitHub**, the local native host uses your signed-in
+GitHub CLI to check whether the account has starred this public repository and
+adds a star if needed. GitHub controls the visibility of your stars. Your
+GitHub credentials stay with the CLI. The extension saves a confirmation flag
+in local extension storage so it can hide the button on later visits.
+This feature sends no browsing history and its results are excluded from
+plugin diagnostics.
 
 ## Permissions and why they exist
 
@@ -187,7 +187,9 @@ automation bridge:
 
 `debugger` and `tabGroups` are requested only by the Chromium extension. Firefox
 and LibreWolf instead use a locally enabled Remote Agent through WebDriver BiDi
-for browser-level automation. The plugin accepts only a loopback connection;
+for browser-level automation. OpenCode Browser does not save screenshots, page
+extracts, or Action Memory records from Firefox private windows. The plugin
+accepts only a loopback connection;
 other local programs can also access an enabled Remote Agent. Fully exit and
 relaunch the browser without the debugging flag to disable that listener. See
 [Firefox setup](firefox.md) for launch instructions and connection checks.

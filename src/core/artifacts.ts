@@ -1,4 +1,4 @@
-import { createHash,randomUUID } from "node:crypto";
+import { createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -38,6 +38,7 @@ export class ArtifactStore {
   readonly ttlMs: number;
   readonly maxBytes: number;
   readonly metadata: Map<string, StoredArtifact>;
+  readonly #key = randomBytes(32);
 
   constructor({ root = defaultArtifactRoot(), ttlMs = DEFAULT_TTL_MS, maxBytes = DEFAULT_MAX_BYTES } = {}) {
     this.root = root;
@@ -57,7 +58,11 @@ export class ArtifactStore {
       ? data
       : Buffer.from(typeof data === "string" ? data : JSON.stringify(data, null, 2), "utf8");
     const filePath = path.join(directory, `${safeSegment(label)}-${id}${extensionForMime(mimeType)}`);
-    fs.writeFileSync(filePath, buffer, { mode: 0o600 });
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.#key, nonce);
+    cipher.setAAD(Buffer.from(id));
+    const encrypted = Buffer.concat([cipher.update(buffer), cipher.final()]);
+    fs.writeFileSync(filePath, Buffer.concat([nonce, cipher.getAuthTag(), encrypted]), { mode: 0o600, flag: "wx" });
 
     const createdAt = Date.now();
     const meta = {
@@ -92,7 +97,12 @@ export class ArtifactStore {
       if (meta) this.#delete(meta);
       return null;
     }
-    return { ...this.publicMetadata(meta), data: fs.readFileSync(meta.filePath) };
+    const stored = fs.readFileSync(meta.filePath);
+    const decipher = createDecipheriv("aes-256-gcm", this.#key, stored.subarray(0, 12));
+    decipher.setAAD(Buffer.from(id));
+    decipher.setAuthTag(stored.subarray(12, 28));
+    const data = Buffer.concat([decipher.update(stored.subarray(28)), decipher.final()]);
+    return { ...this.publicMetadata(meta), data };
   }
 
   idFromIdentifier(identifier: string) {

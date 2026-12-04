@@ -19,7 +19,8 @@ const messagesFor = (locale) => Object.fromEntries(Object.entries(JSON.parse(
 )).map(([key, value]) => [key, value.message]));
 const fixtureMessages = messagesFor("en");
 const storeFixture = process.argv.includes("--store-fixture");
-const fixtureVersion = storeFixture ? JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version : "1.9.1";
+const currentVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+const fixtureVersion = storeFixture ? currentVersion : "1.9.1";
 fs.mkdirSync(path.join(root, "reports"), { recursive: true });
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "popup-verification-"));
 const stores = [new MemoryStore({ root: fixture }), new MemoryStore({ root: fixture })];
@@ -158,7 +159,7 @@ const server = http.createServer(async (req, res) => {
         result = { semantic: { settings: semanticSettings, models: SEMANTIC_MODELS.map(model => ({ ...model, cache: { cached: false } })), catalogStatus: "builtin" } };
       }
       else if (message.type === "SNOOZE_VERSION_NOTICE") {
-        versionStatus.versionReminder = { key: versionNotice("1.9.1", versionStatus).key, until: Date.now() + 7 * 86400000 };
+        versionStatus.versionReminder = { key: versionNotice(currentVersion, versionStatus).key, until: Date.now() + 7 * 86400000 };
         result = { ok: true };
       } else result = { status: versionStatus };
       // The reply is computed now but delivered late, like a stale load racing the user's typing.
@@ -191,7 +192,6 @@ try {
   const errors = [], requests = [], layouts = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => { if (request.url().endsWith("/rpc")) requests.push(request.postDataJSON()); });
-  const currentVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
   versionStatus.nativeHostVersion = currentVersion; versionStatus.clientVersions = [currentVersion];
   await page.addInitScript(({ messages, version }) => {
     const localeData = JSON.parse(sessionStorage.getItem("review-locale") || "null");
@@ -621,6 +621,56 @@ try {
   assert.equal(await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).count(), 0);
   await page.getByRole("button", { name: fixtureMessages.copySetup, exact: true }).click();
   assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), "npx -y opencode-chromium@latest setup --all");
+
+  // The extension can update before any of the compatible 2.0.5 tools do.
+  const legacyUpdates = runtimeUpdates;
+  runtimeUpdates = { supported: true, enabled: true, state: "ready", desired: { version: "2.0.5" } };
+  Object.assign(versionStatus, { browserCompatible: true, nativeHostVersion: "2.0.5", clientVersions: ["2.0.5"] });
+  await page.reload();
+  const banner = page.locator(".home-stack").getByRole("complementary", { name: fixtureMessages.versionNotice });
+  const installFromHome = banner.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true });
+  const copyFromHome = banner.getByRole("button", { name: fixtureMessages.copySetup, exact: true });
+  await installFromHome.waitFor();
+  assert.equal(await banner.evaluate(element => element === element.parentElement.firstElementChild), true, "the notice appears before the rest of Home");
+  for (const width of [380, 320]) {
+    await page.setViewportSize({ width, height: 580 });
+    assert.equal(await banner.evaluate(element => element.scrollWidth <= element.clientWidth), true, "update actions fit the popup");
+    await capture(`home-update-${width}`);
+  }
+  await page.setViewportSize({ width: 380, height: 580 });
+  await copyFromHome.click();
+  await banner.getByText(fixtureMessages.welcomeCopied, { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), "npx -y opencode-chromium@latest setup --all");
+  updateStartCode = "major_approval_required";
+  await installFromHome.click();
+  await banner.getByText(fixtureMessages.runtimeApprovalRequired, { exact: true }).waitFor();
+  const beforeHomeApproval = updateParams.length;
+  page.once("dialog", dialog => dialog.dismiss());
+  await installFromHome.click();
+  assert.equal(updateParams.length, beforeHomeApproval);
+  page.once("dialog", dialog => dialog.accept());
+  await installFromHome.click();
+  await banner.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
+  assert.deepEqual(updateParams.at(-1), { approvedMajor: true });
+
+  updateStartCode = null;
+  runtimeUpdates = legacyUpdates;
+  await page.reload();
+  await banner.locator(".runtime-setup").waitFor();
+  assert.equal(await installFromHome.count(), 0, "a legacy bridge offers the shell command");
+  await copyFromHome.click();
+  await banner.getByText(fixtureMessages.welcomeCopied, { exact: true }).waitFor();
+  await banner.getByRole("button", { name: fixtureMessages.remindWeek, exact: true }).click();
+  await banner.waitFor({ state: "detached" });
+  await page.reload();
+  await page.getByText(fixtureMessages.runtimeConnected, { exact: true }).waitFor();
+  assert.equal(await banner.count(), 0, "a stored reminder hides the Home banner");
+  await section("Updates");
+  await page.getByRole("complementary", { name: fixtureMessages.versionNotice }).waitFor();
+  Object.assign(versionStatus, { nativeHostVersion: currentVersion, clientVersions: ["2.0.5"], versionReminder: null });
+  await page.reload();
+  await page.getByText(fixtureMessages.runtimeConnected, { exact: true }).waitFor();
+  assert.equal(await banner.count(), 0, "an older running client does not prompt after the host updates");
 
   // A failed bridge must show recovery, not plausible-looking empty statistics.
   versionStatus.state = "disconnected";

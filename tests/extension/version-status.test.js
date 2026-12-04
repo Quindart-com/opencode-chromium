@@ -18,6 +18,13 @@ test("version notices distinguish matching, older local, older extension, and un
   assert.equal(validVersion("unexpected version text"), null);
 });
 
+test("a store upgrade surfaces the compatible older host without warning about draining clients", () => {
+  const status = { ...connected, browserCompatible: true, nativeHostVersion: "2.0.5", clientVersions: ["2.0.5"] };
+  assert.equal(versionNotice("3.0.0", status).kind, "local");
+  assert.equal(versionNotice("3.0.0", { ...status, clientVersions: ["2.0.5", "3.0.1"] }).kind, "local");
+  assert.equal(versionNotice("3.0.0", { ...status, nativeHostVersion: "3.0.0" }), null);
+});
+
 test("snoozes expire and a different version pair immediately prompts again", () => {
   const status = { ...connected, nativeHostVersion: "1.6.5" };
   const notice = versionNotice("1.7.1", status);

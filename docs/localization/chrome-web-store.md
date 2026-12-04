@@ -4,7 +4,15 @@ These descriptions are prepared for the Chrome Web Store dashboard. Select the m
 
 ## English (`en`)
 
+OpenCode Browser processes page content, screenshots, and browsing activity to carry out browser tasks you request. It sends requested browser data to the local runtime and the agent you connect. That agent may send tool results to its model provider. Optional cloud decision assistance sends task details to your selected provider only after you enable it. Sending screenshots for cloud decision assistance requires a separate opt-in.
+
 The standard package has no shared registry configured. In a pilot, turning on Action Memory beside the sharing notice enables contributions for that profile unless you previously chose a setting. Contributions send the supported site and the read category or a coarse usage count. They exclude full URLs, page text and credentials. Shared reads have a separate switch and send the operation or requested fields and public resource parameters. Turning off Contribute task patterns stops both features and queues withdrawal of recent contributions, including when offline.
+
+### Approved privacy policy text pending storage verification
+
+> OpenCode Browser complies with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including its Limited Use requirements, when using or sharing user data.
+>
+> Saved screenshots and page extracts, Action Memory records, and saved provider API keys are encrypted at rest on your device.
 
 ## 简体中文 (`zh_CN`)
 

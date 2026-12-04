@@ -259,7 +259,7 @@ Cloud assistance is off by default. Choose Jev through OpenRouter or TypeSafe, o
 
 ## Anonymous diagnostics
 
-Anonymous diagnostics are on by default to help improve tool reliability. Turn them off in **Settings → Anonymous diagnostics**. Only aggregated tool outcomes, allowlisted error codes, timing/retry categories and coarse release/browser/OS information are shared through Google Analytics; browsing content and persistent analytics identifiers are excluded. Firefox also respects its built-in technical-data permission. See [what is collected and how to opt out](docs/telemetry.md) and the [privacy policy](docs/PRIVACY.md).
+In the standard release, diagnostics stay on your device. Remote reporting requires a configured collector and respects your diagnostics setting. On Firefox, remote reporting also requires Firefox’s optional technical-data permission. See [what is collected and how to opt out](docs/telemetry.md) and the [privacy policy](docs/PRIVACY.md).
 
 ## Task patterns
 

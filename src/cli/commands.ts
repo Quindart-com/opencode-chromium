@@ -51,7 +51,10 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   }
   if (command === "updates" && rest[0] === "install") {
     const { installPublishedUpdate } = await import("../management/manual-update.ts");
-    console.log(JSON.stringify(await installPublishedUpdate(runtimeDir()), null, 2)); return;
+    const result = await installPublishedUpdate(runtimeDir(), { approvedMajor: has(rest, "--approve-major") });
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+    return;
   }
   if (command === "dev-extension") {
     if (has(rest, "--help")) { console.log("Build and refresh the stable unpacked extension without changing the production runtime:\n  opencode-chromium dev-extension --source <checkout> [--output <existing-extension-directory>] [--dry-run]\nReload the unpacked extension at the returned extensionPath after the build."); return; }

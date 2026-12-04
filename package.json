@@ -1,6 +1,6 @@
 {
   "name": "opencode-chromium",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "runtimeControllerProtocol": 2,
   "toolContractVersion": 2,
   "browserContractVersion": 1,

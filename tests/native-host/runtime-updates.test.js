@@ -139,6 +139,30 @@ test("major releases require one explicit approval before blue-green activation"
   } finally { f.cleanup(); }
 });
 
+test("the shell update waits for major approval before changing the global CLI or reporting success", async () => {
+  const f = fixture();
+  const changes = [];
+  const options = {
+    updater: f.updater,
+    latest: async () => "2.0.0",
+    globalInstall: async version => { changes.push(`global:${version}`); },
+    refreshSkills: () => { changes.push("skills"); return 0; },
+    refreshMarketplace: async () => { changes.push("marketplace"); return null; },
+  };
+  try {
+    assert.deepEqual(await installPublishedUpdate(f.dir, options), { ok: false, code: "approval_required", version: "2.0.0" });
+    assert.deepEqual(changes, []);
+    assert.equal(f.installs(), 0);
+    assert.equal(f.updater.status().installedVersion, "1.9.2");
+
+    assert.deepEqual(await installPublishedUpdate(f.dir, { ...options, approvedMajor: true }),
+      { ok: true, code: "updated", version: "2.0.0", marketplace: null });
+    assert.equal(f.installs(), 1);
+    assert.equal(f.updater.status().installedVersion, "2.0.0");
+    assert.deepEqual(changes, ["global:2.0.0", "skills", "marketplace"]);
+  } finally { f.cleanup(); }
+});
+
 test("release validation preserves one Web Store compatibility generation", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-browser-contract-"));
   try {
