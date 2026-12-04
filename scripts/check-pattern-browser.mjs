@@ -215,12 +215,13 @@ try {
   await recovered.locator(contribute).click();
   await recovered.getByRole("switch", { name: "Shared site reads" }).click();
   await recovered.waitForFunction(() => document.querySelector('[aria-label="Shared site reads"]')?.getAttribute("aria-checked") === "true");
-  fs.unlinkSync(originFile);
+  // A destination change retires the previous grant. Use another loopback origin, not the production default.
+  fs.writeFileSync(originFile, "http://127.0.0.1:9");
   await recovered.reload();
   await recovered.locator("#open-settings").click();
   await recovered.locator("#open-assistance").click();
   await recovered.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
-  assert.equal(await recovered.locator(contribute).count(), 0);
+  await recovered.waitForFunction(() => document.querySelector('[aria-label="Contribute task patterns"]')?.getAttribute("aria-checked") === "false");
   assert.equal(grants(), 0);
   console.log("PASS: Chromium surfaced a ranked generation job, recovered a submission by receipt, performed a public read, and preserved opt-out through upgrade.");
 } finally {
