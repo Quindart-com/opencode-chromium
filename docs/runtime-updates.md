@@ -20,6 +20,8 @@ Lease cleanup is proof-based rather than age-based. A clean disconnect with unfi
 
 Compatible patch and minor releases may apply automatically. A major release requires one explicit approval showing its breaking changes. The controller updates itself by atomically preparing the next-run bootstrap while keeping capability negotiation backward compatible.
 
+From a shell, run `opencode-chromium updates install`. If it reports `approval_required`, review the release notes and rerun with `--approve-major` to approve the upgrade.
+
 ## Status and controls
 
 The extension reports separate rows for:
