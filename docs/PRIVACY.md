@@ -25,9 +25,9 @@ in Settings.
 
 ## Shared site reads and task patterns
 
-The standard package has no shared registry configured. A pilot installation
-shows two switches in Settings. Choices apply to the current browser profile
-and configured registry.
+The standard package includes the production shared registry. Settings has two
+switches for these features. Choices apply to the current browser profile and
+registry.
 
 - **Contribute task patterns** turns on when you turn on Action Memory, as noted
   beside that switch, unless you already chose a setting. If Action Memory was
@@ -38,8 +38,8 @@ and configured registry.
   credentials. Contribution records expire within about two weeks. Turning it off
   stops sharing and shared reads immediately. If offline, the native host keeps
   a signed withdrawal pending and retries at the original registry while the
-  contribution is within its retention window. Removing or changing the
-  registry retires its grants when the host detects the change. Updates preserve
+  contribution is within its retention window. Changing the registry origin
+  retires its grants when the host detects the change. Updates preserve
   opt-outs. Grants from older pilot builds require a fresh choice in Settings.
 - **Shared site reads** (off by default, available while task patterns are on)
   let agents read public fields on supported sites through the OpenCode Browser
