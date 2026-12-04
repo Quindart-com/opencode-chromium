@@ -95,16 +95,17 @@ test("diagnostics settings are panel-only, validate booleans and expose Firefox 
 
 test("repository stars use the signed-in account from the top-level extension popup", async () => {
   const calls: [string, unknown][] = [];
-  const rpc = { request: async (method: string, params: unknown) => { calls.push([method, params]); } } as unknown as NativeRpc;
+  const rpc = { idle: () => true, request: async (method: string, params: unknown) => { calls.push([method, params]); return { state: "added" }; } } as unknown as NativeRpc;
   const panelUrl = "moz-extension://fixture/popup.html";
-  const dependencies = { rpc, extensionId: "fixture", panelUrl, idle: () => true };
+  let confirmed = 0;
+  const dependencies = { rpc, extensionId: "fixture", panelUrl, idle: () => true, rememberRepositoryStar: async () => { confirmed++; } };
   const sender = { id: "fixture", url: panelUrl, frameId: 0 };
-  const add = { type: "ADD_REPOSITORY_STAR", params: { account: "reader" } };
+  const add = { type: "CONFIRM_REPOSITORY_STAR" };
   for (const other of [{ ...sender, id: "other" }, { ...sender, frameId: 1 }, { ...sender, url: "moz-extension://fixture/welcome.html" }, { ...sender, tab: { url: "https://fixture.example" } }]) {
     await expect(connectionPanelMessage(add, other, dependencies)).rejects.toThrow("extension panel");
   }
-  await expect(connectionPanelMessage({ type: add.type }, sender, dependencies)).rejects.toThrow("GitHub account");
-  await connectionPanelMessage({ type: "GET_REPOSITORY_STAR" }, sender, dependencies);
+  await expect(connectionPanelMessage({ type: "GET_REPOSITORY_STAR" }, sender, dependencies)).rejects.toThrow("Unknown connection control");
   await connectionPanelMessage(add, sender, dependencies);
-  expect(calls).toEqual([["repositoryStar.status", {}], ["repositoryStar.add", { account: "reader" }]]);
+  expect(calls).toEqual([["repositoryStar.confirm", {}]]);
+  expect(confirmed).toBe(1);
 });

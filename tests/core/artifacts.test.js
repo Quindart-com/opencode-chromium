@@ -12,7 +12,14 @@ test("artifact store returns URI metadata and reads content", () => {
     const meta = store.create({ sessionId: "session/a", mimeType: "application/json", data: { ok: true }, label: "result" });
     assert.match(meta.uri, /^browser:\/\/sessions\/session%2Fa\/artifacts\//);
     assert.equal("filePath" in meta, false);
+    const directory = path.join(root, "session_a");
+    const file = path.join(directory, fs.readdirSync(directory)[0]);
+    const ciphertext = fs.readFileSync(file);
+    assert.equal(ciphertext.includes(Buffer.from('"ok": true')), false);
     assert.deepEqual(JSON.parse(store.read(meta.uri).data.toString("utf8")), { ok: true });
+    ciphertext[ciphertext.length - 1] ^= 1;
+    fs.writeFileSync(file, ciphertext);
+    assert.throws(() => store.read(meta.uri));
     assert.equal(artifactUriTemplate(), "browser://sessions/{sessionId}/artifacts/{artifactId}");
   } finally {
     store.close();

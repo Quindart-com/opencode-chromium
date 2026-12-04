@@ -37,7 +37,7 @@ export default defineConfig({
     content_security_policy: {
       extension_pages: "script-src 'self'; object-src 'none'; connect-src 'self'; font-src 'self'",
     },
-    ...(firefox ? { browser_specific_settings: { gecko: { id: "opencode-browser-plugin@quindart.com", strict_min_version: "140.0", data_collection_permissions: { required: ["websiteContent", "browsingActivity"], optional: ["technicalAndInteraction"] } } } } : {}),
+    ...(firefox ? { incognito: "not_allowed", browser_specific_settings: { gecko: { id: "opencode-browser-plugin@quindart.com", strict_min_version: "140.0", data_collection_permissions: { required: ["websiteContent", "browsingActivity"], optional: ["technicalAndInteraction"] } } } } : {}),
     permissions: [
       "alarms",
       ...(firefox ? [] : ["debugger"]),

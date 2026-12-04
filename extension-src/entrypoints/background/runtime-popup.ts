@@ -9,7 +9,7 @@ import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
 
 const connectionMessages = new Set([
   "GET_SITE_SETTINGS", "SET_SITE_SETTINGS", "SET_PATTERN_SHARING", "ENABLE_MEMORY_WITH_PATTERNS",
-  "GET_REPOSITORY_STAR", "ADD_REPOSITORY_STAR", "GET_TELEMETRY_SETTINGS", "SET_TELEMETRY_SETTINGS",
+  "CONFIRM_REPOSITORY_STAR", "GET_TELEMETRY_SETTINGS", "SET_TELEMETRY_SETTINGS",
   "GET_HARNESS_CONNECTIONS", "DISCONNECT_HARNESS", "RECONNECT_NATIVE_HOST", "START_HARNESS_RECONNECT",
   "RUN_CONNECTION_DOCTOR", "INSTALL_RUNTIME_UPDATE", "GET_LOCAL_ACTION", "GET_RUNTIME_UPDATES", "SET_RUNTIME_UPDATES",
 ]);
@@ -70,6 +70,7 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
         return reply(connectionPanelMessage(message, sender, {
             extensionId: chrome.runtime.id, panelUrl: chrome.runtime.getURL("/popup.html"), rpc, idle: connectionIdle,
             telemetryAllowed: () => telemetryPermission(dependencies.IS_FIREFOX, () => chrome.permissions.getAll()),
+            rememberRepositoryStar: () => chrome.storage.local.set({ repositoryStarConfirmed: true }),
         }));
     }
     if (["GET_UPLOAD_SETTINGS", "SET_UPLOAD_SETTINGS", "GET_UPLOAD_REQUEST", "RESOLVE_UPLOAD_REQUEST"].includes(message.type)) {

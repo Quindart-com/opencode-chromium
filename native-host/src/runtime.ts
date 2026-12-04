@@ -119,10 +119,9 @@ const relay: RpcRelay = new RpcRelay({
   canDisconnect: () => !participants(runtimeDirectory()).some(row => participantActive(row) && participantBusy(row)),
   connectionDetails: () => ({}),
   localHandler: async (method, params): Promise<unknown> => {
-    if (method === "repositoryStar.status" || method === "repositoryStar.add") {
+    if (method === "repositoryStar.confirm") {
       const { createRepositoryStar } = await import("./repository-star.ts");
-      const star = createRepositoryStar();
-      return method === "repositoryStar.status" ? star.status() : star.add(params.account);
+      return createRepositoryStar().confirm();
     }
     if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;

@@ -328,6 +328,8 @@ try {
         if (result.type === 'exception') throw Error(result.exceptionDetails?.text ?? 'Popup evaluation failed');
         return result.result?.value;
       };
+      assert.equal(await evaluate('browser.extension.isAllowedIncognitoAccess()'), false, 'The Firefox add-on must exclude private windows');
+      report.checks.push('private-window access unavailable to the installed Firefox extension');
       const waitFor = async (expression, target = context) => {
         for (let attempt = 0; attempt < 90; attempt++) {
           if (await evaluate(expression, target)) return;
