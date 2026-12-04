@@ -54,7 +54,7 @@ const search = (capture = async () => { captures++; return image; }) => decision
 for (const route of ["openai", "openrouter"] as const) {
   test(`Luna via ${route} caches confident text without capturing or sending screenshots`, async () => {
     configureProvider({ ...settings, provider: "openai-decisions", route });
-    network(0.95);
+    network(route === "openai" ? 0.79 : 0.95);
     expect((await search())?.decision).toMatchObject({ status: "selected", candidateId: "b" });
     expect((await search())?.decision).toMatchObject({ status: "selected", origin: "cache" });
     expect(calls.length).toBe(1); expect(captures).toBe(0);

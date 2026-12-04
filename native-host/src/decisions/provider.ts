@@ -32,6 +32,11 @@ export class DecisionFailure extends Data.TaggedError("DecisionFailure")<{ code:
 // the round trips the recorded usage shows. Connecting a key still uses the
 // longer budget in connection.ts.
 export const DEFAULT_DECISION_TIMEOUT_MS = 1500;
+// GPT-6 Luna reports confidence separately from the choice distribution. A
+// clear choice can fall below Jev's confidence cutoff, so require both Luna
+// confidence and a strong winner in its normalized distribution.
+const LUNA_MIN_CONFIDENCE = 0.65;
+const LUNA_MIN_CHOICE_PROBABILITY = 0.70;
 const responseSchema = z.object({
   model: z.string(),
   answers: z.object({ decision: z.object({ type: z.literal("choice"), choice: z.string(),
@@ -118,7 +123,11 @@ export class JevProvider implements DecisionProvider {
           throw new DecisionFailure({ code: "invalid_decision" });
         }
         const common = { model: result.model, confidence: answer.confidence, usage: result.usage, elapsedMs: performance.now() - started };
-        if (answer.choice === "__abstain" || answer.confidence < 0.8) return { ...common, status: "abstained" as const, reason: "insufficient_confidence" };
+        const luna = this.route === "openai" && this.model === "gpt-6-luna";
+        if (answer.choice === "__abstain" || answer.confidence < (luna ? LUNA_MIN_CONFIDENCE : 0.8) ||
+          (luna && answer.probabilities[answer.choice]! < LUNA_MIN_CHOICE_PROBABILITY)) {
+          return { ...common, status: "abstained" as const, reason: "insufficient_confidence" };
+        }
         return { ...common, status: "selected" as const, candidateId: answer.choice,
           ranking: request.candidates.map(candidate => candidate.id).sort((a, b) => answer.probabilities[b]! - answer.probabilities[a]!) };
       },
