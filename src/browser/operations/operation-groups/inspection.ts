@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BrowserContext } from "../../../core/tool-definition.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
 import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
@@ -19,6 +20,34 @@ export async function freshSearch<P extends { observation?: unknown }, R>(captur
 
 export function createInspectionOperations(dependencies: Dependencies) {
   const { sessionParams, markProfileUsed, resolveSessionProfileId, cdp, enableCdpDomains, activate, pointCursor, resolveCursorPoint, stringify, shapePageSearchRanking, runtimeEvaluate, agentContextId, grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult, performClick, focusWithPointer, domNodeClickExpression, domNodeEditableExpression, selectorClickExpression, selectorEditableExpression, selectorTextExpression, insertTextAndVerify, fillFocusedEditable } = dependencies;
+  type DomTarget = { nodeId: string } | { selector: string };
+
+  async function pointAtTarget(context: BrowserContext, tabId: number, target: DomTarget, action: "click" | "text") {
+    await activate(context, tabId);
+    await pointCursor(context, tabId, await resolveCursorPoint(context, tabId, target), action);
+    return (trusted: boolean) => "nodeId" in target
+      ? domNodeClickExpression(target.nodeId, { trusted })
+      : selectorClickExpression(target.selector, { trusted });
+  }
+
+  async function clickTarget(context: BrowserContext, tabId: number, locator: DomTarget) {
+    const click = await pointAtTarget(context, tabId, locator, "click");
+    const { point: target, inputRoute } = await performClick(context, tabId, click);
+    return stringify({ clicked: true, tabId, ...locator, target, inputRoute });
+  }
+
+  async function editTarget(context: BrowserContext, tabId: number, locator: DomTarget, value: string, mode: "append" | "replace" | "focus") {
+    const click = await pointAtTarget(context, tabId, locator, "text");
+    await focusWithPointer(context, tabId, () => click(true));
+    if (mode === "focus") return stringify(await runtimeEvaluate(context, tabId, focusExpression(locator)));
+    const options = { selectAll: mode === "replace", cursorAtEnd: mode === "append", includeSelect: mode === "replace" };
+    const expression = "nodeId" in locator ? domNodeEditableExpression(locator.nodeId, options) : selectorEditableExpression(locator.selector, options);
+    const before = await runtimeEvaluate(context, tabId, expression);
+    if (mode === "replace") return stringify(await fillFocusedEditable(context, tabId, before, value));
+    const after = await insertTextAndVerify(context, tabId, before, value);
+    return stringify({ typed: true, tabId, ...locator, length: value.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash });
+  }
+
   return {
       browser_page_search: defineBrowserOperation({
         description: "Search the current page with local semantic retrieval (auto by default) and return only relevant actionable page units.",
@@ -165,11 +194,8 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
           tabId: z.number().int().positive(),
           nodeId: z.string(),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { nodeId: args.nodeId }), "click");
-          const { point: target, inputRoute } = await performClick(context, args.tabId, (trusted: boolean) => domNodeClickExpression(args.nodeId, { trusted }));
-          return stringify({ clicked: true, tabId: args.tabId, nodeId: args.nodeId, target, inputRoute });
+        execute({ tabId, nodeId }, context) {
+          return clickTarget(context, tabId, { nodeId });
         },
       }),
       browser_dom_type: defineBrowserOperation({
@@ -180,19 +206,8 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
           text: z.string(),
           mode: z.enum(["append", "replace", "focus"]).default("append"),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { nodeId: args.nodeId }), "text");
-          await focusWithPointer(context, args.tabId, () => domNodeClickExpression(args.nodeId, { trusted: true }));
-          if (args.mode === "focus") return stringify(await runtimeEvaluate(context, args.tabId, focusExpression({ nodeId: args.nodeId })));
-          const before = await runtimeEvaluate(context, args.tabId, domNodeEditableExpression(args.nodeId, {
-            selectAll: args.mode === "replace",
-            cursorAtEnd: args.mode === "append",
-            includeSelect: args.mode === "replace",
-          }));
-          if (args.mode === "replace") return stringify(await fillFocusedEditable(context, args.tabId, before, args.text));
-          const after = await insertTextAndVerify(context, args.tabId, before, args.text);
-          return stringify({ typed: true, tabId: args.tabId, nodeId: args.nodeId, length: args.text.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash });
+        execute({ tabId, nodeId, text, mode }, context) {
+          return editTarget(context, tabId, { nodeId }, text, mode);
         },
       }),
       browser_locator_count: defineBrowserOperation({
@@ -212,11 +227,8 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
           tabId: z.number().int().positive(),
           selector: z.string(),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { selector: args.selector }), "click");
-          const { point: target, inputRoute } = await performClick(context, args.tabId, (trusted: boolean) => selectorClickExpression(args.selector, { trusted }));
-          return stringify({ clicked: true, tabId: args.tabId, selector: args.selector, target, inputRoute });
+        execute({ tabId, selector }, context) {
+          return clickTarget(context, tabId, { selector });
         },
       }),
       browser_locator_fill: defineBrowserOperation({
@@ -227,19 +239,8 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
           value: z.string(),
           mode: z.enum(["append", "replace", "focus"]).default("replace"),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { selector: args.selector }), "text");
-          await focusWithPointer(context, args.tabId, () => selectorClickExpression(args.selector, { trusted: true }));
-          if (args.mode === "focus") return stringify(await runtimeEvaluate(context, args.tabId, focusExpression({ selector: args.selector })));
-          const before = await runtimeEvaluate(context, args.tabId, selectorEditableExpression(args.selector, {
-            selectAll: args.mode === "replace",
-            cursorAtEnd: args.mode === "append",
-            includeSelect: args.mode === "replace",
-          }));
-          if (args.mode === "replace") return stringify(await fillFocusedEditable(context, args.tabId, before, args.value));
-          const after = await insertTextAndVerify(context, args.tabId, before, args.value);
-          return stringify({ typed: true, tabId: args.tabId, selector: args.selector, length: args.value.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash });
+        execute({ tabId, selector, value, mode }, context) {
+          return editTarget(context, tabId, { selector }, value, mode);
         },
       }),
       browser_locator_text: defineBrowserOperation({

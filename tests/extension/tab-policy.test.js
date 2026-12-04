@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { updateSessionPolicy, assertSessionUrl, installNavigationPolicy } from "../../extension-src/entrypoints/background/navigation-policy.ts";
+import { assertSessionUrl, installNavigationPolicy, updateSessionPolicy } from "../../extension-src/entrypoints/background/navigation-policy.ts";
+import { resolveTabActivation } from "../../extension-src/entrypoints/background/focus-policy.ts";
+
 test("session policy survives configuration updates and permits a safe blank tab", () => {
   const session = {};
   updateSessionPolicy(session, { url_policy: { allowedOrigins: ["https://*.example.com"], blockedOrigins: ["private.example.com"] } });
@@ -33,4 +35,17 @@ test("only explicitly owned tabs receive navigation policy; new tabs never inher
   callbacks.updated(2, { url: "https://blocked.test/redirect" });
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(stopped, [1, 2]); assert.equal(session.navigationWarnings.length, 2);
+});
+
+test("background operations never activate the tab or focus the window", () => {
+  assert.deepEqual(resolveTabActivation({}), { active: false, foreground: false });
+  assert.deepEqual(resolveTabActivation({ active: false }), { active: false, foreground: false });
+  assert.deepEqual(resolveTabActivation({ foreground: false }), { active: false, foreground: false });
+  assert.deepEqual(resolveTabActivation({ active: false, foreground: false }), { active: false, foreground: false });
+});
+
+test("activation is only granted when a caller explicitly requests it", () => {
+  assert.deepEqual(resolveTabActivation({ active: true }), { active: true, foreground: false });
+  assert.deepEqual(resolveTabActivation({ foreground: true }), { active: true, foreground: true });
+  assert.deepEqual(resolveTabActivation({ active: true, foreground: true }), { active: true, foreground: true });
 });

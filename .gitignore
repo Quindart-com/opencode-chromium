@@ -62,7 +62,7 @@ Thumbs.db
 desktop.ini
 
 # Generated browser extension (built for npm and store releases)
-extension/
+/extension/
 # Private maintenance and local configuration
 .maintenance/
 *.bak-*

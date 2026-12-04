@@ -10,15 +10,10 @@ import { ArtifactStore } from "../../src/core/artifacts.ts";
 import { resultSchema, createCoreRegistry } from "../../src/core/registry.ts";
 import { MemoryStore } from "../../native-host/src/memory/index.ts";
 
-function fakeRuntime() {
-  const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-runtime-test-")) });
+function runtimeFixture(prefix, options, stepResult = step => ({ done: step.action })) {
   const runtime = new AgentBrowserRuntime({
-    artifactStore: store,
-    hostRequest: async (method) => {
-      if (method === "semantic.status") return { settings: {} };
-      if (method === "memory.captureState" || method === "memory.stats") return { enabled: false };
-      return {};
-    },
+    artifactStore: new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), prefix)) }),
+    ...options,
   });
   runtime.executed = [];
   runtime.selectProfile = async (session) => {
@@ -31,10 +26,20 @@ function fakeRuntime() {
   };
   runtime.executeStep = async (step) => {
     runtime.executed.push(step.action);
-    if (step.action === "find") return { results: [{ nodeId: "node-1" }] };
-    return { done: step.action };
+    return stepResult(step);
   };
   runtime.settleStep = async () => null;
+  return runtime;
+}
+
+function fakeRuntime() {
+  const runtime = runtimeFixture("agent-browser-runtime-test-", {
+    hostRequest: async (method) => {
+      if (method === "semantic.status") return { settings: {} };
+      if (method === "memory.captureState" || method === "memory.stats") return { enabled: false };
+      return {};
+    },
+  }, step => step.action === "find" ? { results: [{ nodeId: "node-1" }] } : { done: step.action });
   runtime.invoke = async (name) => ({ ended: name === "browser_turn_end" });
   return runtime;
 }
@@ -370,9 +375,9 @@ test("memory replay stops after a completed mutation instead of falling through"
   }
 });
 
-test("network body inspection is approval-gated without changing the default tool surface", async () => {
-  const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-network-approval-test-")) });
-  const runtime = new AgentBrowserRuntime({
+function networkInspectionRuntime(prefix, events, extraArgs = {}) {
+  const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), prefix)) });
+  return new AgentBrowserRuntime({
     artifactStore: store,
     operationFactory: async () => ({
       tool: {
@@ -381,12 +386,17 @@ test("network body inspection is approval-gated without changing the default too
           args: {
             tabId: z.number().int().positive(),
             includeBody: z.enum(["none", "request", "response", "both"]).default("none"),
+            ...extraArgs,
           },
-          async execute() { return JSON.stringify({ events: [] }); },
+          async execute() { return JSON.stringify({ events }); },
         },
       },
     }),
   });
+}
+
+test("network body inspection is approval-gated without changing the default tool surface", async () => {
+  const runtime = networkInspectionRuntime("agent-browser-network-approval-test-", []);
   try {
     const result = await runtime.run({
       sessionId: "network-approval",
@@ -1117,24 +1127,8 @@ test("inspect observation with a request id drills into the network record", asy
 });
 
 test("artifact body delivery spills network bodies into the artifact store", async () => {
-  const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-body-artifact-test-")) });
-  const runtime = new AgentBrowserRuntime({
-    artifactStore: store,
-    operationFactory: async () => ({
-      tool: {
-        browser_network_inspect: {
-          capabilityOnly: true,
-          args: {
-            tabId: z.number().int().positive(),
-            includeBody: z.enum(["none", "request", "response", "both"]).default("none"),
-            bodyDelivery: z.enum(["inline", "artifact"]).default("inline"),
-          },
-          async execute() {
-            return JSON.stringify({ events: [{ requestId: "1", responseBodyRaw: '{"large":"payload"}' }] });
-          },
-        },
-      },
-    }),
+  const runtime = networkInspectionRuntime("agent-browser-body-artifact-test-", [{ requestId: "1", responseBodyRaw: '{"large":"payload"}' }], {
+    bodyDelivery: z.enum(["inline", "artifact"]).default("inline"),
   });
   runtime.selectProfile = async (session) => { session.profileId = "body-profile"; return { profileId: "body-profile" }; };
   runtime.ensureTab = async (session) => { session.activeTabId = 42; return 42; };
@@ -1210,8 +1204,7 @@ function seededMemory(step) {
 // against actual recipe fingerprints rather than a stub.
 function memoryRuntime(store, { enabled = true, search = null, decision = null } = {}) {
   const calls = [];
-  const runtime = new AgentBrowserRuntime({
-    artifactStore: new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-replay-artifacts-")) }),
+  const runtime = runtimeFixture("agent-browser-replay-artifacts-", {
     hostRequest: async (method, params) => {
       calls.push(method);
       if (method === "semantic.status") return { settings: {} };
@@ -1226,11 +1219,6 @@ function memoryRuntime(store, { enabled = true, search = null, decision = null }
     },
   });
   runtime.calls = calls;
-  runtime.executed = [];
-  runtime.selectProfile = async (session) => { session.profileId = "profile-1"; return { profileId: "profile-1" }; };
-  runtime.ensureTab = async (session) => { session.activeTabId = 42; return 42; };
-  runtime.executeStep = async (step) => { runtime.executed.push(step.action); return { done: step.action }; };
-  runtime.settleStep = async () => null;
   runtime.invoke = async (name) => name === "browser_get_tab" ? { id: 42, url: "https://example.com/page" } : {};
   return runtime;
 }

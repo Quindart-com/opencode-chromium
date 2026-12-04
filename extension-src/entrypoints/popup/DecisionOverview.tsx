@@ -1,6 +1,6 @@
 import { useEffect,useState } from "react";
 import { decisionFamilyLabel,decisionServiceLabel } from "../../../src/shared/decision-catalog.ts";
-import type { UsagePeriod,UsageProvider } from "../../../src/shared/decision-usage.ts";
+import type { UsagePeriod,UsageProvider } from "../../../src/shared/decision-catalog.ts";
 import { t } from "../../i18n";
 import { sendMessage, type DecisionSettings } from "./api";
 import UsageTrend from "./UsageTrend";

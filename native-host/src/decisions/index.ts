@@ -1,4 +1,4 @@
-import type { UsageQuery } from "../../../src/shared/decision-usage.ts";
+import type { UsageQuery } from "../../../src/shared/decision-catalog.ts";
 import { record } from "../../../src/shared/values.ts";
 import { decisionBudget } from "./budget.js";
 import { reserveImageRequest } from "./image-budget.js";

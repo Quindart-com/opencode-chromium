@@ -338,56 +338,41 @@ export class AgentBrowserRuntime extends RuntimeMemory {
     }
   }
 
-  // The memory tools must echo the resolved session id, not the raw argument:
-  // their output schema requires a string, so returning null when the caller
-  // omitted sessionId failed output validation and made every memory tool
-  // unusable without an explicit id.
-  async memoryStatus(args: MemoryStatusInput = {}, context: BrowserContext = {}) {
+  private async readMemory(args: Pick<MemoryStatusInput, "sessionId" | "profile">, context: BrowserContext, method: "memory.stats" | "memory.query" | "memory.search", params: () => Record<string, unknown>) {
+    // The tool response requires the resolved session id even if the caller omits it.
     const sessionId = args.sessionId ?? contextSessionId(args, context);
     try {
       const session = this.getSession(sessionId);
       await this.selectProfile(session, args.profile);
-      const result = await this.requestHost("memory.stats", { profileIds: args.profileIds, includeUnattributed: args.includeUnattributed }, session);
+      const result = await this.requestHost(method, params(), session);
       return { ...contractMetadata(), ok: true, status: "ready", sessionId, result };
     } catch (error) {
       return this.failure(sessionId, error);
     }
+  }
+
+  async memoryStatus(args: MemoryStatusInput = {}, context: BrowserContext = {}) {
+    return this.readMemory(args, context, "memory.stats", () => ({ profileIds: args.profileIds, includeUnattributed: args.includeUnattributed }));
   }
 
   async memoryQuery(args: MemoryQueryInput = {}, context: BrowserContext = {}) {
-    const sessionId = args.sessionId ?? contextSessionId(args, context);
-    try {
-      const session = this.getSession(sessionId);
-      await this.selectProfile(session, args.profile);
-      const result = await this.requestHost("memory.query", {
-        limit: args.limit,
-        capability: args.capability,
-        hostname: args.hostname,
-        sessionId: args.session_id ?? args.sessionId,
-        sinceId: args.since_id,
-        untilId: args.until_id,
-      }, session);
-      return { ...contractMetadata(), ok: true, status: "ready", sessionId, result };
-    } catch (error) {
-      return this.failure(sessionId, error);
-    }
+    return this.readMemory(args, context, "memory.query", () => ({
+      limit: args.limit,
+      capability: args.capability,
+      hostname: args.hostname,
+      sessionId: args.session_id ?? args.sessionId,
+      sinceId: args.since_id,
+      untilId: args.until_id,
+    }));
   }
 
   async memorySearch(args: MemorySearchInput, context: BrowserContext = {}) {
-    const sessionId = args.sessionId ?? contextSessionId(args, context);
-    try {
-      const session = this.getSession(sessionId);
-      await this.selectProfile(session, args.profile);
-      const result = await this.requestHost("memory.search", {
-        query: args.query,
-        limit: args.limit,
-        kind: args.kind ?? "all",
-        hostname: args.hostname,
-      }, session);
-      return { ...contractMetadata(), ok: true, status: "ready", sessionId, result };
-    } catch (error) {
-      return this.failure(sessionId, error);
-    }
+    return this.readMemory(args, context, "memory.search", () => ({
+      query: args.query,
+      limit: args.limit,
+      kind: args.kind ?? "all",
+      hostname: args.hostname,
+    }));
   }
 
   close() {

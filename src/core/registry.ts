@@ -71,18 +71,22 @@ const diagnosticSchema = z.object({
 });
 
 const readSource = z.enum(["page", "public"]).optional().describe("Read the displayed page by default. Use public with a query for a verified, current public value.");
+const observationMode = z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]);
+const screenshotFields = {
+  fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
+  format: z.enum(["png", "jpeg", "webp"]).optional(),
+  quality: z.number().int().min(0).max(100).optional(),
+};
 const observationSchema = z.object({
   source: readSource,
-  mode: z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]),
+  mode: observationMode,
   target: targetSchema,
   query: z.string().optional(),
   pack: z.string().max(64).optional(),
   uri: z.string().max(300).optional(),
   detail: z.enum(["lean", "compact", "full", "debug"]).optional(),
   limit: z.number().int().positive().optional(),
-  fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
-  format: z.enum(["png", "jpeg", "webp"]).optional(),
-  quality: z.number().int().min(0).max(100).optional(),
+  ...screenshotFields,
   diagnostic: diagnosticSchema.optional(),
   searchStrategy: z.enum(["auto", "semantic", "lexical", "deep"]).optional(),
 }).optional();
@@ -115,9 +119,7 @@ const stepSchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
   settle: settleSchema,
   delivery: z.enum(["artifact", "inline"]).optional(),
-  fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
-  format: z.enum(["png", "jpeg", "webp"]).optional(),
-  quality: z.number().int().min(0).max(100).optional(),
+  ...screenshotFields,
   retry: z.number().int().min(0).max(3).optional(),
   onError: z.enum(["stop", "continue"]).optional(),
   bypassCache: z.boolean().optional(),
@@ -159,15 +161,13 @@ export type RunInput = z.output<typeof runInputSchema>;
 export const observeInputSchema = z.object({
         source: readSource,
         ...sessionFields,
-        mode: z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]),
+        mode: observationMode,
         tabId: z.number().int().positive().optional(),
         target: targetSchema,
         query: z.string().optional(),
         detail: z.enum(["lean", "compact", "full", "debug"]).optional(),
         limit: z.number().int().positive().optional(),
-        fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
-        format: z.enum(["png", "jpeg", "webp"]).optional(),
-        quality: z.number().int().min(0).max(100).optional(),
+        ...screenshotFields,
         delivery: z.enum(["artifact", "inline"]).optional(),
         searchStrategy: z.enum(["auto", "semantic", "lexical", "deep"]).optional(),
         pack: z.string().max(64).optional(),

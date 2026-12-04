@@ -8,9 +8,7 @@ import {
   STORAGE_PROFILE,
   similarityThreshold as similarityThresholdFor
 } from "./config.ts";
-import type { MemoryStorePort } from "./contracts.ts";
-import type { SqlValue } from "./database.ts";
-import { prepareRows,sqlProjection } from "./database.ts";
+import { prepareRows,sqlProjection,type MemoryStorePort,type SqlValue } from "./database.ts";
 import type { StatisticsScope } from "./profile-stats.ts";
 import { bufferFromFloat32,float32FromBuffer } from "./rank.ts";
 import {
