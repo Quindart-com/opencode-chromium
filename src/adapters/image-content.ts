@@ -57,8 +57,8 @@ export function collectImageContent<T>(result: unknown, artifacts: Pick<Artifact
 // response's profile and tab. Dropping exact repeats from the agent text keeps every value
 // while leaving more pages under the inline limit; structured content stays complete.
 function withoutViewRepeats(value: Record<string, unknown>) {
-  const header = typeof value.view === "string" ? value.view.split("\n", 1)[0] : null;
-  if (header === null) return value;
+  const header = typeof value.view === "string" ? value.view.split("\n", 1)[0] : undefined;
+  if (!header) return value;
   const copy = { ...value };
   if (typeof copy.url === "string" && header.includes(` | ${copy.url}`)) delete copy.url;
   if (typeof copy.title === "string" && header.startsWith(`${copy.title} | `)) delete copy.title;

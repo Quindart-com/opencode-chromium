@@ -128,7 +128,10 @@ test("dom-quiet settling polls the mutation age instead of snapshotting the page
   assert.ok(calls.length >= 2 && calls.length <= 3, "waited for a complete quiet window without early probes");
 });
 
-test("a mutation during the quiet window delays settlement", async () => {
+for (const [label, step, minimumMs] of [
+  ["requested", { action: "click", settle: { condition: "dom-quiet" } }, 900],
+  ["automatic", { action: "click" }, 650],
+]) test(`a mutation during the ${label} quiet window delays settlement`, async () => {
   const started = performance.now();
   let probes = 0;
   const runtime = {
@@ -141,9 +144,9 @@ test("a mutation during the quiet window delays settlement", async () => {
       return { documentId: "d", revision: 2, lastMutationAgeMs: Math.max(0, performance.now() - started - 400) };
     },
   };
-  const result = await settleBrowserStep(runtime, { action: "click" }, 7, new Map(), { sessionId: "s" });
+  const result = await settleBrowserStep(runtime, step, 7, new Map(), { sessionId: "s" });
   assert.deepEqual(result, { condition: "dom-quiet", settled: true });
-  assert.ok(performance.now() - started >= 900, "the 500 ms quiet window starts again after the mutation");
+  assert.ok(performance.now() - started >= minimumMs, "the quiet window starts again after the mutation");
   assert.ok(probes >= 3 && probes <= 4);
 });
 
