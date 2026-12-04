@@ -53,8 +53,39 @@ export function collectImageContent<T>(result: unknown, artifacts: Pick<Artifact
   }
 }
 
+// The view header already starts with "<title> | <url>", and step results repeat the
+// response's profile and tab. Dropping exact repeats from the agent text keeps every value
+// while leaving more pages under the inline limit; structured content stays complete.
+function withoutViewRepeats(value: Record<string, unknown>) {
+  const header = typeof value.view === "string" ? value.view.split("\n", 1)[0] : null;
+  if (header === null) return value;
+  const copy = { ...value };
+  if (typeof copy.url === "string" && header.includes(` | ${copy.url}`)) delete copy.url;
+  if (typeof copy.title === "string" && header.startsWith(`${copy.title} | `)) delete copy.title;
+  return copy;
+}
+export function agentText(value: unknown) {
+  if (!isRecord(value)) return value;
+  const copy: Record<string, unknown> = { ...value };
+  if (Array.isArray(value.results)) copy.results = value.results.map((step, position) => {
+    if (!isRecord(step)) return step;
+    const { index, ...rest } = step;
+    const compact: Record<string, unknown> = index === position ? rest : step;
+    if (isRecord(step.result)) {
+      const { profileId, tabId, ...result } = step.result;
+      compact.result = { ...result,
+        ...(profileId !== undefined && profileId !== value.profileId ? { profileId } : {}),
+        ...(tabId !== undefined && tabId !== value.tabId ? { tabId } : {}) };
+    }
+    return compact;
+  });
+  if (isRecord(value.observation)) copy.observation = withoutViewRepeats(value.observation);
+  if (isRecord(value.result)) copy.result = withoutViewRepeats(value.result);
+  return copy;
+}
+
 export function artifactResultText(result: unknown, sanitized: unknown, limit: number, fallback: string, metadata?: object) {
-  const text = JSON.stringify(sanitized) ?? "null";
+  const text = JSON.stringify(agentText(sanitized)) ?? "null";
   if (text.length <= limit) return text;
   const { ok, status, sessionId, summary, artifact, authorization } = record(result);
   return JSON.stringify({ ok, status, sessionId, summary: summary ?? fallback, artifact,

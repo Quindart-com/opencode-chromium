@@ -107,3 +107,28 @@ test("payload sanitizers strip nested inline base64", () => {
   assert.equal(sanitized.result.base64Bytes, 2);
   assert.equal(sanitized.result.mimeType, "image/png");
 });
+
+test("agent text drops only exact repeats and keeps every distinct value", async () => {
+  const { agentText } = await import("../../src/adapters/image-content.ts");
+  const url = "http://127.0.0.1/page";
+  const view = `Feed | ${url} | scroll 0/1 viewport 1x1\n[1] button "Pin"`;
+  const compact = agentText({
+    ok: true, profileId: "p", tabId: 7,
+    results: [
+      { index: 0, action: "navigate", ok: true, result: { profileId: "p", tabId: 7, url } },
+      { index: 1, action: "click", ok: true, result: { profileId: "other", tabId: 9 } },
+    ],
+    observation: { url, title: "Feed", view },
+  });
+  assert.deepEqual(compact, {
+    ok: true, profileId: "p", tabId: 7,
+    results: [
+      { action: "navigate", ok: true, result: { url } },
+      { action: "click", ok: true, result: { profileId: "other", tabId: 9 } },
+    ],
+    observation: { view },
+  });
+  // Partial result lists keep their original indexes, and a view without the header keeps url and title.
+  assert.deepEqual(agentText({ results: [{ index: 3, ok: false }] }), { results: [{ index: 3, ok: false }] });
+  assert.deepEqual(agentText({ result: { url, title: "Other", view: "no header" } }), { result: { url, title: "Other", view: "no header" } });
+});
