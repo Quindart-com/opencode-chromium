@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { telemetryBatchSchema,telemetryEnvironment,telemetrySampleSchema,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
+import { telemetryBatchSchema,telemetryEnvironment,telemetrySampleSchema,type RuntimeTelemetryOperation,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
 import { record } from "../../../src/shared/values.ts";
 import { setTelemetryPreference,telemetryDirectory,telemetryPreference } from "../../../src/telemetry/settings.ts";
 import { telemetryReceiverPaths, type TelemetryTransport } from "../../../src/shared/telemetry-receivers.ts";
@@ -32,6 +32,14 @@ function safeEndpoint(value: unknown, transport: unknown) {
       : url.pathname === telemetryReceiverPaths.collector;
     return matches ? url.href : null;
   } catch { return null; }
+}
+
+export function runtimeSample(operation: RuntimeTelemetryOperation, release: string,
+  fields: Pick<TelemetrySample, "decision_provider" | "decision_result" | "registry_consent"> = {}): TelemetrySample {
+  const unclean = operation === "unclean_exit";
+  return { tool: "runtime", operation, release, outcome: unclean ? "unclean_exit" : "success",
+    error_code: unclean ? "OTHER" : "NONE", duration_bucket: "lt_100ms", adapter: "unknown",
+    recovery: "none", replay: "none", retry_count: 0, ...fields };
 }
 
 /** Per-host memory-only counters. Nothing identifies a user, profile, page, or installation. */
@@ -115,15 +123,17 @@ export function createTelemetry(options: Options) {
         try { fs.renameSync(file, claimed); } catch { continue; }
         fs.unlinkSync(claimed);
         if (data.generation !== generation) continue;
-        recordSample({ tool: "runtime", operation: "unclean_exit", outcome: "unclean_exit", error_code: "OTHER", duration_bucket: "lt_100ms", adapter: "unknown",
-          release: typeof data.release === "string" ? data.release : release, recovery: "none", replay: "none", retry_count: 0 },
+        recordSample(runtimeSample("unclean_exit", typeof data.release === "string" ? data.release : release),
           { browserName: ["chromium", "firefox", "edge", "opera"].includes(String(data.browserFamily)) ? String(data.browserFamily) : "unknown",
-            browserVersion: Number.isInteger(data.browserMajor) && Number(data.browserMajor) >= 0 && Number(data.browserMajor) <= 9999 ? String(data.browserMajor) : "0" });
+            browserVersion: typeof data.browserVersion === "string" ? data.browserVersion :
+              Number.isInteger(data.browserMajor) && Number(data.browserMajor) > 0 && Number(data.browserMajor) <= 9999 ? String(data.browserMajor) : null });
       }
-      marker = path.join(markers, `${process.pid}-${randomUUID()}.json`);
       const environment = options.environment();
-      const { browser_family, browser_major } = telemetryEnvironment(environment);
-      fs.writeFileSync(marker, JSON.stringify({ release, generation, browserFamily: browser_family, browserMajor: browser_major }), { mode: 0o600 });
+      const { browser_family, browser_version } = telemetryEnvironment(environment);
+      const file = path.join(markers, `${process.pid}-${randomUUID()}.json`);
+      fs.writeFileSync(file, JSON.stringify({ release, generation, browserFamily: browser_family, browserVersion: browser_version }), { mode: 0o600 });
+      marker = file;
+      recordSample(runtimeSample("host_start", release));
     } catch { /* Runtime health reporting is optional. */ }
     finally { starting = false; }
   }

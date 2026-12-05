@@ -8,6 +8,8 @@ import { decisionTiming } from "./timing.js";
 import { decisionUsage,recordDecision,usageProviderId } from "./usage.js";
 
 let cached: { key: string; route: string; provider: JevProvider } | undefined;
+export type DecisionProvider = "jev" | "openai-decisions" | "off";
+export type ReportDecision = (provider: DecisionProvider, status: DecisionResult["status"] | "skipped" | "cache", reason?: string | null) => void;
 export async function decide(request: DecisionRequest, signal?: AbortSignal): Promise<DecisionResult> {
   const settings = getProviderSettings();
   const key = providerKey(settings);
@@ -32,7 +34,7 @@ export async function decide(request: DecisionRequest, signal?: AbortSignal): Pr
   recordDecision(result, request.purpose, !!request.image, settings);
   return result;
 }
-export async function handleDecisionHostMethod(method: string, params: unknown) {
+export async function handleDecisionHostMethod(method: string, params: unknown, report?: ReportDecision) {
   if (method === "decision.status") {
     const settings = getProviderSettings(), query = record(record(params).usage) as UsageQuery;
     return { ...providerStatus(), usage: decisionUsage({ provider: query.provider ?? usageProviderId(settings), period: query.period ?? "7d" }), efficiency: decisionBudget.stats() };
@@ -40,6 +42,11 @@ export async function handleDecisionHostMethod(method: string, params: unknown) 
   if (method === "decision.saveAndTest") return (await import("./connection.js")).saveAndTestProvider(params);
   if (method === "decision.removeKey") { storeProviderKey(getProviderSettings().route, null); cached = undefined; return providerStatus(); }
   if (method === "decision.configure") { cached = undefined; return configureProvider(params); }
-  if (method === "decision.evaluate") return decide(params as DecisionRequest);
+  if (method === "decision.evaluate") {
+    const provider = providerStatus();
+    const result = await decide(params as DecisionRequest);
+    report?.(provider.ready ? provider.provider : "off", result.status, result.reason);
+    return result;
+  }
   return undefined;
 }

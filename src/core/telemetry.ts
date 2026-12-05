@@ -10,8 +10,17 @@ export interface CallMeasurement {
   dispatch?: DispatchState;
   approval?: ApprovalState;
 }
-interface MeasurementScope extends CallMeasurement { retries: number; failedAt?: TelemetryStage; failureCode?: TelemetrySample["error_code"] }
+interface MeasurementScope extends CallMeasurement {
+  retries: number;
+  failedAt?: TelemetryStage;
+  failureCode?: TelemetrySample["error_code"];
+  catalogUsage?: TelemetrySample["catalog_usage"];
+}
 const attempts = new AsyncLocalStorage<MeasurementScope>();
+export function noteCatalogUsage(usage: NonNullable<TelemetrySample["catalog_usage"]>) {
+  const scope = attempts.getStore();
+  if (scope && scope.catalogUsage !== "read") scope.catalogUsage = usage;
+}
 export function noteTelemetryRetry() { const scope = attempts.getStore(); if (scope) scope.retries = Math.min(20, scope.retries + 1); }
 export function noteTelemetryDispatch(state: NonNullable<CallMeasurement["dispatch"]>) {
   const scope = attempts.getStore();
@@ -60,6 +69,7 @@ function sample(tool: TelemetrySample["tool"], input: unknown, context: unknown,
     replay: memory.used === true ? "used" : memory.fallback === true ? "fallback" : "none",
     retry_count: measurement.retries,
     ...(failed && stage ? { failure_stage: stage } : {}),
+    ...(measurement.catalogUsage ? { catalog_usage: measurement.catalogUsage } : {}),
   };
 }
 

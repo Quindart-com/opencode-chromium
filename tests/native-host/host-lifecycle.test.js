@@ -89,18 +89,27 @@ for (const browserName of ["Chromium", "Firefox"]) {
       // A live Firefox can grant permission at startup, but must recheck before sending.
       if (message.method === "telemetry.permission") child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: message.id, result: { allowed: true } }));
       if (message.id === "hello") child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "sample", method: "telemetry.record", params: sample }));
-      if (message.id === "sample") child.stdin.end();
+      if (message.id === "sample") child.stdin.write(encodeFrame({
+        jsonrpc: "2.0", id: "updated", method: "telemetry.extensionLifecycle", params: { reason: "update" },
+      }));
+      if (message.id === "updated") child.stdin.end();
     } });
     child.stdout.on("data", (chunk) => decoder.push(chunk));
-    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "hello", method: "profile.hello", params: { profileId: "fixture", profileLabel: "Fixture", browserName } }));
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "hello", method: "profile.hello",
+      params: { profileId: "fixture", profileLabel: "Fixture", browserName, extensionVersion: "0.0.99" } }));
     assert.equal(await closed, 0);
     if (browserName === "Firefox") {
       assert.equal(fs.existsSync(upload), false);
     } else {
       const { url, body } = JSON.parse(fs.readFileSync(upload, "utf8"));
       assert.equal(url, "https://fixture.invalid/diagnostics");
-      assert.equal(body.events[0].client.browser_family, "chromium");
-      assert.equal(body.events[0].client.release, sample.release);
+      const start = body.events.find(event => event.client.operation === "host_start");
+      const outcome = body.events.find(event => event.client.__zarazTrack === "opencode_tool_outcome");
+      const update = body.events.find(event => event.client.operation === "extension_update");
+      assert.equal(start.client.browser_family, "chromium");
+      assert.equal(outcome.client.browser_family, "chromium");
+      assert.equal(outcome.client.release, sample.release);
+      assert.equal(update.client.release, "0.0.99");
     }
   });
 }

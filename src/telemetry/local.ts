@@ -89,8 +89,9 @@ export function createLocalDiagnostics(directory: string) {
   function record(sample: unknown, measurement: CallMeasurement, input: unknown, result: unknown, environment?: Parameters<typeof telemetryEnvironment>[0]) {
     const preference = telemetryPreference(directory);
     if (!preference.enabled || queue.length >= MAX_QUEUE_ROWS) return;
+    const { browser_family, browser_major } = telemetryEnvironment(environment);
     const event = eventSchema.safeParse({
-      sample, ...telemetryEnvironment(environment), at: measurement.at, duration_ms: Math.round(measurement.elapsedMs),
+      sample, browser_family, browser_major, at: measurement.at, duration_ms: Math.round(measurement.elapsedMs),
       request_json_bytes: jsonBytes(input), response_json_bytes: jsonBytes(result),
       dispatch: measurement.dispatch, approval: measurement.approval, stages_ms: measurement.stagesMs,
     });

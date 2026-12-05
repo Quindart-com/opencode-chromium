@@ -440,6 +440,7 @@ function connectAfterRestore() {
     void restoredSessions.then(() => rpc.connect()).catch(() => { });
 }
 chrome.runtime.onInstalled.addListener(details => {
+    profileRuntime.recordExtensionLifecycle(details.reason);
     createAlarms();
     connectAfterRestore();
     void openInstallGuide(chrome, details).catch(() => { });

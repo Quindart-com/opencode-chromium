@@ -9,7 +9,7 @@ import {
   type DecisionStats,
 } from "./budget.js";
 import { imageRequestAvailable } from "./image-budget.js";
-import { decide } from "./index.js";
+import { decide,type ReportDecision } from "./index.js";
 import type { DecisionResult } from "./provider.js";
 import { providerStatus } from "./settings.js";
 import { decisionTiming } from "./timing.js";
@@ -63,7 +63,8 @@ function candidateDescription(unit: Record<string, unknown>, coordinates: string
 // The caller's own ranking is the result. A paid decision is consulted only when
 // that ranking is genuinely ambiguous, and it can only reorder what the local
 // pipeline already found.
-export async function decisionSearch(params: unknown, local: (input: Record<string, unknown>) => Promise<Record<string, unknown>>, capture?: () => Promise<string | undefined>) {
+export async function decisionSearch(params: unknown, local: (input: Record<string, unknown>) => Promise<Record<string, unknown>>,
+  capture?: () => Promise<string | undefined>, report?: ReportDecision) {
   const parsed = pageSchema.safeParse(params);
   if (!parsed.success) return undefined;
   const input = parsed.data;
@@ -75,14 +76,17 @@ export async function decisionSearch(params: unknown, local: (input: Record<stri
   const poolSize = Math.max(limit, MAX_DECISION_CANDIDATES);
   const baseline = await local({ ...((params ?? {}) as Record<string, unknown>), maxResults: poolSize });
   const results = Array.isArray(baseline.results) ? baseline.results as Record<string, unknown>[] : [];
-  const trim = (rows: Record<string, unknown>[], decision?: Record<string, unknown>) => ({
-    ...baseline,
-    results: rows.slice(0, limit),
-    returned: Math.min(rows.length, limit),
-    ...(decision ? { decision } : {}),
-  });
-
   const status = providerStatus();
+  const trim = (rows: Record<string, unknown>[], decision?: DecisionOutcome & { origin?: string }) => {
+    report?.(status.ready ? status.provider : "off",
+      decision?.origin === "cache" ? "cache" : decision?.status ?? "unavailable", decision?.reason);
+    return {
+      ...baseline,
+      results: rows.slice(0, limit),
+      returned: Math.min(rows.length, limit),
+      ...(decision ? { decision } : {}),
+    };
+  };
   if (!status.ready) return trim(results);
 
   const pool = results.slice(0, MAX_DECISION_CANDIDATES);
@@ -203,7 +207,7 @@ async function captureBeforeDeadline(capture: () => Promise<string | undefined>,
 }
 
 function finish(
-  trim: (rows: Record<string, unknown>[], decision?: Record<string, unknown>) => Record<string, unknown>,
+  trim: (rows: Record<string, unknown>[], decision: DecisionOutcome & { origin: string }) => Record<string, unknown>,
   results: Record<string, unknown>[],
   decision: DecisionOutcome,
   origin: string,

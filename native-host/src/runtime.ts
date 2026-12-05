@@ -15,7 +15,7 @@ import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegi
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
 import { record } from "../../src/shared/values.ts";
-import { handleDecisionHostMethod } from "./decisions/index.ts";
+import { handleDecisionHostMethod,type ReportDecision } from "./decisions/index.ts";
 import { decisionSearch } from "./decisions/search.ts";
 import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
@@ -31,7 +31,7 @@ import { RpcRelay } from "./rpc-relay.ts";
 import { embedMemoryTexts,handleSemanticHostMethod,rankPageUnits } from "./semantic-search.ts";
 import { rankInputSchema } from "./semantic-types.ts";
 import { createUploadFiles } from "./uploads.ts";
-import { createTelemetry } from "./telemetry/index.ts";
+import { createTelemetry,runtimeSample } from "./telemetry/index.ts";
 import { handleVisualHostMethod } from "./visual-map.ts";
 
 const PLUGIN_NAME = PRODUCT.pluginId;
@@ -52,6 +52,12 @@ const telemetry = createTelemetry({ environment: () => state.profile,
     if (process.stdin.readableEnded || process.stdin.destroyed) return false;
     return record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true;
   } });
+const reportDecision: ReportDecision = (provider, status, reason) => {
+  telemetry.record(runtimeSample("decision", nativeHostVersion, {
+    decision_provider: provider === "off" ? "none" : provider === "openai-decisions" ? "luna" : "jev",
+    decision_result: reason === "timeout" && status !== "cache" ? "timeout" : status,
+  }));
+};
 
 function registerProfile(profile: ProfileHello) {
   if (activeProfileId && activeProfileId !== profile.profileId) {
@@ -133,14 +139,29 @@ const relay: RpcRelay = new RpcRelay({
     }
     if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
-      if (!profile) throw Error("No active browser profile");
+      if (profile === null) throw Error("No active browser profile");
       patterns?.reconcileDestination(profile);
       const consentScope = patterns?.consentScope(profile) ?? null;
+      const wasSharing = Boolean(patterns?.grant(profile));
+      const wasReading = wasSharing && siteEnabled(profile);
+      const siteSettings = () => {
+        const sharing = Boolean(patterns?.grant(profile));
+        const enabled = sharing && siteEnabled(profile);
+        if (wasSharing !== sharing) telemetry.record(runtimeSample("registry_consent", nativeHostVersion, {
+          registry_consent: sharing ? "contribution_enabled" : "contribution_disabled",
+        }));
+        if (wasReading !== enabled) telemetry.record(runtimeSample("registry_consent", nativeHostVersion, {
+          registry_consent: enabled ? "reads_enabled" : "reads_disabled",
+        }));
+        return { enabled, sharing, patternChoice: Boolean(patterns?.chosen(profile)),
+          patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
+      };
       if (method === "siteSettings.enableMemory") {
         if (!memoryStore) throw Error("Action Memory storage is unavailable.");
         const wasEnabled = memoryStore.captureState().enabled;
         const result = memoryStore.enable();
         if (!wasEnabled && consentScope && params.consentScope === consentScope) patterns?.applyDefault(profile);
+        siteSettings();
         return result;
       }
       if (method !== "siteSettings.status" && params.enabled === true && (!consentScope || consentScope !== params.consentScope))
@@ -158,9 +179,13 @@ const relay: RpcRelay = new RpcRelay({
         if (!patterns) throw Error("Action Memory storage is unavailable.");
         patterns.configure(profile, z.boolean().parse(params.enabled));
       }
-      const sharing = Boolean(patterns?.grant(profile));
-      return { enabled: sharing && siteEnabled(profile), sharing, patternChoice: Boolean(patterns?.chosen(profile)),
-        patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
+      return siteSettings();
+    }
+    if (method === "telemetry.extensionLifecycle") {
+      const reason = z.strictObject({ reason: z.enum(["install", "update"]) }).safeParse(params);
+      const release = state.profile?.extensionVersion;
+      if (reason.success && release) telemetry.record(runtimeSample(reason.data.reason === "install" ? "extension_install" : "extension_update", release));
+      return { ok: true };
     }
     const diagnosticsTelemetry = telemetry.handle(method, params);
     if (diagnosticsTelemetry !== undefined) return diagnosticsTelemetry;
@@ -171,13 +196,13 @@ const relay: RpcRelay = new RpcRelay({
       const idle = await relay.requestExtension("runtime.canReconnect", {}, 1500).catch(() => null);
       return { ...relay.activity(), extensionIdle: record(idle).idle === true, nativeHostVersion };
     }
-    const decision = await handleDecisionHostMethod(method, params);
+    const decision = await handleDecisionHostMethod(method, params, reportDecision);
     if (decision !== undefined) return decision;
     if (method === "semantic.rankPageUnits") {
       const ranked = await decisionSearch(params, input => rankPageUnits(rankInputSchema.parse(input)), async () => {
         const result = await relay.requestExtension("decisionImage", params, 750);
         return typeof record(result).image === "string" ? String(record(result).image) : undefined;
-      });
+      }, reportDecision);
       if (ranked !== undefined) return ranked;
     }
     const semantic = await handleSemanticHostMethod(method, params);

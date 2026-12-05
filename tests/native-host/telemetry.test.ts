@@ -7,7 +7,7 @@ import path from "node:path";
 import { createTelemetry } from "../../native-host/src/telemetry/index.ts";
 import { setTelemetryPreference,telemetryPreference } from "../../src/telemetry/settings.ts";
 import { createTelemetryCollector } from "../../src/telemetry/collector.ts";
-import { measureTelemetryStage,measureTool,noteTelemetryDispatch,noteTelemetryRetry } from "../../src/core/telemetry.ts";
+import { measureTelemetryStage,measureTool,noteCatalogUsage,noteTelemetryDispatch,noteTelemetryRetry } from "../../src/core/telemetry.ts";
 import { createLocalDiagnostics,summarizeLocalDiagnostics } from "../../src/telemetry/local.ts";
 import type { TelemetrySample } from "../../src/shared/telemetry-schema.ts";
 import { telemetryPermission } from "../../extension-src/telemetry-permission.ts";
@@ -105,6 +105,12 @@ test("tool telemetry counts real retries, preserves results and excludes all inp
   const error = new Error("private exception");
   await expect(measureTool(reporter, "browser_observe", { mode: "inspect" }, {}, () => { throw error; })).rejects.toBe(error);
   expect(reports[1]?.outcome).toBe("failure");
+  await measureTool(reporter, "browser_observe", { mode: "read", query: "private query" }, {}, () => {
+    noteCatalogUsage("read");
+    return { ok: true };
+  });
+  expect(reports[2]?.catalog_usage).toBe("read");
+  expect(JSON.stringify(reports[2])).not.toContain("private query");
   const unchanged = { ok: true };
   expect(await measureTool({ telemetry() { throw new Error("diagnostic failed"); } }, "browser_session", {}, {}, () => unchanged)).toBe(unchanged);
 });
@@ -200,7 +206,11 @@ test("dead host markers report an unclean exit once; normal shutdown clears its 
   const payloads: string[] = [];
   const value = client({ directory: root, fetcher: (async (_url, init) => { payloads.push(String(init?.body)); return new Response(null, { status: 204 }); }) as typeof fetch });
   await value.start("2.0.5"); await value.start("2.0.5"); await value.flush();
-  expect(JSON.parse(payloads[0]!).events[0].dimensions.outcome).toBe("unclean_exit");
+  const body = JSON.parse(payloads[0]!);
+  expect(body.events.map((event: { dimensions: TelemetrySample; count: number }) =>
+    [event.dimensions.operation, event.dimensions.release, event.count])).toEqual([
+    ["unclean_exit", "2.0.4", 1], ["host_start", "2.0.5", 1],
+  ]);
   expect(payloads[0]).not.toMatch(/2147483647|generation|dead-beef/);
   expect(fs.readdirSync(markerDir)).toHaveLength(1);
   await value.close(); expect(fs.readdirSync(markerDir)).toHaveLength(0);
@@ -215,6 +225,7 @@ test("Zaraz receives bounded counters with transient IDs and no browsing context
   expect(first.events[0]?.client.occurrences).toBe(4);
   expect(first.events[0]?.system.cookies).toEqual({});
   expect(first.events[0]?.system.page.url).toBe("https://collector.example.test/");
+  expect(first.events[0]?.system).not.toHaveProperty("device");
   let uploaded: any;
   const value = client({ transport: "zaraz", endpoint: "https://collector.example.test/cdn-cgi/zaraz/events", fetcher: (async (url, init) => {
     expect(new URL(String(url)).pathname).toBe("/cdn-cgi/zaraz/events");
@@ -328,9 +339,41 @@ test("reports weight aggregated rows by occurrences and exclude pauses and exits
     { dimensions: { ...dimensions, outcome: "approval_required" }, count: 25 },
     { dimensions: { ...dimensions, outcome: "authorization_required" }, count: 12 },
     { dimensions: { ...dimensions, tool: "runtime", operation: "unclean_exit", outcome: "unclean_exit" }, count: 2 },
+    { dimensions: { ...dimensions, tool: "runtime", operation: "host_start" }, count: 6 },
+    { dimensions: { ...dimensions, tool: "runtime", operation: "decision", decision_provider: "luna", decision_result: "timeout" }, count: 7 },
   ] }]);
   expect(report).toMatchObject({ completed: 100, failed: 10, failureRate: 0.1, retries: 12,
     uncleanExits: 2, errors: [["OTHER", 7], ["TIMEOUT", 3]], latency: { lt_100ms: 97, lt_2s: 3 } });
+});
+
+test("collector uses only coarse edge location and groups events by validated device", async () => {
+  const payloads: Record<string, unknown>[] = [];
+  const handle = createTelemetryCollector({ measurementId: "G-FIXTURE", apiSecret: "fixture", eventPrefix: "opencode_",
+    fetcher: (async (_url, init) => {
+      payloads.push(JSON.parse(String(init?.body)));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch });
+  const chromium = { ...sample, browser_family: "chromium", browser_major: 142, os_family: "windows" };
+  const firefox = { ...sample, browser_family: "firefox", browser_major: 151, browser_version: "151.0.1", os_family: "linux" };
+  const body = (extra: Record<string, unknown> = {}) => JSON.stringify({ schema_version: 1, events: [
+    { dimensions: { ...chromium, ...extra }, count: 1 }, { dimensions: firefox, count: 1 },
+  ] });
+  const request = (json: string) => new Request("https://collector.example/v1/diagnostics", {
+    method: "POST", headers: { "Content-Type": "application/json", "CF-IPCountry": "FR" }, body: json,
+  });
+  const atEdge = Object.assign(request(body()), { cf: { country: "MA", regionCode: "06", city: "fixture-city", latitude: "0" } });
+  expect((await handle(atEdge)).status).toBe(204);
+  expect(payloads).toHaveLength(2);
+  expect(payloads[0]).toMatchObject({ user_location: { country_id: "MA", region_id: "MA-06" },
+    device: { browser: "Chromium", browser_version: "142", operating_system: "Windows" },
+    events: [{ name: "opencode_tool_outcome", params: { session_id: expect.any(Number), engagement_time_msec: 1 } }],
+  });
+  expect(payloads[1]).toMatchObject({ device: { browser: "Firefox", browser_version: "151.0.1", operating_system: "Linux" } });
+  expect(JSON.stringify(payloads)).not.toMatch(/fixture-city|latitude|ip_override|CF-IPCountry/);
+  expect((await handle(request(body({ country: "FR" })))).status).toBe(400);
+  expect((await handle(request(body({ decision_provider: "private-key" })))).status).toBe(400);
+  expect((await handle(request(body()))).status).toBe(204);
+  expect(payloads[2]).not.toHaveProperty("user_location");
 });
 
 test("the collector can limit a canary by release and discard delivery on rollback", async () => {
