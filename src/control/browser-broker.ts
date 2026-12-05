@@ -127,13 +127,16 @@ export async function runBrowserBroker(dir: string) {
   }
 
   const legacyControl = new Set(["runtime.updateNow", "runtime.actionStatus", "runtime.updateStatus", "runtime.updateConfigure", "connections.reconnect", "connections.diagnose"]);
+  // Inventory polling should not reset the update quiet period. Disconnect
+  // checks the same leases for active work, so it cannot hold one itself.
+  const leaseExemptMethods = new Set(["ping", "connections.list", "connections.disconnect"]);
   async function route(value: unknown) {
     const message = record(value) as RpcMessage;
     if (message.method === "runtime.networkStatus") {
       if (typeof message.params?.online === "boolean") online = message.params.online;
       return;
     }
-    if (message.method && message.method !== "ping" && message.id !== undefined &&
+    if (message.method && !leaseExemptMethods.has(message.method) && message.id !== undefined &&
       !message.method.startsWith("control.") && !legacyControl.has(message.method)) {
       await lease.enter();
       tracked.add(message.id);

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import { PassThrough } from "node:stream";
@@ -429,7 +430,7 @@ test("idle probes never create an unknown-client version warning", async () => {
   assert.equal(broadcasts.length, 0); socket.destroy();
 });
 
-test("a native browser request keeps its admission until the extension finishes", async () => {
+test.each([false, true])("a native browser request keeps its admission until the extension finishes (client closed: %s)", async clientClosed => {
   const f = fixture();
   const participant = createParticipant(f.dir, "host", "1.9.2", f.root);
   const socket = new PassThrough(), forwarded = [];
@@ -438,13 +439,35 @@ test("a native browser request keeps its admission until the extension finishes"
   try {
     relay.addClient(socket);
     await relay.handleClientMessage(socket, { jsonrpc: "2.0", id: 5, method: "getTab", params: {} });
+    if (clientClosed) {
+      const closed = once(socket, "close");
+      socket.destroy();
+      await closed;
+    }
     assert.equal(participant.state.inFlight, 1);
+    assert.equal(relay.activity().pending, 1);
     await f.updater.tick("1.9.3");
     assert.equal(f.updater.status().installedVersion, "1.9.2");
     const request = forwarded.find(message => message.method === "getTab");
     await relay.handleExtensionMessage({ jsonrpc: "2.0", id: request.id, result: { done: true } });
     assert.equal(participant.state.inFlight, 0);
+    assert.equal(relay.activity().pending, 0);
   } finally { relay.shutdown(); participant.close(); f.cleanup(); }
+});
+
+test("an unanswered request releases its admission after the client closes and the relay times out", async () => {
+  const socket = new PassThrough();
+  const { promise: released, resolve: leave } = Promise.withResolvers();
+  const relay = new RpcRelay({ state: {}, extensionWriter() {}, admit: async () => leave });
+  try {
+    relay.addClient(socket);
+    await relay.handleClientMessage(socket, { jsonrpc: "2.0", id: 5, method: "getTab", params: { deadlineAt: Date.now() - 5000 } });
+    const closed = once(socket, "close");
+    socket.destroy();
+    await closed;
+    await released;
+    assert.equal(relay.activity().pending, 0);
+  } finally { relay.shutdown(); }
 });
 
 test("routine no-update ticks do not scan participant files; explicit status still reports them", async () => {
