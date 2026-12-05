@@ -4,6 +4,7 @@ import { decisionBudget } from "./budget.js";
 import { reserveImageRequest } from "./image-budget.js";
 import type { DecisionRequest,DecisionResult,JevProvider } from "./provider.js";
 import { configureProvider,getProviderSettings,providerKey,providerModel,providerStatus,storeProviderKey } from "./settings.js";
+import { decisionTiming } from "./timing.js";
 import { decisionUsage,recordDecision,usageProviderId } from "./usage.js";
 
 let cached: { key: string; route: string; provider: JevProvider } | undefined;
@@ -13,12 +14,13 @@ export async function decide(request: DecisionRequest, signal?: AbortSignal): Pr
   if (!providerStatus().ready || !key) return { status: "unavailable", elapsedMs: 0, reason: "provider_not_enabled" };
   if (request.image && !settings.shareImages) return { status: "unavailable", elapsedMs: 0, reason: "image_sharing_not_enabled" };
   if (signal?.aborted) return { status: "abstained", elapsedMs: 0, reason: "cancelled" };
-  const { DEFAULT_DECISION_TIMEOUT_MS,JevProvider } = await import("./provider.js");
+  const { JevProvider } = await import("./provider.js");
   if (signal?.aborted) return { status: "abstained", elapsedMs: 0, reason: "cancelled" };
   if (request.image && !reserveImageRequest()) return { status: "unavailable", elapsedMs: 0, reason: "image_budget_exhausted" };
   const model = providerModel(settings, !!request.image)!;
-  // Screenshot decisions need a separate bounded allowance; text ranking stays fast.
-  const timeoutMs = request.image ? 5000 : DEFAULT_DECISION_TIMEOUT_MS;
+  // Standalone image evaluations have their own allowance. Search provides the
+  // shared deadline for text, capture and any second decision.
+  const timeoutMs = request.image ? 5000 : decisionTiming(settings.route, model).timeoutMs;
   const identity = `${settings.provider}:${settings.route}:${settings.shareText}:${settings.shareImages}:${model}:${timeoutMs}`;
   if (!cached || cached.key !== key || cached.route !== identity) cached = { key, route: identity,
     provider: new JevProvider(key, fetch, model, timeoutMs, settings.route, () => {

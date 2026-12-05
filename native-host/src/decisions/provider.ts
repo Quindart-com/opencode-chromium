@@ -1,8 +1,9 @@
 import { Data,Effect,Result,Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { decisionChoices,decisionImageCapable,decisionModelMatches,decisionServices } from "../../../src/shared/decision-catalog.ts";
+import { decisionChoices,decisionImageCapable,decisionModelMatches,decisionServices,isLunaDecisionModel } from "../../../src/shared/decision-catalog.ts";
 import { boundedJevImage } from "./jev-image.js";
+import { DEFAULT_DECISION_TIMEOUT_MS } from "./timing.js";
 
 const candidateSchema = z.object({ id: z.string().min(1).max(100).refine(id => id !== "__abstain"), description: z.string().min(1).max(160) });
 export const decisionImageSchema = z.string().max(400000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/);
@@ -28,10 +29,6 @@ export interface DecisionResult {
 export interface DecisionProvider { decide(request: DecisionRequest, signal?: AbortSignal): Promise<DecisionResult> }
 export class DecisionFailure extends Data.TaggedError("DecisionFailure")<{ code: string }> {}
 
-// Ranking sits on a tool call's critical path, so its budget is a fraction of
-// the round trips the recorded usage shows. Connecting a key still uses the
-// longer budget in connection.ts.
-export const DEFAULT_DECISION_TIMEOUT_MS = 1500;
 // GPT-6 Luna reports confidence separately from the choice distribution. A
 // clear choice can fall below Jev's confidence cutoff, so require both Luna
 // confidence and a strong winner in its normalized distribution.
@@ -143,7 +140,7 @@ export class JevProvider implements DecisionProvider {
           throw new DecisionFailure({ code: "invalid_decision" });
         }
         const common = { model, confidence: answer.confidence, usage, elapsedMs };
-        const luna = this.route === "openai" && this.model === "gpt-6-luna";
+        const luna = isLunaDecisionModel(this.route, this.model);
         if (answer.choice === "__abstain" || answer.confidence < (luna ? LUNA_MIN_CONFIDENCE : 0.8) ||
           (luna && winner < LUNA_MIN_CHOICE_PROBABILITY)) {
           return { ...common, status: "abstained" as const, reason: "insufficient_confidence" };

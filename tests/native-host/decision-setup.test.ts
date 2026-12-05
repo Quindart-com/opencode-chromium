@@ -95,7 +95,7 @@ test("image decisions can finish beyond the text deadline without widening subse
   process.env.SYNTHETIC_DECISION_KEY = secret;
   globalThis.fetch = (async (_url, init) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => resolve(Response.json({ model: "gpt-6-luna", answers: [{ type: "choice", name: "decision", choice: "ready", confidence: 0.99,
-      probabilities: [{ value: "ready", probability: 0.99 }, { value: "__abstain", probability: 0.01 }] }], usage: { input_tokens: 10, output_tokens: 0 } })), 1800);
+      probabilities: [{ value: "ready", probability: 0.99 }, { value: "__abstain", probability: 0.01 }] }], usage: { input_tokens: 10, output_tokens: 0 } })), 3300);
     init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true });
   })) as typeof fetch;
   const request = { purpose: "verify" as const, context: "Synthetic readiness test", instructions: "Select ready", candidates: [{ id: "ready", description: "Ready button" }] };

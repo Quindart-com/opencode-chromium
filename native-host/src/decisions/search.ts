@@ -12,6 +12,7 @@ import { imageRequestAvailable } from "./image-budget.js";
 import { decide } from "./index.js";
 import type { DecisionResult } from "./provider.js";
 import { providerStatus } from "./settings.js";
+import { decisionTiming } from "./timing.js";
 
 const pageSchema = z.object({
   query: z.string().min(1).max(500),
@@ -132,10 +133,13 @@ export async function decisionSearch(params: unknown, local: (input: Record<stri
   const outcome = await decisionBudget.coalesce(baseKey, async () => {
     const rememberedText = decisionBudget.get(baseKey + ":text") as DecisionResult | undefined;
     if (!rememberedText && !decisionBudget.allow()) return { status: "skipped", reason: "budget_exhausted", elapsedMs: 0 } satisfies DecisionOutcome;
+    const { timeoutMs, imageReserveMs } = decisionTiming(status.route, status.model);
     const started = performance.now();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const deadline = controller.signal;
+    const remaining = () => timeoutMs - (performance.now() - started);
+    const timedOut = () => ({ status: "abstained", reason: "timeout", elapsedMs: Math.round(performance.now() - started) }) satisfies DecisionOutcome;
     try {
       const localIds = new Map<string, string>();
       const compact = [...unique.values()].map((candidate, index) => {
@@ -148,25 +152,27 @@ export async function decisionSearch(params: unknown, local: (input: Record<stri
           (jevVisual ? " bounds1000 coordinates are fractions of the viewport scaled to 1000." : ""), candidates: compact };
       if (!rememberedText) decisionBudget.called();
       const first = rememberedText ?? await decide(request, deadline);
+      if (deadline.aborted || remaining() <= 0) return timedOut();
       const textUncertain = first.status === "abstained" && first.reason === "insufficient_confidence";
       if (!rememberedText && textUncertain) decisionBudget.store(baseKey + ":text", first);
       // An image is a second opinion only for a valid but unsure text answer.
       // Authentication, transport, deadline and credit failures never escalate.
       const imageEligible = status.provider === "openai-decisions" && visual || jevVisual;
       const fallback = imageEligible && textUncertain &&
-        performance.now() - started < 1150 && (imageRequestAvailable() || decisionBudget.get(baseKey + ":visual") === true);
+        remaining() > imageReserveMs && (imageRequestAvailable() || decisionBudget.get(baseKey + ":visual") === true);
       const image = fallback ? await captureBeforeDeadline(capture!, deadline) : undefined;
+      if (deadline.aborted || remaining() <= 0) return timedOut();
       const parsedImage = image && (await import("./provider.js")).decisionImageSchema.safeParse(image);
       const sharedImage = parsedImage && parsedImage.success ? parsedImage.data : undefined;
       const key = sharedImage ? decisionFingerprint(input.query, state + ":" + sharedImage, [...unique.values()]) : baseKey;
       const existing = decisionBudget.get(key) as DecisionOutcome | undefined;
       if (existing) return existing;
-      if (deadline.aborted || performance.now() - started >= 1500) return { status: "abstained", reason: "timeout", elapsedMs: Math.round(performance.now() - started) } satisfies DecisionOutcome;
       const current = providerStatus();
       if (current.provider !== status.provider || current.route !== status.route || current.shareImages !== status.shareImages || !current.ready) return { status: "abstained", reason: "settings_changed", elapsedMs: Math.round(performance.now() - started) } satisfies DecisionOutcome;
       const second = sharedImage && imageRequestAvailable() && decisionBudget.allow();
       if (second) decisionBudget.called();
       const result = second ? await decide({ ...request, image: sharedImage }, deadline) : first;
+      if (deadline.aborted || remaining() <= 0) return timedOut();
       const reason = imageEligible && !second && textUncertain && !imageRequestAvailable() ? "image_budget_exhausted" : result.reason ?? null;
       const candidateId = result.candidateId ? localIds.get(result.candidateId) ?? null : null;
       const ranking = result.ranking?.flatMap(id => {
