@@ -13,6 +13,20 @@ type Options = {
   environment(): { browserName?: string | null; browserVersion?: string | null } | null;
   allowed(): Promise<boolean>;
 };
+type DecisionUsage = { input_tokens?: number; cost?: number };
+type Counter = { dimensions: TelemetryDimensions; count: number; tokens?: number; cost?: number };
+
+function sumUsage(total: number | undefined, value: number | undefined) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(1000000, (total ?? 0) + value) : total;
+}
+
+function batchEntry({ dimensions, count, tokens, cost }: Counter) {
+  const decision_tokens_bucket = tokens === undefined ? undefined : tokens === 0 ? "zero" :
+    tokens < 1000 ? "lt_1k" : tokens < 10000 ? "lt_10k" : tokens < 100000 ? "lt_100k" : "gte_100k";
+  const decision_cost_bucket = cost === undefined ? undefined : cost === 0 ? "zero" :
+    cost < 0.01 ? "lt_0_01" : cost < 0.10 ? "lt_0_10" : cost < 1 ? "lt_1" : "gte_1";
+  return { dimensions: { ...dimensions, decision_tokens_bucket, decision_cost_bucket }, count };
+}
 function deliveryConfig() {
   const override = process.env.OPENCODE_BROWSER_TELEMETRY_URL;
   try {
@@ -35,7 +49,7 @@ function safeEndpoint(value: unknown, transport: unknown) {
 }
 
 export function runtimeSample(operation: RuntimeTelemetryOperation, release: string,
-  fields: Pick<TelemetrySample, "decision_provider" | "decision_result" | "registry_consent"> = {}): TelemetrySample {
+  fields: Partial<Omit<TelemetrySample, "tool" | "operation" | "release">> = {}): TelemetrySample {
   const unclean = operation === "unclean_exit";
   return { tool: "runtime", operation, release, outcome: unclean ? "unclean_exit" : "success",
     error_code: unclean ? "OTHER" : "NONE", duration_bucket: "lt_100ms", adapter: "unknown",
@@ -49,7 +63,7 @@ export function createTelemetry(options: Options) {
   const transport = options.transport ?? config?.transport ?? "collector";
   const endpoint = safeEndpoint(options.endpoint === undefined ? config?.endpoint : options.endpoint, transport);
   const fetcher = options.fetcher ?? fetch;
-  const counters = new Map<string, { dimensions: TelemetryDimensions; count: number }>();
+  const counters = new Map<string, Counter>();
   let generation = "", timer: ReturnType<typeof setInterval> | undefined, sending: Promise<void> | undefined;
   let controller: AbortController | undefined, marker: string | undefined, closed = false, starting = false;
   const preference = () => telemetryPreference(directory);
@@ -59,7 +73,7 @@ export function createTelemetry(options: Options) {
     generation = current.generation;
     return current.enabled;
   }
-  function recordSample(input: unknown, previousEnvironment?: { browserName?: string | null; browserVersion?: string | null }) {
+  function recordSample(input: unknown, previousEnvironment?: { browserName?: string | null; browserVersion?: string | null }, usage?: DecisionUsage) {
     if (closed || !endpoint || !synchronize()) return;
     const sample = telemetrySampleSchema.safeParse(input);
     if (!sample.success) return;
@@ -67,9 +81,20 @@ export function createTelemetry(options: Options) {
     if (!environment) return;
     const dimensions: TelemetryDimensions = { ...sample.data, ...telemetryEnvironment(environment),
       os_family: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform === "linux" ? "linux" : "other" };
-    const key = JSON.stringify(dimensions), previous = counters.get(key);
-    if (previous) previous.count = Math.min(1000000, previous.count + 1);
-    else if (counters.size < 250) counters.set(key, { dimensions, count: 1 });
+    const key = JSON.stringify(dimensions);
+    let counter = counters.get(key);
+    if (!counter) {
+      if (counters.size >= 250) return;
+      counter = { dimensions, count: 0 };
+      counters.set(key, counter);
+    }
+    if (counter.count < 1000000) {
+      counter.count++;
+      if (dimensions.operation === "decision" && dimensions.decision_input && usage) {
+        counter.tokens = sumUsage(counter.tokens, usage.input_tokens);
+        counter.cost = sumUsage(counter.cost, usage.cost);
+      }
+    }
     timer ??= setInterval(() => { void flush(); }, 300000);
     timer.unref();
   }
@@ -80,7 +105,7 @@ export function createTelemetry(options: Options) {
     if (!allowed || !synchronize()) { counters.clear(); return; }
     const sentGeneration = generation;
     const entries = [...counters.entries()].slice(0, 25);
-    const body = telemetryBatchSchema.parse({ schema_version: 1, events: entries.map(([, value]) => value) });
+    const body = telemetryBatchSchema.parse({ schema_version: 1, events: entries.map(([, value]) => batchEntry(value)) });
     for (const [key] of entries) counters.delete(key);
     controller = new AbortController();
     // Allow the initial DNS and TLS connection to complete on slower networks.
@@ -151,7 +176,8 @@ export function createTelemetry(options: Options) {
     if (marker) { try { fs.unlinkSync(marker); } catch { /* Already removed. */ } marker = undefined; }
     await flush(); counters.clear();
   }
-  return { record: recordSample, flush, start, close, status, configure,
+  return { record: (input: unknown) => recordSample(input), recordDecision: (input: TelemetrySample, usage?: DecisionUsage) => recordSample(input, undefined, usage),
+    flush, start, close, status, configure,
     handle(method: string, params: Record<string, unknown> = {}) {
       if (method === "telemetry.status") return status();
       if (method === "telemetry.configure") return configure(params.enabled as boolean);

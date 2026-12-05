@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { record } from "../shared/values.ts";
-import { telemetryError,telemetryOperation,type ApprovalState,type DispatchState,type TelemetrySample,type TelemetryStage } from "../shared/telemetry-schema.ts";
+import { telemetryDuration,telemetryError,telemetryObservationMode,telemetryOperation,telemetrySize,type ApprovalState,type DispatchState,type TelemetrySample,type TelemetryStage } from "../shared/telemetry-schema.ts";
 import { PLUGIN_VERSION } from "./versions.ts";
 
 export interface CallMeasurement {
@@ -14,12 +14,19 @@ interface MeasurementScope extends CallMeasurement {
   retries: number;
   failedAt?: TelemetryStage;
   failureCode?: TelemetrySample["error_code"];
-  catalogUsage?: TelemetrySample["catalog_usage"];
+  catalogUsage: NonNullable<TelemetrySample["catalog_usage"]>[];
+  postObservation?: TelemetrySample["post_observation_mode"];
+  memorySteps?: TelemetrySample["memory_steps_bucket"];
 }
 const attempts = new AsyncLocalStorage<MeasurementScope>();
 export function noteCatalogUsage(usage: NonNullable<TelemetrySample["catalog_usage"]>) {
-  const scope = attempts.getStore();
-  if (scope && scope.catalogUsage !== "read") scope.catalogUsage = usage;
+  attempts.getStore()?.catalogUsage.push(usage);
+}
+export function notePostObservation(mode: unknown) {
+  const scope = attempts.getStore(); if (scope) scope.postObservation = telemetryObservationMode(mode);
+}
+export function noteMemoryReuse(steps: number) {
+  const scope = attempts.getStore(); if (scope) scope.memorySteps = telemetrySize(steps);
 }
 export function noteTelemetryRetry() { const scope = attempts.getStore(); if (scope) scope.retries = Math.min(20, scope.retries + 1); }
 export function noteTelemetryDispatch(state: NonNullable<CallMeasurement["dispatch"]>) {
@@ -59,24 +66,26 @@ function sample(tool: TelemetrySample["tool"], input: unknown, context: unknown,
   const adapter = agent === "mcp" ? "mcp" : agent === "opencode" || agent === "opencode-v2" ? "opencode" : agent === "cli" ? "cli" : agent === undefined || agent === "sdk" ? "sdk" : "unknown";
   const recovery = record(detail.recovery ?? record(value.recovery));
   const memory = record(value.memory);
-  const elapsed = measurement.elapsedMs;
+  const observationMode = tool === "browser_observe" ? telemetryObservationMode(record(input).mode) : undefined;
   if (status === "approval_declined" || code === "UPLOAD_USER_DECLINED") measurement.approval = "declined";
   return {
     tool, operation: telemetryOperation(record(input).mode ?? record(input).action ?? tool.replace(/^(browser_|memory_)/, "")),
     outcome, error_code: code, adapter, release: /^\d+\.\d+\.\d+$/.test(PLUGIN_VERSION) ? PLUGIN_VERSION : "0.0.0",
-    duration_bucket: elapsed < 100 ? "lt_100ms" : elapsed < 500 ? "lt_500ms" : elapsed < 2000 ? "lt_2s" : elapsed < 10000 ? "lt_10s" : elapsed < 30000 ? "lt_30s" : "gte_30s",
+    duration_bucket: telemetryDuration(measurement.elapsedMs),
     recovery: recovery.ok === true ? "recovered" : recovery.ok === false ? "failed" : Object.keys(recovery).length ? "attempted" : "none",
     replay: memory.used === true ? "used" : memory.fallback === true ? "fallback" : "none",
     retry_count: measurement.retries,
     ...(failed && stage ? { failure_stage: stage } : {}),
-    ...(measurement.catalogUsage ? { catalog_usage: measurement.catalogUsage } : {}),
+    ...(observationMode ? { observation_mode: observationMode } : {}),
+    ...(measurement.postObservation ? { post_observation_mode: measurement.postObservation } : {}),
+    ...(measurement.memorySteps ? { memory_steps_bucket: measurement.memorySteps } : {}),
   };
 }
 
 /** Pass only a bounded summary to the host; diagnostics must never affect tool behavior. */
 export async function measureTool<T>(runtime: TelemetryReporter, tool: TelemetrySample["tool"], input: unknown, context: unknown, execute: () => T | Promise<T>): Promise<T> {
   const started = performance.now();
-  const scope: MeasurementScope = { at: Date.now(), elapsedMs: 0, retries: 0, stagesMs: {}, ...(tool === "browser_run" ? { dispatch: "not_started" } : {}) };
+  const scope: MeasurementScope = { at: Date.now(), elapsedMs: 0, retries: 0, stagesMs: {}, catalogUsage: [], ...(tool === "browser_run" ? { dispatch: "not_started" } : {}) };
   let profileId: string | null | undefined;
   try { profileId = runtime.telemetryProfile?.(input, context); } catch { /* Never affect execution. */ }
   let result: unknown;
@@ -84,6 +93,14 @@ export async function measureTool<T>(runtime: TelemetryReporter, tool: Telemetry
   catch (error) { result = { ok: false, error: { code: record(error).code } }; throw error; }
   finally {
     scope.elapsedMs = performance.now() - started;
-    try { runtime.telemetry?.(sample(tool, input, context, result, scope), result, input, context, profileId, scope); } catch { /* Best effort only. */ }
+    try {
+      const terminal = sample(tool, input, context, result, scope);
+      runtime.telemetry?.(terminal, result, input, context, profileId, scope);
+      for (const usage of scope.catalogUsage) runtime.telemetry?.({
+        tool: "runtime", operation: "catalog", release: terminal.release, adapter: terminal.adapter,
+        outcome: "success", error_code: "NONE", duration_bucket: "lt_100ms", recovery: "none", replay: "none",
+        retry_count: 0, catalog_usage: usage,
+      }, result, input, context, profileId);
+    } catch { /* Best effort only. */ }
   }
 }

@@ -12,7 +12,7 @@ import { READ_ACTIONS,clamp,completedStepCount,isStaleTargetError,memoryMatchSch
 import { RuntimeInteraction } from "./runtime-interaction.ts";
 import type { RuntimeSession } from "./runtime-types.ts";
 import { PAGE_PROTECTION_WARNING,TRANSITION_ACTIONS,classifyTabTransition,type TabSnapshot } from "./tab-transition.ts";
-import { measureTelemetryStage,noteTelemetryDispatch,noteTelemetryRetry } from "./telemetry.ts";
+import { measureTelemetryStage,noteMemoryReuse,noteTelemetryDispatch,noteTelemetryRetry } from "./telemetry.ts";
 
 // Recalled recipes still need live targets and approvals before they can execute.
 type ReplayCandidate = { deterministic?: boolean; failed_count?: number; decisionConfidence?: number; similarity?: number };
@@ -278,12 +278,14 @@ export class RuntimeMemory extends RuntimeInteraction {
     await this.requestHost("memory.finalizeChain", { chainId: replayChainId, success: allOk, supersedes: allOk ? rememberedChainId : null }, session).catch(() => {});
     if (!allOk) {
       const stepsReused = completedStepCount(results);
+      noteMemoryReuse(stepsReused);
       await this.requestHost("memory.usageEvent", { eventType: "replay_failed", chainId: rememberedChainId, success: false, stepsReused, reason: "stale_step" }, session).catch(() => {});
       if (stopped || completedMutation || uncertainMutation) {
         return { used: true, stepsReused, results, failed: true };
       }
       return { fallback: true, supersedes: rememberedChainId };
     }
+    noteMemoryReuse(results.length);
     await this.requestHost("memory.usageEvent", { eventType: "replay_succeeded", chainId: rememberedChainId, success: true, stepsReused: results.length }, session).catch(() => {});
     return { used: true, stepsReused: results.length, results };
   }

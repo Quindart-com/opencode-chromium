@@ -7,11 +7,12 @@ import path from "node:path";
 import { createTelemetry } from "../../native-host/src/telemetry/index.ts";
 import { setTelemetryPreference,telemetryPreference } from "../../src/telemetry/settings.ts";
 import { createTelemetryCollector } from "../../src/telemetry/collector.ts";
-import { measureTelemetryStage,measureTool,noteCatalogUsage,noteTelemetryDispatch,noteTelemetryRetry } from "../../src/core/telemetry.ts";
+import { measureTelemetryStage,measureTool,noteCatalogUsage,noteMemoryReuse,notePostObservation,noteTelemetryDispatch,noteTelemetryRetry } from "../../src/core/telemetry.ts";
 import { createLocalDiagnostics,summarizeLocalDiagnostics } from "../../src/telemetry/local.ts";
-import type { TelemetrySample } from "../../src/shared/telemetry-schema.ts";
+import { telemetryBatchSchema,telemetrySampleSchema,type TelemetrySample } from "../../src/shared/telemetry-schema.ts";
 import { telemetryPermission } from "../../extension-src/telemetry-permission.ts";
 import { zarazPayload } from "../../native-host/src/telemetry/zaraz.ts";
+import { decisionSample,embeddingObservation,embeddingObservationSchema } from "../../native-host/src/telemetry/usage.ts";
 
 const roots: string[] = [], clients: ReturnType<typeof createTelemetry>[] = [];
 function directory() { const value = fs.mkdtempSync(path.join(os.tmpdir(), "diagnostics-test-")); roots.push(value); return value; }
@@ -106,13 +107,52 @@ test("tool telemetry counts real retries, preserves results and excludes all inp
   await expect(measureTool(reporter, "browser_observe", { mode: "inspect" }, {}, () => { throw error; })).rejects.toBe(error);
   expect(reports[1]?.outcome).toBe("failure");
   await measureTool(reporter, "browser_observe", { mode: "read", query: "private query" }, {}, () => {
+    noteCatalogUsage("resolve_miss");
+    noteCatalogUsage("resolve_hit");
     noteCatalogUsage("read");
     return { ok: true };
   });
-  expect(reports[2]?.catalog_usage).toBe("read");
-  expect(JSON.stringify(reports[2])).not.toContain("private query");
+  expect(reports[2]?.observation_mode).toBe("read");
+  expect(reports.slice(3).map(value => value.catalog_usage)).toEqual(["resolve_miss", "resolve_hit", "read"]);
+  expect(JSON.stringify(reports.slice(2))).not.toContain("private query");
+  await measureTool(reporter, "browser_run", {}, {}, () => { notePostObservation("search"); noteMemoryReuse(12); return { ok: true }; });
+  expect(reports.at(-1)).toMatchObject({ post_observation_mode: "search", memory_steps_bucket: "6_16" });
   const unchanged = { ok: true };
   expect(await measureTool({ telemetry() { throw new Error("diagnostic failed"); } }, "browser_session", {}, {}, () => unchanged)).toBe(unchanged);
+});
+
+test("decision totals are bucketed after aggregation and never enter the sample schema", async () => {
+  const payloads: unknown[] = [];
+  const fetcher = (async (_url, init) => {
+    payloads.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  const value = client({ fetcher });
+  const decision = decisionSample("0.0.97", { provider: "openai-decisions", route: "openrouter", status: "selected", input: "text", elapsedMs: 1000 });
+  value.recordDecision(decision, { input_tokens: 600, cost: 0.006 });
+  value.recordDecision(decision, { input_tokens: 600, cost: 0.006 });
+  value.recordDecision({ ...decision, decision_input: "image" });
+  value.record({ ...decision, input_tokens: 600, cost: 0.006 });
+  value.record({ ...decision, decision_cost_bucket: "lt_1" });
+  await value.flush();
+  const { events } = telemetryBatchSchema.parse(payloads[0]);
+  expect(events).toHaveLength(2);
+  expect(events[0]).toMatchObject({ count: 2, dimensions: { decision_provider: "luna", decision_route: "luna_openrouter",
+    decision_result: "selected", decision_input: "text", duration_bucket: "lt_2s", decision_tokens_bucket: "lt_10k", decision_cost_bucket: "lt_0_10" } });
+  expect(events[1]!.dimensions.decision_cost_bucket).toBeUndefined();
+  expect(JSON.stringify(payloads)).not.toMatch(/input_tokens|0\.006|1200/);
+  value.recordDecision(decision, { input_tokens: 0, cost: 0 });
+  await value.flush();
+  expect(telemetryBatchSchema.parse(payloads[1]).events[0]!.dimensions).toMatchObject({ decision_tokens_bucket: "zero", decision_cost_bucket: "zero" });
+});
+
+test("embedding observation exposes a fixed family, coarse size and a bounded failure code", () => {
+  const observation = embeddingObservation("custom/private-model", "memory", 510, 16, "inference_failed");
+  expect(observation).toEqual({ embedding_model: "other", embedding_source: "memory", duration_bucket: "lt_2s", embedding_size_bucket: "6_16", embedding_error: "inference_failed" });
+  expect(embeddingObservationSchema.safeParse({ ...observation, query: "private content" }).success).toBe(false);
+  expect(telemetrySampleSchema.safeParse({ ...sample, embedding_model: "custom/private-model" }).success).toBe(false);
+  expect(telemetrySampleSchema.safeParse({ ...sample, memory_enabled: true }).success).toBe(false);
+  expect(telemetrySampleSchema.safeParse({ ...sample, observation_mode: "private URL" }).success).toBe(false);
 });
 
 test("one local terminal sample retains profile and post-action errors without storing payloads", async () => {

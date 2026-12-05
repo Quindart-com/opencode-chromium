@@ -4,7 +4,7 @@ import { DEFAULT_MODEL_ID } from "./semantic-models.ts";
 import { pageUnitSchema,type BaseRanking,type Extractor,type NormalizedUnit,type PageUnit,type RankedItem,type RankingOptions,type RankInput,type Reranker,type SemanticModel } from "./semantic-types.ts";
 export { SEMANTIC_MODELS } from "./semantic-models.ts";
 
-import { documentEmbeddingCache,embeddingPipelines,loadEmbedding,loadReranker,loadState,lruGet,lruSet,normalizeSearchStrategy,prepareSemanticModelLocal,queryEmbeddingCache,scheduleDeepUnload } from "./semantic-runtime.ts";
+import { documentEmbeddingCache,embeddingPipelines,loadEmbedding,loadReranker,loadState,lruGet,lruSet,measureEmbedding,normalizeSearchStrategy,prepareSemanticModelLocal,queryEmbeddingCache,scheduleDeepUnload } from "./semantic-runtime.ts";
 import { DEFAULT_EMBEDDING_CANDIDATES,DEFAULT_MAX_RESULTS,DEFAULT_MAX_UNITS,DEFAULT_RERANK_CANDIDATES,DISABLE_MODEL_ENV,embeddingProfileFor,getSemanticSettings,modelById,semanticModelFor,truncateAndRenormalize } from "./semantic-settings.ts";
 export function compactString(value: unknown, max: number = 500) {
   if (value === undefined || value === null) return "";
@@ -114,17 +114,19 @@ export function modelDocument(model: SemanticModel, text: string) {
   return text;
 }
 
-export async function embedTexts(extractor: Extractor, texts: string | string[], model: SemanticModel) {
+export async function embedTexts(extractor: Extractor, texts: string | string[], model: SemanticModel, source: "search" | "memory" = "search") {
   const list = Array.isArray(texts) ? texts : [texts];
-  if (model.embedding.adapter === "embeddinggemma") {
-    // The dedicated loader returns sentence_embedding directly; Matryoshka
-    // truncation must then be followed by re-normalization.
-    const tensor = await extractor(list);
-    const rows = rowsFromTensor(tensor, list.length);
-    return rows.map((row) => truncateAndRenormalize(row, model.embedding.dimensions));
-  }
-  const tensor = await extractor(list, { pooling: model.embedding.pooling, normalize: true });
-  return rowsFromTensor(tensor, list.length);
+  return measureEmbedding(model, source, list.length, async () => {
+    if (model.embedding.adapter === "embeddinggemma") {
+      // The dedicated loader returns sentence_embedding directly; Matryoshka
+      // truncation must then be followed by re-normalization.
+      const tensor = await extractor(list);
+      const rows = rowsFromTensor(tensor, list.length);
+      return rows.map((row) => truncateAndRenormalize(row, model.embedding.dimensions));
+    }
+    const tensor = await extractor(list, { pooling: model.embedding.pooling, normalize: true });
+    return rowsFromTensor(tensor, list.length);
+  });
 }
 
 export function embeddingCandidateIndexes(units: NormalizedUnit[], lexical: number[], input: RankInput = {}) {

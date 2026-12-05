@@ -239,8 +239,12 @@ export function createSiteOperations(
         if (handle && (!hit || hit.kind !== current.kind || hit.scope !== scope || hit.until <= Date.now())) throw Error("SITE_HANDLE_MISMATCH");
         if (current.kind === "catalog") {
           const operations = hit?.kind === "catalog" ? [hit.operation] : await catalog.resolve(current, task!);
-          if (operations.length !== 1) throw Error("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
+          if (operations.length !== 1) {
+            noteCatalogUsage("resolve_miss");
+            throw Error("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
+          }
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+          if (!hit) noteCatalogUsage("resolve_hit");
           const data = await catalog.read(current, operations[0]!);
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
           noteCatalogUsage("read");

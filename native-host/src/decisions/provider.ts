@@ -97,7 +97,7 @@ export class JevProvider implements DecisionProvider {
   constructor(private readonly key: string, private readonly fetcher: typeof fetch = fetch,
     private readonly model = decisionChoices.find(choice => choice.route === "typesafe")!.model, private readonly timeoutMs = DEFAULT_DECISION_TIMEOUT_MS,
     private readonly route: "typesafe" | "openrouter" | "openai" = "typesafe", private readonly canSend: () => boolean = () => true, private readonly explicitImageModel = false) {}
-  async decide(input: DecisionRequest, signal?: AbortSignal): Promise<DecisionResult> {
+  async decide(input: DecisionRequest, signal?: AbortSignal, onSend?: () => void): Promise<DecisionResult> {
     const started = performance.now();
     const operation = Effect.tryPromise({
       try: async (effectSignal) => {
@@ -123,6 +123,7 @@ export class JevProvider implements DecisionProvider {
         };
         if (!this.canSend()) throw new DecisionFailure({ code: "settings_changed" });
         if (effectSignal.aborted || signal?.aborted) throw new DecisionFailure({ code: "cancelled" });
+        onSend?.();
         const response = await this.fetcher(decisionServices[this.route].endpoint, {
           method: "POST", signal: effectSignal, headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json", ...(assetId ? { "TypeSafe-Danger-Zone-Images": "true" } : {}) },
           body: JSON.stringify(body),

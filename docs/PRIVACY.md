@@ -97,8 +97,12 @@ no analytics. Help and release-note links open GitHub only when you select them.
   tool outcomes, allowlisted error codes, coarse timing, retry/recovery and memory reuse
   categories, release, browser family/version and OS family through Cloudflare to
   Google Analytics 4. Counters also cover host starts, possible unclean exits,
-  extension installs and updates, decision provider/outcome, changes to site-registry
-  consent, and whether a shared catalog resolved or served a read.
+  extension installs and updates, tool and observation-mode usage, local embedding
+  enablement and allowlisted model families, inference batch-size and latency ranges,
+  and coarse failure codes. They include decision model family and route, text or
+  image mode, outcome and latency, and ranges for batch totals of provider-reported
+  input tokens and cost when present. They include Action Memory enablement and
+  replay-size ranges, site-registry consent state, and catalog hits, misses and reads.
   Disable this in **Settings → Anonymous diagnostics** at any time. This applies to
   existing installations as well as new ones. Firefox also respects its optional
   technical-data permission. No browsing content, URLs/domains, profile identifiers,
@@ -111,7 +115,7 @@ no analytics. Help and release-note links open GitHub only when you select them.
   store them in diagnostics. Cloudflare can derive country and first-level region from
   the connection for analytics. The direct collector forwards those codes and excludes
   the source IP, city, coordinates and raw browser user-agent string. Diagnostics are used
-  only to measure and improve reliability.
+  to measure use and improve the product and its reliability.
   See [diagnostics](telemetry.md) for the fields, exclusions, environment opt-out and
   delivery limits.
 - **No extension account.** Provider accounts and their data-handling

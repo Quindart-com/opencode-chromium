@@ -20,9 +20,19 @@ The native host batches counters in memory, normally once every five minutes and
 | `recovery`, `replay` | Bounded recovery / action-memory outcome categories |
 | `release` | The plugin or host version. Install and update events use the extension version. |
 | `browser_family`, `browser_major`, `browser_version`, `os_family` | Browser family, major version and version exposed by the browser, plus OS family. Some browsers expose only a reduced version. |
-| `decision_provider`, `decision_result` | Jev, Luna or none, with selected, abstained, timeout, unavailable, cache or skipped |
-| `registry_consent` | Changes to shared reads or task-pattern contribution, recorded as enabled or disabled |
-| `catalog_usage` | Catalog resolve hit, resolve miss or successful verified catalog read |
+| `observation_mode`, `post_observation_mode` | Allowlisted modes of explicit observations and post-run observations |
+| `decision_provider`, `decision_route` | Provider family (`jev`, `luna`, `none`) and route (`jev`, `luna_openai`, `luna_openrouter`, `none`) |
+| `decision_result`, `decision_input` | Selected, abstained, timeout, failed, cancelled, unavailable, cache or skipped. Provider requests are labeled text or image and timed in the standard latency buckets. |
+| `decision_tokens_bucket`, `decision_cost_bucket` | Provider-reported input tokens and cost, summed in memory for each queued counter before bucketing. Absent when the provider reported no value. |
+| `embedding_enabled`, `embedding_source`, `embedding_model` | Effective embedding enablement for page search or memory, with a fixed model list and `other` for custom models |
+| `embedding_size_bucket`, `embedding_error` | Embedding inputs per inference batch in coarse size ranges, with `load_failed` and `inference_failed` as the only reported error codes. Inference and load failures use the standard latency buckets. |
+| `memory_enabled`, `memory_steps_bucket` | Action Memory enablement and the range of reused steps in a replay attempt |
+| `registry_consent` | Effective state of shared reads and task-pattern contribution at profile registration, diagnostics re-enable or preference changes |
+| `catalog_usage` | A catalog resolution hit, resolution miss or successful verified read. A tool may perform more than one catalog operation. |
+
+The embedding allowlist is `snowflake-arctic-embed-xs`, `snowflake-arctic-embed-m`, `embeddinggemma-300m`, and `qwen3-0.6b-retrieval`. Size buckets are `zero`, `one`, `2_5`, `6_16`, and `gte_17`. Memory replay steps and embedding input sizes use the same ranges. Cached vectors do not count as inference. Enablement snapshots count observations of settings, which can occur multiple times for one installation.
+
+Decision input-token ranges are `zero`, `lt_1k`, `lt_10k`, `lt_100k`, and `gte_100k`. Provider-reported cost ranges in USD are `zero`, `lt_0_01`, `lt_0_10`, `lt_1`, and `gte_1`. Nonzero ranges start at the previous upper bound. Exact token totals and spend stay in memory for diagnostics, and only ranges are sent. The feature counts include decision requests made during browsing and exclude connection tests.
 
 No browsed URLs or domains, page text, page titles, screenshots, DOM, clipboard contents, form values, selectors, search queries, credentials, profile names or IDs, session IDs, account IDs, paths, raw error messages, stacks, or tool arguments are included. Records use a strict allowlist schema in the native host. Unknown fields are rejected rather than forwarded. There is no session replay, autocapture, persistent analytics ID, fingerprint, or background browsing monitor.
 
@@ -54,6 +64,26 @@ Uploads have a four-second timeout, no redirects, no cookies and no retry backlo
 - Break down by release, browser family/major, tool and operation.
 - Rank error codes by occurrences and compare latency buckets across releases.
 - Sum occurrences for replay and recovery categories. Multiply retry_count by occurrences before summing retries. Report unclean exits separately from tool outcomes.
+- For embedding usage, sum occurrences for `operation=embedding` with `embedding_size_bucket` present. Include load failures when comparing reliability and group by `embedding_source` and `embedding_model`.
+- For decision call counts, sum occurrences for `operation=decision` with `decision_input` present, grouped by `decision_route` and `decision_result`. Chart the distribution of token and cost buckets by route. A bucket describes all matching requests in that counter within the outgoing batch.
+- For adoption, sum occurrences by `tool`, `observation_mode` and `post_observation_mode`. Use `memory_enabled` and `embedding_enabled` to compare settings snapshots, `memory_steps_bucket` for replay, and `catalog_usage` for catalog hit and miss counts.
+
+### GA4 custom definitions
+
+Create event-scoped custom dimensions with these exact event parameter names. Reuse any already registered definitions.
+
+| Report | Event parameters |
+| --- | --- |
+| Tool and runtime outcomes | `tool`, `operation`, `outcome`, `error_code`, `failure_stage`, `duration_bucket`, `adapter`, `release`, `recovery`, `replay` |
+| Device breakdown | `browser_family`, `browser_major`, `browser_version`, `os_family` |
+| Zaraz geography, when mapped | `edge_country`, `edge_region` |
+| Observation adoption | `observation_mode`, `post_observation_mode` |
+| Decision assistance | `decision_provider`, `decision_route`, `decision_result`, `decision_input`, `decision_tokens_bucket`, `decision_cost_bucket` |
+| Local embeddings | `embedding_enabled`, `embedding_source`, `embedding_model`, `embedding_size_bucket`, `embedding_error` |
+| Action Memory | `memory_enabled`, `memory_steps_bucket` |
+| Site registry | `registry_consent`, `catalog_usage` |
+
+Register `occurrences` and `retry_count` as event-scoped custom metrics with the **Standard** unit. `occurrences` is the frequency to sum. `retry_count` is the per-occurrence retry count and needs occurrence weighting for totals. Decision token and cost ranges are dimensions. [GA4 custom definitions](https://support.google.com/analytics/answer/14240153) · [GA4 custom metrics](https://support.google.com/analytics/answer/14239619)
 
 ### Local diagnostics summary
 

@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 export const telemetryToolSchema = z.enum(["browser_run", "browser_observe", "browser_session", "browser_finalize", "memory_status", "memory_query", "memory_search", "runtime"]);
-const runtimeOperationSchema = z.enum(["host_start", "unclean_exit", "extension_install", "extension_update", "decision", "registry_consent"]);
-const operationSchema = z.enum(["run", "observe", "session", "finalize", "status", "query", "search", "read", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic", "open", "new-tab", "claim-tab", "release-tab", "name", "configure", "unknown", ...runtimeOperationSchema.options]);
+const runtimeOperationSchema = z.enum(["host_start", "unclean_exit", "extension_install", "extension_update", "decision", "registry_consent", "catalog", "embedding", "embedding_state", "memory_state"]);
+const observationModeSchema = z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]);
+const operationSchema = z.enum(["run", "observe", "session", "finalize", "status", "query", ...observationModeSchema.options, "open", "new-tab", "claim-tab", "release-tab", "name", "configure", "unknown", ...runtimeOperationSchema.options]);
 const errorSchema = z.enum(["NONE", "OTHER", "TIMEOUT", "SETTLE_TIMEOUT", "TAB_UNHEALTHY", "STALE_OBSERVATION", "INVALID_REQUEST", "BROWSER_OPERATION_FAILED", "NO_BROWSER_PROFILE", "PROFILE_SELECTION_REQUIRED", "PROFILE_NOT_FOUND", "PROFILE_DISCONNECTED", "TARGET_NOT_FOUND", "TARGET_OBSTRUCTED", "AMBIGUOUS_TARGET", "STALE_TARGET", "ELEMENT_NOT_INTERACTABLE", "NODE_NOT_FOUND", "TAB_NOT_FOUND", "TAB_NOT_CONTROLLED", "TAB_ALREADY_OWNED", "BROWSER_HOST_UNRESPONSIVE", "BROWSER_HOST_ACCESS_DENIED", "NATIVE_HOST_DISCONNECTED", "CONNECTION_CLOSED", "VERSION_MISMATCH", "URL_POLICY_DENIED", "FILE_POLICY_DENIED", "UPLOAD_CONFIRMATION_REQUIRED", "UPLOAD_USER_DECLINED", "AUTHORIZATION_REQUIRED", "APPROVAL_REQUIRED", "APPROVAL_TOKEN_INVALID", "CAPABILITY_NOT_FOUND", "GUARDED_TAB", "NOT_SUPPORTED", "RESULT_TOO_LARGE", "RUNTIME_ADMISSION_FAILED"]);
 export const telemetryStageSchema = z.enum(["profile", "action", "settle", "observe", "cleanup", "adapter"]);
 export type TelemetryStage = z.output<typeof telemetryStageSchema>;
@@ -11,6 +12,8 @@ export const approvalStateSchema = z.enum(["requested", "granted", "declined", "
 export type DispatchState = z.output<typeof dispatchStateSchema>;
 export type ApprovalState = z.output<typeof approvalStateSchema>;
 export const telemetryOutcomeSchema = z.enum(["success", "partial", "failure", "timeout", "approval_required", "authorization_required", "unclean_exit"]);
+export const telemetryEmbeddingModelSchema = z.enum(["snowflake-arctic-embed-xs", "snowflake-arctic-embed-m", "embeddinggemma-300m", "qwen3-0.6b-retrieval", "other"]);
+const sizeBucketSchema = z.enum(["zero", "one", "2_5", "6_16", "gte_17"]);
 export const telemetrySampleSchema = z.strictObject({
   tool: telemetryToolSchema,
   operation: operationSchema,
@@ -23,8 +26,19 @@ export const telemetrySampleSchema = z.strictObject({
   replay: z.enum(["none", "used", "fallback"]),
   retry_count: z.number().int().min(0).max(20),
   failure_stage: telemetryStageSchema.optional(),
+  observation_mode: observationModeSchema.optional(),
+  post_observation_mode: observationModeSchema.optional(),
+  memory_steps_bucket: sizeBucketSchema.optional(),
+  memory_enabled: z.enum(["enabled", "disabled"]).optional(),
+  embedding_enabled: z.enum(["enabled", "disabled"]).optional(),
+  embedding_source: z.enum(["search", "memory"]).optional(),
+  embedding_model: telemetryEmbeddingModelSchema.optional(),
+  embedding_size_bucket: sizeBucketSchema.optional(),
+  embedding_error: z.enum(["load_failed", "inference_failed"]).optional(),
   decision_provider: z.enum(["jev", "luna", "none"]).optional(),
-  decision_result: z.enum(["selected", "abstained", "timeout", "skipped", "unavailable", "cache"]).optional(),
+  decision_route: z.enum(["jev", "luna_openai", "luna_openrouter", "none"]).optional(),
+  decision_input: z.enum(["text", "image"]).optional(),
+  decision_result: z.enum(["selected", "abstained", "timeout", "skipped", "unavailable", "cache", "failed", "cancelled"]).optional(),
   registry_consent: z.enum(["reads_enabled", "reads_disabled", "contribution_enabled", "contribution_disabled"]).optional(),
   catalog_usage: z.enum(["resolve_hit", "resolve_miss", "read"]).optional(),
 });
@@ -36,6 +50,8 @@ export const telemetryDimensionsSchema = telemetrySampleSchema.extend({
   browser_major: z.number().int().min(0).max(9999),
   browser_version: browserVersionSchema.optional(),
   os_family: z.enum(["windows", "macos", "linux", "other"]),
+  decision_tokens_bucket: z.enum(["zero", "lt_1k", "lt_10k", "lt_100k", "gte_100k"]).optional(),
+  decision_cost_bucket: z.enum(["zero", "lt_0_01", "lt_0_10", "lt_1", "gte_1"]).optional(),
 });
 export const telemetryBatchSchema = z.strictObject({
   schema_version: z.literal(1),
@@ -52,3 +68,10 @@ export function telemetryEnvironment(environment?: { browserName?: string | null
 }
 export function telemetryOperation(value: unknown): TelemetrySample["operation"] { return operationSchema.safeParse(value).data ?? "unknown"; }
 export function telemetryError(value: unknown): TelemetrySample["error_code"] { return errorSchema.safeParse(value).data ?? "OTHER"; }
+export function telemetryObservationMode(value: unknown) { return observationModeSchema.safeParse(value).data; }
+export function telemetryDuration(ms: number): TelemetrySample["duration_bucket"] {
+  return ms < 100 ? "lt_100ms" : ms < 500 ? "lt_500ms" : ms < 2000 ? "lt_2s" : ms < 10000 ? "lt_10s" : ms < 30000 ? "lt_30s" : "gte_30s";
+}
+export function telemetrySize(value: number): z.output<typeof sizeBucketSchema> {
+  return value <= 0 ? "zero" : value === 1 ? "one" : value <= 5 ? "2_5" : value <= 16 ? "6_16" : "gte_17";
+}

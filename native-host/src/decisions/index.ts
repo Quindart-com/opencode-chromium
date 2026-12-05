@@ -9,8 +9,12 @@ import { decisionUsage,recordDecision,usageProviderId } from "./usage.js";
 
 let cached: { key: string; route: string; provider: JevProvider } | undefined;
 export type DecisionProvider = "jev" | "openai-decisions" | "off";
-export type ReportDecision = (provider: DecisionProvider, status: DecisionResult["status"] | "skipped" | "cache", reason?: string | null) => void;
-export async function decide(request: DecisionRequest, signal?: AbortSignal): Promise<DecisionResult> {
+export type ReportDecision = (value: {
+  provider: DecisionProvider; route: "typesafe" | "openai" | "openrouter";
+  status: DecisionResult["status"] | "skipped" | "cache"; reason?: string | null;
+  elapsedMs?: number; input?: "text" | "image"; usage?: DecisionResult["usage"];
+}) => void;
+export async function decide(request: DecisionRequest, signal?: AbortSignal, report?: ReportDecision): Promise<DecisionResult> {
   const settings = getProviderSettings();
   const key = providerKey(settings);
   if (!providerStatus().ready || !key) return { status: "unavailable", elapsedMs: 0, reason: "provider_not_enabled" };
@@ -30,8 +34,12 @@ export async function decide(request: DecisionRequest, signal?: AbortSignal): Pr
       return current.provider === settings.provider && current.route === settings.route && current.keyEnv === settings.keyEnv &&
         current.shareText && current.shareImages === settings.shareImages && current.textModel === settings.textModel && current.imageModelOverride === settings.imageModelOverride && providerKey(current) === key;
     }, settings.imageModelOverride === model) };
-  const result = await cached.provider.decide(request, signal);
+  let sent = false;
+  const result = await cached.provider.decide(request, signal, () => { sent = true; });
   recordDecision(result, request.purpose, !!request.image, settings);
+  if (sent) report?.({ provider: settings.provider, route: settings.route, status: result.status,
+    reason: signal?.aborted && result.reason === "cancelled" ? "timeout" : result.reason,
+    elapsedMs: result.elapsedMs, input: request.image ? "image" : "text", usage: result.usage });
   return result;
 }
 export async function handleDecisionHostMethod(method: string, params: unknown, report?: ReportDecision) {
@@ -44,8 +52,9 @@ export async function handleDecisionHostMethod(method: string, params: unknown, 
   if (method === "decision.configure") { cached = undefined; return configureProvider(params); }
   if (method === "decision.evaluate") {
     const provider = providerStatus();
-    const result = await decide(params as DecisionRequest);
-    report?.(provider.ready ? provider.provider : "off", result.status, result.reason);
+    let sent = false;
+    const result = await decide(params as DecisionRequest, undefined, sample => { sent = true; report?.(sample); });
+    if (!sent) report?.({ provider: provider.ready ? provider.provider : "off", route: provider.route, status: result.status, reason: result.reason });
     return result;
   }
   return undefined;
