@@ -22,7 +22,7 @@ Compatible patch and minor releases may apply automatically. A major release req
 
 From a shell, run `opencode-chromium updates install`. If it reports `approval_required`, review the release notes and rerun with `--approve-major` to approve the upgrade.
 
-The browser checks npm for compatible releases while connected. **Check and install updates** also refreshes the global CLI, the controller, native host registration and managed client configurations. Setup remembers a global npm prefix or a Bun global install identified through its standard directory or environment overrides.
+The browser checks npm for compatible releases while connected. **Check and install updates** also refreshes the global CLI, the controller, native host registration and managed client configurations. Setup remembers a global npm prefix or a Bun global install identified through its standard directory or environment overrides. A Bun update requires the global prefix to contain its own package manifest and the installed CLI.
 
 On Windows the runtime lives at `%LOCALAPPDATA%/OpenCode/browser`. On macOS and Linux it lives at `~/.config/opencode/browser`. The native host and managed MCP configurations use Node.js 24 or later. Setup prefers the existing managed interpreter or a stable system Node. If the only compatible interpreter is in a cache or temporary directory, setup copies it to the runtime's `node/` directory before writing launchers. If the host cannot start because a previously configured interpreter disappeared, run `opencode-chromium setup --all` with a working Node.js 24 or later to repair the launchers and client configs.
 

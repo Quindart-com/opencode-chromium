@@ -45,6 +45,7 @@ export async function npmMetadata({ cwd = process.cwd(), env = process.env, dir 
 
 type GlobalInstall = { manager: "npm"; prefix: string } | { manager: "bun"; prefix: string; bin: string; executable: string };
 const npmRoot = (prefix: string) => path.join(prefix, ...(windows ? [] : ["lib"]), "node_modules", PRODUCT.packageName);
+const bunRoot = (prefix: string) => path.join(prefix, "node_modules", PRODUCT.packageName);
 const installed = (root: string) => readJsonIfPresent(path.join(root, "package.json"))?.name === PRODUCT.packageName;
 const bunHome = () => process.env.BUN_INSTALL || path.join(os.homedir(), ".bun");
 const bunBinary = () => process.versions.bun ? process.execPath : executable("bun") ??
@@ -52,7 +53,6 @@ const bunBinary = () => process.versions.bun ? process.execPath : executable("bu
 
 export function globalInstall(root?: string): GlobalInstall | undefined {
   const bunPrefix = path.resolve(process.env.BUN_INSTALL_GLOBAL_DIR || path.join(bunHome(), "install", "global"));
-  const bunRoot = (prefix: string) => path.join(prefix, "node_modules", PRODUCT.packageName);
   if (root ? samePath(root, bunRoot(bunPrefix)) : installed(bunRoot(bunPrefix))) {
     const binary = bunBinary();
     let bin = process.env.BUN_INSTALL_BIN || path.join(bunHome(), "bin");
@@ -75,8 +75,14 @@ export function globalInstallCommand(dir: string, specification: string) {
       saved.manager === "bun" && typeof saved.bin === "string" && path.isAbsolute(saved.bin) ? { manager: "bun" as const, prefix: saved.prefix, bin: saved.bin,
         executable: typeof saved.executable === "string" && path.isAbsolute(saved.executable) && isFile(saved.executable) ? saved.executable : bunBinary() } : undefined : undefined;
   const install = target ?? globalInstall();
-  if (install?.manager === "bun") return { executable: install.executable, args: ["add", "--global", "--ignore-scripts", "--exact", specification],
-    env: { ...process.env, BUN_INSTALL_GLOBAL_DIR: install.prefix, BUN_INSTALL_BIN: install.bin } };
+  if (install?.manager === "bun") {
+    const manifest = readJsonIfPresent(path.join(install.prefix, "package.json"));
+    // A prefix without its own manifest can make older Bun releases resolve an ancestor project.
+    if (!installed(bunRoot(install.prefix)) || typeof record(manifest?.dependencies)[PRODUCT.packageName] !== "string")
+      throw Object.assign(new Error("The Bun global prefix no longer contains this installation. Rerun setup from the installed CLI."), { code: "bun_prefix_unavailable" });
+    return { executable: install.executable, cwd: install.prefix, args: ["add", "--global", "--ignore-scripts", "--exact", specification],
+      env: { ...process.env, BUN_INSTALL_GLOBAL_DIR: install.prefix, BUN_INSTALL_BIN: install.bin } };
+  }
   return { executable: npmNode(dir), args: [npmCliFile(dir), "install", "--global", "--ignore-scripts", "--no-audit", "--no-fund",
     ...(install ? ["--prefix", install.prefix] : []), specification], env: process.env };
 }

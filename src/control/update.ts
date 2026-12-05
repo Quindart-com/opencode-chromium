@@ -97,7 +97,7 @@ export async function installRelease(stage: string, version: string, dir?: strin
 export async function installGlobalRelease(version: string, dir: string) {
   if (!releaseVersion(version)) throw new Error("Invalid production release");
   const command = globalInstallCommand(dir, PRODUCT.packageName + "@" + version);
-  await runProcess(command.executable, command.args, { cwd: dir, env: command.env, timeoutMs: 180000 });
+  await runProcess(command.executable, command.args, { cwd: command.cwd ?? dir, env: command.env, timeoutMs: 180000 });
 }
 
 export async function refreshPublishedSetup(dir: string, root: string) {

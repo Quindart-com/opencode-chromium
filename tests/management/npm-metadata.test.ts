@@ -3,8 +3,23 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { npmMetadata } from "../../src/control/npm-client.ts";
+import { globalInstallCommand,npmMetadata } from "../../src/control/npm-client.ts";
 import { publishedVersion } from "../../src/management/manual-update.ts";
+
+test("Bun updates require an existing global manifest and start in the verified prefix", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bun-global-prefix-"));
+  try {
+    const prefix = path.join(root, "Package Prefix"), bin = path.join(root, "Global Bin");
+    const pkg = path.join(prefix, "node_modules", "opencode-chromium");
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, "package.json"), '{"name":"opencode-chromium","version":"3.0.0"}');
+    fs.writeFileSync(path.join(root, "controller.json"), JSON.stringify({ globalInstall: { manager: "bun", prefix, bin, executable: process.execPath } }));
+    expect(() => globalInstallCommand(root, "opencode-chromium@3.0.2")).toThrow("Bun global prefix");
+    fs.writeFileSync(path.join(prefix, "package.json"), '{"dependencies":{"opencode-chromium":"3.0.0"}}');
+    const command = globalInstallCommand(root, "opencode-chromium@3.0.2");
+    expect(command).toMatchObject({ executable: process.execPath, cwd: prefix, env: { BUN_INSTALL_GLOBAL_DIR: prefix, BUN_INSTALL_BIN: bin } });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 test("release lookup tolerates slow registry responses and preserves configured auth without leaking failures", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "npm-metadata-"));
