@@ -94,9 +94,11 @@ no analytics. Help and release-note links open GitHub only when you select them.
   can inspect and delete from the extension popup. Local semantic inference
   happens in the native host. Model downloads contact the model distributor.
 - **Anonymous diagnostics.** Diagnostics are on by default. The native host sends bounded, aggregated
-  tool outcomes, allowlisted error codes, coarse timing, retry/recovery categories,
-  release, browser family/major version and OS family through Quindart's Cloudflare
-  Zaraz endpoint to Google Analytics 4.
+  tool outcomes, allowlisted error codes, coarse timing, retry/recovery and memory reuse
+  categories, release, browser family/version and OS family through Cloudflare to
+  Google Analytics 4. Counters also cover host starts, possible unclean exits,
+  extension installs and updates, decision provider/outcome, changes to site-registry
+  consent, and whether a shared catalog resolved or served a read.
   Disable this in **Settings → Anonymous diagnostics** at any time. This applies to
   existing installations as well as new ones. Firefox also respects its optional
   technical-data permission. No browsing content, URLs/domains, profile identifiers,
@@ -105,7 +107,11 @@ no analytics. Help and release-note links open GitHub only when you select them.
   A local running marker can report a possible crash, forced termination, or shutdown
   as an unclean exit on the next start. Each batch uses a fresh random analytics client
   ID. The Cloudflare zone controls forwarding and consent. Network services receive normal
-  connection metadata. Diagnostics are used only to measure and improve reliability.
+  connection metadata. We exclude IP addresses from the diagnostics payload and do not
+  store them in diagnostics. Cloudflare can derive country and first-level region from
+  the connection for analytics. The direct collector forwards those codes and excludes
+  the source IP, city, coordinates and raw browser user-agent string. Diagnostics are used
+  only to measure and improve reliability.
   See [diagnostics](telemetry.md) for the fields, exclusions, environment opt-out and
   delivery limits.
 - **No extension account.** Provider accounts and their data-handling
