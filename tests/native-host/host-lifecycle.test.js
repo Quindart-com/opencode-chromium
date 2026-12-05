@@ -16,12 +16,23 @@ const test = (name, options, run) => {
   });
 };
 
-function startHost(t) {
+function startHost(t, capture = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "host-version-test-"));
   const host = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "native-host", "src", "runtime.ts");
-  const child = spawn(process.execPath, [host], {
+  const upload = path.join(root, "upload.json");
+  const preload = path.join(root, "fetch.js");
+  if (capture) fs.writeFileSync(preload, `
+    import fs from "node:fs";
+    globalThis.fetch = async (url, init) => {
+      fs.writeFileSync(${JSON.stringify(upload)}, JSON.stringify({ url, body: JSON.parse(init.body) }));
+      return new Response(null, { status: 204 });
+    };
+  `);
+  const child = spawn(process.execPath, capture ? ["--preload", preload, host] : [host], {
     stdio: ["pipe", "pipe", "ignore"],
-    env: { ...process.env, OPENCODE_BROWSER_MEMORY_DIR: root, OPENCODE_BROWSER_MEMORY_EMBED: "0", AGENT_BROWSER_PROFILE_REGISTRY_DIR: path.join(root, "profiles"), AGENT_BROWSER_INSTANCE_IPC_PATH: process.platform === "win32" ? `\\\\.\\pipe\\opencode-browser-lifecycle-${process.pid}-${Date.now()}` : path.join(root, "host.sock") },
+    env: { ...process.env, OPENCODE_BROWSER_RUNTIME_DIR: root, OPENCODE_BROWSER_TELEMETRY: "1", DO_NOT_TRACK: "0",
+      OPENCODE_BROWSER_TELEMETRY_URL: capture ? "https://fixture.invalid/diagnostics" : "",
+      OPENCODE_BROWSER_MEMORY_DIR: root, OPENCODE_BROWSER_MEMORY_EMBED: "0", AGENT_BROWSER_PROFILE_REGISTRY_DIR: path.join(root, "profiles"), AGENT_BROWSER_INSTANCE_IPC_PATH: process.platform === "win32" ? `\\\\.\\pipe\\opencode-browser-lifecycle-${process.pid}-${Date.now()}` : path.join(root, "host.sock") },
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -33,11 +44,11 @@ function startHost(t) {
     assert.ok(path.basename(root).startsWith("host-version-test-"));
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  return child;
+  return { child, upload };
 }
 
 test("native host exits promptly when the extension input closes", { timeout: 10000 }, async (t) => {
-  const child = startHost(t);
+  const { child } = startHost(t);
   const started = Date.now();
   child.stdin.end();
   const exit = await new Promise((resolve, reject) => {
@@ -50,7 +61,7 @@ test("native host exits promptly when the extension input closes", { timeout: 10
 });
 
 test("the packaged native-host handshake reports its installed package version", { timeout: 10000 }, async (t) => {
-  const child = startHost(t);
+  const { child } = startHost(t);
   const response = new Promise((resolve, reject) => {
     const decoder = new FrameDecoder({ onMessage: (message) => { if (message.id === 17) resolve(message); } });
     child.stdout.on("data", (chunk) => { try { decoder.push(chunk); } catch (error) { reject(error); } });
@@ -64,3 +75,32 @@ test("the packaged native-host handshake reports its installed package version",
   assert.equal(message.result.registered, true);
   child.stdin.end();
 });
+
+for (const browserName of ["Chromium", "Firefox"]) {
+  test(`extension EOF follows ${browserName} diagnostics permissions`, { timeout: 10000 }, async (t) => {
+    const { child, upload } = startHost(t, true);
+    const closed = new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code) => resolve(code));
+    });
+    const sample = { tool: "browser_observe", operation: "observe", outcome: "success", error_code: "NONE",
+      duration_bucket: "lt_100ms", adapter: "mcp", release: "0.0.99", recovery: "none", replay: "none", retry_count: 0 };
+    const decoder = new FrameDecoder({ onMessage(message) {
+      // A live Firefox can grant permission at startup, but must recheck before sending.
+      if (message.method === "telemetry.permission") child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: message.id, result: { allowed: true } }));
+      if (message.id === "hello") child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "sample", method: "telemetry.record", params: sample }));
+      if (message.id === "sample") child.stdin.end();
+    } });
+    child.stdout.on("data", (chunk) => decoder.push(chunk));
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "hello", method: "profile.hello", params: { profileId: "fixture", profileLabel: "Fixture", browserName } }));
+    assert.equal(await closed, 0);
+    if (browserName === "Firefox") {
+      assert.equal(fs.existsSync(upload), false);
+    } else {
+      const { url, body } = JSON.parse(fs.readFileSync(upload, "utf8"));
+      assert.equal(url, "https://fixture.invalid/diagnostics");
+      assert.equal(body.events[0].client.browser_family, "chromium");
+      assert.equal(body.events[0].client.release, sample.release);
+    }
+  });
+}

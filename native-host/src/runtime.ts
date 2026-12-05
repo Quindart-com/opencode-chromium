@@ -13,6 +13,7 @@ import { PRODUCT } from "../../src/shared/product.ts";
 import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
 import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegistration,writeProfileRegistration } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
+import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
 import { record } from "../../src/shared/values.ts";
 import { handleDecisionHostMethod } from "./decisions/index.ts";
 import { decisionSearch } from "./decisions/search.ts";
@@ -43,7 +44,14 @@ const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVer
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
 const telemetry = createTelemetry({ environment: () => state.profile,
-  allowed: async () => record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true });
+  allowed: async () => {
+    // Chromium has no browser-level diagnostics grant. Firefox must confirm its
+    // current permission for each upload, so a disconnected Firefox fails closed.
+    const family = telemetryEnvironment(state.profile).browser_family;
+    if (family === "chromium" || family === "edge" || family === "opera") return true;
+    if (process.stdin.readableEnded || process.stdin.destroyed) return false;
+    return record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true;
+  } });
 
 function registerProfile(profile: ProfileHello) {
   if (activeProfileId && activeProfileId !== profile.profileId) {
@@ -312,18 +320,19 @@ function shutdownHost(reason: string|undefined, exitCode = 0) {
   clearInterval(patternTimer);
   patterns?.close();
   memoryStore?.close();
-  cleanupProfileRegistration();
-  relay.shutdown(reason);
-  server.close(async () => {
-    await telemetry.close();
-    await firefoxHost.close();
-    cleanupSocketPath();
-    process.exit(exitCode);
+  void telemetry.close().finally(() => {
+    cleanupProfileRegistration();
+    relay.shutdown(reason);
+    server.close(async () => {
+      await firefoxHost.close();
+      cleanupSocketPath();
+      process.exit(exitCode);
+    });
   });
   const forceExit = setTimeout(() => {
     cleanupSocketPath();
     process.exit(exitCode);
-  }, 2000);
+  }, 6000);
   forceExit.unref?.();
 }
 

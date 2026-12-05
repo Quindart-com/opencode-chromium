@@ -75,7 +75,8 @@ export function createTelemetry(options: Options) {
     const body = telemetryBatchSchema.parse({ schema_version: 1, events: entries.map(([, value]) => value) });
     for (const [key] of entries) counters.delete(key);
     controller = new AbortController();
-    const timeout = setTimeout(() => controller?.abort(), 1500);
+    // Allow the initial DNS and TLS connection to complete on slower networks.
+    const timeout = setTimeout(() => controller?.abort(), 4000);
     const watch = setInterval(() => { synchronize(); }, 250);
     timeout.unref(); watch.unref();
     try {

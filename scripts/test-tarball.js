@@ -56,6 +56,36 @@ try {
       throw new Error("Fresh installs must use the production site registry");
     if (siteEnabled("fresh-install")) throw new Error("Fresh installs must require consent for shared reads");
   `], { cwd: packageRoot, env: registryEnv, stdio: "pipe", timeout: 15000, windowsHide: true });
+  const telemetryEnv = { ...process.env, OPENCODE_BROWSER_RUNTIME_DIR: runtime };
+  for (const key of ["OPENCODE_BROWSER_TELEMETRY_URL", "OPENCODE_BROWSER_TELEMETRY", "DO_NOT_TRACK"]) delete telemetryEnv[key];
+  execFileSync("node", ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { createTelemetry } from "./native-host/dist/telemetry/index.js";
+    const uploads = [];
+    const makeClient = () => createTelemetry({
+      environment: () => ({ browserName: "Chromium", browserVersion: "142" }),
+      allowed: async () => true,
+      fetcher: async (url, request) => {
+        uploads.push({ url, payload: JSON.parse(request.body) });
+        return new Response(null, { status: 204 });
+      },
+    });
+    const sample = { tool: "browser_observe", operation: "observe", outcome: "success", error_code: "NONE",
+      duration_bucket: "lt_100ms", adapter: "mcp", release: "0.0.99", recovery: "none", replay: "none", retry_count: 0 };
+    const client = makeClient();
+    assert.deepEqual(client.status(), { enabled: true, configured: true, environmentDisabled: false });
+    client.record(sample);
+    await client.close();
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].url, "https://oc.quindart.com/_oc/diagnostics/v1");
+    assert.equal(uploads[0].payload.events[0].client.__zarazTrack, "opencode_tool_outcome");
+    process.env.OPENCODE_BROWSER_TELEMETRY_URL = "";
+    const disabled = makeClient();
+    assert.equal(disabled.status().configured, false);
+    disabled.record(sample);
+    await disabled.close();
+    assert.equal(uploads.length, 1);
+  `], { cwd: packageRoot, env: telemetryEnv, stdio: "pipe", timeout: 15000, windowsHide: true });
   fs.mkdirSync(codexHome, { recursive: true });
   const before = '# retained preference\nmodel = "chosen"\n[mcp_servers.other]\ncommand = "keep"\n';
   fs.writeFileSync(config, before);

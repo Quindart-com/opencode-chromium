@@ -76,6 +76,7 @@ export async function runBrowserBroker(dir: string) {
     lease.publish({ root: release.root,version: release.version,contractVersion: release.contractVersion,
       desiredVersion: desired.version,draining: desired.root !== release.root });
     const output = new FrameDecoder({ onMessage: value => {
+      if (closing) return;
       const message = record(value) as RpcMessage;
       if (typeof message.id === "string" && probes.has(message.id) && !message.method) {
         const probe = probes.get(message.id)!; probes.delete(message.id); clearTimeout(probe.timer); probe.resolve(record(message.result)); return;
@@ -96,9 +97,10 @@ export async function runBrowserBroker(dir: string) {
     worker.once("exit", () => {
       if (child !== worker) return;
       child = null;
+      if (closing) return;
       failForwarded();
       for (const probe of probes.values()) { clearTimeout(probe.timer); probe.resolve(null); } probes.clear();
-      if (!closing) { try { startWorker(selected()); } catch (error) { process.stderr.write(`[controller] ${error instanceof Error ? error.message : String(error)}\n`); fatal(); } }
+      try { startWorker(selected()); } catch (error) { process.stderr.write(`[controller] ${error instanceof Error ? error.message : String(error)}\n`); fatal(); }
     });
   }
 
@@ -198,6 +200,16 @@ export async function runBrowserBroker(dir: string) {
   function shutdown() {
     if (closing) return; closing = true; clearInterval(timer); child?.kill("SIGTERM"); child = null; lease.close();
   }
+  function onExtensionEnd() {
+    const worker = child;
+    if (closing || !worker) return;
+    closing = true;
+    clearInterval(timer);
+    // End the worker's native input so it can finish its bounded shutdown on Windows.
+    const deadline = setTimeout(() => { worker.kill(); lease.close(); process.exit(0); }, 6500);
+    worker.once("exit", () => { clearTimeout(deadline); lease.close(); process.exit(0); });
+    worker.stdin.end();
+  }
   // A broker that cannot reach the extension or run a worker is useless and must
   // not linger: exiting lets the browser start a fresh host.
   function fatal(code = 1) { shutdown(); process.exit(code); }
@@ -210,7 +222,7 @@ export async function runBrowserBroker(dir: string) {
       fatal(1);
     }
   });
-  process.stdin.on("end", () => fatal(0));
+  process.stdin.on("end", onExtensionEnd);
   process.once("SIGTERM", () => { shutdown(); process.exit(0); });
   process.once("SIGINT", () => { shutdown(); process.exit(0); });
   process.once("exit", shutdown);

@@ -93,11 +93,10 @@ no analytics. Help and release-note links open GitHub only when you select them.
   bundle (a standard Hugging Face transformer) to a local cache directory you
   can inspect and delete from the extension popup. Local semantic inference
   happens in the native host. Model downloads contact the model distributor.
-- **Local diagnostics.** Version 3.0.0 keeps diagnostics on your machine by default.
-  The diagnostics preference starts on. A separately configured build can send bounded, aggregated
+- **Anonymous diagnostics.** Diagnostics are on by default. The native host sends bounded, aggregated
   tool outcomes, allowlisted error codes, coarse timing, retry/recovery categories,
-  release, browser family/major version and OS family through a Quindart endpoint
-  to Google Analytics 4 when the release has a configured collector endpoint.
+  release, browser family/major version and OS family through Quindart's Cloudflare
+  Zaraz endpoint to Google Analytics 4.
   Disable this in **Settings → Anonymous diagnostics** at any time. This applies to
   existing installations as well as new ones. Firefox also respects its optional
   technical-data permission. No browsing content, URLs/domains, profile identifiers,
@@ -105,9 +104,7 @@ no analytics. Help and release-note links open GitHub only when you select them.
   Counters stay in memory until sent or discarded; disabling clears pending counters.
   A local running marker can report a possible crash, forced termination, or shutdown
   as an unclean exit on the next start. Each batch uses a fresh random analytics client
-  ID. The standalone collector excludes source IPs and browser user-agent strings from forwarded
-  diagnostics and denies advertising consent. A Zaraz deployment controls forwarding and
-  consent in the Cloudflare zone. Network services receive normal
+  ID. The Cloudflare zone controls forwarding and consent. Network services receive normal
   connection metadata. Diagnostics are used only to measure and improve reliability.
   See [diagnostics](telemetry.md) for the fields, exclusions, environment opt-out and
   delivery limits.

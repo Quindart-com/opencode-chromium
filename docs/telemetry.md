@@ -27,15 +27,17 @@ Only native-host processes leave local running markers containing the release, c
 
 ## Delivery
 
-The stock package keeps diagnostics local. Remote delivery requires an explicitly configured build with an HTTPS receiver URL and its matching transport. The collector transport posts the strict batch to /v1/diagnostics. The collector validates each request, discards malformed or oversized payloads before forwarding, generates a fresh analytics client identifier per batch, and denies advertising consent. It does not forward source IPs or incoming user-agent strings.
+The standard package sends diagnostics to Quindart's Cloudflare Zaraz HTTP Events API for forwarding to Google Analytics 4. Each batch uses a fresh client ID and synthetic page and device fields. The host discards the response body. Zaraz receives normal connection metadata. The Cloudflare zone controls forwarding and consent.
 
-The Zaraz transport posts an event envelope to the HTTP Events API path configured in the Cloudflare zone. A local operator can set the receiver URL with `OPENCODE_BROWSER_TELEMETRY_URL`. The configured transport must match the receiver. Each batch uses a fresh client ID and synthetic page and device fields. The host discards the response body. Zaraz receives normal connection metadata.
+A local operator can override the HTTPS receiver with `OPENCODE_BROWSER_TELEMETRY_URL`. The receiver must match the transport selected in the package. An empty override disables uploads and leaves the local diagnostics journal available while diagnostics are enabled.
 
-On November 30, 2026, a synthetic batch reached GA4 Realtime through the Quindart Zaraz route. The processed Events report for November 30 matched Realtime for fixture release `0.0.1`. One success event represented nine occurrences and one failure event represented one occurrence. The resulting fixture failure rate was 10%. Offline tests cover receiver validation, discard and client opt-outs. A deployment owner must verify ingress limits and the zone's forwarding, privacy and shutdown settings before enabling a remote pilot.
+Custom builds can use the standalone collector transport at `/v1/diagnostics`. It validates each request, discards malformed or oversized payloads before forwarding, generates a fresh analytics client identifier per batch, and denies advertising consent. It excludes source IPs and incoming user-agent strings from forwarded events.
+
+On November 30, 2026, a synthetic batch reached GA4 Realtime through the Quindart Zaraz route. The processed Events report matched Realtime for fixture release `0.0.1`. One success event represented nine occurrences and one failure event represented one occurrence. The resulting fixture failure rate was 10%.
 
 For a standalone collector pilot, start the receiver with `COLLECTOR_RELEASES` set to a comma-separated list of candidate versions. To stop forwarding immediately, restart it with `COLLECTOR_DISCARD=1`. It acknowledges requests with HTTP 204 and forwards zero events. For a Zaraz pilot, apply the release filter and disable forwarding in the zone's GA4 action. Ship the next package with its receiver URL cleared to stop client requests.
 
-Uploads have a 1.5-second timeout, no redirects, no cookies and no retry backlog. The queue is limited to 250 distinct counter combinations, with at most 25 combinations per request. Data is intentionally lossy on shutdown, network failure or overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every upload.
+Uploads have a four-second timeout, no redirects, no cookies and no retry backlog. The queue is limited to 250 distinct counter combinations, with at most 25 combinations per request. Data is intentionally lossy on shutdown, network failure or overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every upload. A Firefox host discards its pending batch if the extension has already disconnected at shutdown.
 
 ## Reports to prioritize
 
