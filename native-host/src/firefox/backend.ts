@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Commands,Event,Input,Script } from "webdriver-bidi-protocol";
-import WebSocket from "ws";
 import { beforeDeadline } from "../../../src/shared/deadline.ts";
 import { isFirefoxRegistration,type ProfileRegistration } from "../../../src/shared/profile-registry.ts";
 import { isRecord,record } from "../../../src/shared/values.ts";
