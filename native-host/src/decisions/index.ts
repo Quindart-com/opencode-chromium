@@ -1,24 +1,32 @@
-import type { UsageQuery } from "../../../src/shared/decision-usage.ts";
+import type { UsageQuery } from "../../../src/shared/decision-catalog.ts";
 import { record } from "../../../src/shared/values.ts";
 import { decisionBudget } from "./budget.js";
 import { reserveImageRequest } from "./image-budget.js";
 import type { DecisionRequest,DecisionResult,JevProvider } from "./provider.js";
 import { configureProvider,getProviderSettings,providerKey,providerModel,providerStatus,storeProviderKey } from "./settings.js";
+import { decisionTiming } from "./timing.js";
 import { decisionUsage,recordDecision,usageProviderId } from "./usage.js";
 
 let cached: { key: string; route: string; provider: JevProvider } | undefined;
-export async function decide(request: DecisionRequest, signal?: AbortSignal): Promise<DecisionResult> {
+export type DecisionProvider = "jev" | "openai-decisions" | "off";
+export type ReportDecision = (value: {
+  provider: DecisionProvider; route: "typesafe" | "openai" | "openrouter";
+  status: DecisionResult["status"] | "skipped" | "cache"; reason?: string | null;
+  elapsedMs?: number; input?: "text" | "image"; usage?: DecisionResult["usage"];
+}) => void;
+export async function decide(request: DecisionRequest, signal?: AbortSignal, report?: ReportDecision): Promise<DecisionResult> {
   const settings = getProviderSettings();
   const key = providerKey(settings);
   if (!providerStatus().ready || !key) return { status: "unavailable", elapsedMs: 0, reason: "provider_not_enabled" };
   if (request.image && !settings.shareImages) return { status: "unavailable", elapsedMs: 0, reason: "image_sharing_not_enabled" };
   if (signal?.aborted) return { status: "abstained", elapsedMs: 0, reason: "cancelled" };
-  const { DEFAULT_DECISION_TIMEOUT_MS,JevProvider } = await import("./provider.js");
+  const { JevProvider } = await import("./provider.js");
   if (signal?.aborted) return { status: "abstained", elapsedMs: 0, reason: "cancelled" };
   if (request.image && !reserveImageRequest()) return { status: "unavailable", elapsedMs: 0, reason: "image_budget_exhausted" };
   const model = providerModel(settings, !!request.image)!;
-  // Screenshot decisions need a separate bounded allowance; text ranking stays fast.
-  const timeoutMs = request.image ? 5000 : DEFAULT_DECISION_TIMEOUT_MS;
+  // Standalone image evaluations have their own allowance. Search provides the
+  // shared deadline for text, capture and any second decision.
+  const timeoutMs = request.image ? 5000 : decisionTiming(settings.route, model).timeoutMs;
   const identity = `${settings.provider}:${settings.route}:${settings.shareText}:${settings.shareImages}:${model}:${timeoutMs}`;
   if (!cached || cached.key !== key || cached.route !== identity) cached = { key, route: identity,
     provider: new JevProvider(key, fetch, model, timeoutMs, settings.route, () => {
@@ -26,11 +34,15 @@ export async function decide(request: DecisionRequest, signal?: AbortSignal): Pr
       return current.provider === settings.provider && current.route === settings.route && current.keyEnv === settings.keyEnv &&
         current.shareText && current.shareImages === settings.shareImages && current.textModel === settings.textModel && current.imageModelOverride === settings.imageModelOverride && providerKey(current) === key;
     }, settings.imageModelOverride === model) };
-  const result = await cached.provider.decide(request, signal);
+  let sent = false;
+  const result = await cached.provider.decide(request, signal, () => { sent = true; });
   recordDecision(result, request.purpose, !!request.image, settings);
+  if (sent) report?.({ provider: settings.provider, route: settings.route, status: result.status,
+    reason: signal?.aborted && result.reason === "cancelled" ? "timeout" : result.reason,
+    elapsedMs: result.elapsedMs, input: request.image ? "image" : "text", usage: result.usage });
   return result;
 }
-export async function handleDecisionHostMethod(method: string, params: unknown) {
+export async function handleDecisionHostMethod(method: string, params: unknown, report?: ReportDecision) {
   if (method === "decision.status") {
     const settings = getProviderSettings(), query = record(record(params).usage) as UsageQuery;
     return { ...providerStatus(), usage: decisionUsage({ provider: query.provider ?? usageProviderId(settings), period: query.period ?? "7d" }), efficiency: decisionBudget.stats() };
@@ -38,6 +50,12 @@ export async function handleDecisionHostMethod(method: string, params: unknown) 
   if (method === "decision.saveAndTest") return (await import("./connection.js")).saveAndTestProvider(params);
   if (method === "decision.removeKey") { storeProviderKey(getProviderSettings().route, null); cached = undefined; return providerStatus(); }
   if (method === "decision.configure") { cached = undefined; return configureProvider(params); }
-  if (method === "decision.evaluate") return decide(params as DecisionRequest);
+  if (method === "decision.evaluate") {
+    const provider = providerStatus();
+    let sent = false;
+    const result = await decide(params as DecisionRequest, undefined, sample => { sent = true; report?.(sample); });
+    if (!sent) report?.({ provider: provider.ready ? provider.provider : "off", route: provider.route, status: result.status, reason: result.reason });
+    return result;
+  }
   return undefined;
 }

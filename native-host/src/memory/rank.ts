@@ -10,10 +10,6 @@ export function norm(values: ArrayLike<number>) {
   return Math.sqrt(dot(values, values));
 }
 
-export function cosineDistance(first: ArrayLike<number>, second: ArrayLike<number>) {
-  return dot(first, second); // rows are normalized at embedding time
-}
-
 export function confidence(confirmed: number, failed: number) {
   return (confirmed + 1) / (confirmed + failed + 1);
 }
@@ -31,10 +27,6 @@ export function float32FromBuffer(buffer: Uint8Array): Float32Array {
 export function bufferFromFloat32(values: ArrayLike<number>) {
   const copy = new Float32Array(values);
   return Buffer.from(copy.buffer, copy.byteOffset, copy.byteLength);
-}
-
-export function embedRowsFromBuffer(buffer: Uint8Array) {
-  return float32FromBuffer(buffer);
 }
 
 export function embedBufferFromRows(rows: readonly ArrayLike<number>[]) {

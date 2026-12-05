@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
 import { MemoryStore } from "../../native-host/src/memory/index.ts";
 import { chainV2Fingerprint, shortFingerprint } from "../../native-host/src/memory/recipe.ts";
-import { candidateRecipes } from "../../native-host/src/memory/recipe-candidates.ts";
+import { candidateRecipes } from "../../native-host/src/memory/store-query.ts";
 
 function openStore() {
   const root = createMemoryRoot();

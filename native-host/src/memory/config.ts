@@ -27,7 +27,6 @@ export const MAX_SEARCH_RESULTS = 20;
 export const DEFAULT_SEARCH_RESULTS = 3;
 export const MAX_LABEL_CHARS = 64;
 export const MAX_CHAIN_STEPS = 24;
-export const COMPOSER_CANDIDATES = 16;
 
 // Minimum embedding similarity for a memory candidate to be returned at all.
 // Calibrated per embedding profile by scripts/benchmark-memory-threshold.js;

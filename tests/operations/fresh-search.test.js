@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { freshSearch } from "../../src/browser/operations/fresh-search.ts";
+import { freshSearch } from "../../src/browser/operations/operation-groups/inspection.ts";
 
 test("search recaptures a page that changes during ranking and returns only the new targets", async () => {
   let revision = 0, calls = 0;

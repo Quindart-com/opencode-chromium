@@ -14,7 +14,6 @@ export function protectKey(key: string): string {
 const cache = new Map<string, string>();
 const FAILURE_CACHE_MS = 60_000;
 const failures = new Map<string, { error: Error; until: number }>();
-export function resetCredentialCache(): void { cache.clear(); failures.clear(); }
 export function revealKey(value: string): string {
   if (!value.startsWith("dpapi:")) return value;
   if (process.platform !== "win32") throw new Error("Credential belongs to another operating system");

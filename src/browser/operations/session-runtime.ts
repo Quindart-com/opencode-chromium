@@ -10,12 +10,6 @@ import { browserRequest,resolveBrowserProfile } from "../client.ts";
 import { cursorPoint } from "../cursor.ts";
 import { extensionResultSchemas,type BrowserEvent,type BrowserEvents,type ExtensionMethod,type ExtensionResult } from "../events.ts";
 import { domNodeHoverTargetExpression,selectorHoverTargetExpression } from './interaction-helpers.ts';
-export { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
-export { pageInspectExpression,visualMapExpression } from './inspection-expressions.ts';
-export { pageSearchUnitsExpression } from './snapshot-expressions.ts';
-
-// The browser operation engine is intentionally adapter-neutral. MCP, OpenCode,
-// and direct SDK adapters all consume this same operation registry.
 
 export function createOperationSessionRuntime() {
 const selectedProfilesBySession = new Map<string, string>();
@@ -265,7 +259,6 @@ async function pointCursor(context: BrowserContext, tabId: number, point: { x?: 
   if (!target || !action || !await cursorEnabled(context, tabId)) return null;
   return moveCursor(context, tabId, target.x, target.y, { action, waitForArrival: false });
 }
-
 
 // Short-lived tab facts (active flag, hostname) used to choose the input route
 // and to keep the cursor overlay off guarded sites without a round trip per call.

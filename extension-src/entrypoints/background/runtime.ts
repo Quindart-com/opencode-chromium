@@ -102,6 +102,9 @@ const rpc = new NativeRpc({ chrome, hostName: HOST_NAME, timeoutMs: DEFAULT_NATI
     connected() { ++versionCheck.generation; void announceProfile().catch(() => { }); },
     disconnected() { ++versionCheck.generation; reconciliationToken = null; },
 });
+const reportNetworkStatus = () => { void rpc.notify("runtime.networkStatus", { online: navigator.onLine }); };
+globalThis.addEventListener("online", reportNetworkStatus);
+globalThis.addEventListener("offline", reportNetworkStatus);
 const uploadConsent = createUploadConsent({ chrome,
     describe: async (files) => uploadInfoSchema.parse(await rpc.request("uploads.describe", { files }, { timeoutMs: 60000 })),
     snapshot: async (token) => z.object({ files: z.array(z.string()) }).parse(await rpc.request("uploads.snapshot", { token }, { timeoutMs: 60000 })),
@@ -440,6 +443,7 @@ function connectAfterRestore() {
     void restoredSessions.then(() => rpc.connect()).catch(() => { });
 }
 chrome.runtime.onInstalled.addListener(details => {
+    profileRuntime.recordExtensionLifecycle(details.reason);
     createAlarms();
     connectAfterRestore();
     void openInstallGuide(chrome, details).catch(() => { });

@@ -10,7 +10,7 @@ import { RuntimeFoundation,clamp,usesLongSearchTimeout,type PriorResults,type Re
 import type { RuntimeSession } from "./runtime-types.ts";
 import { settleBrowserStep } from "./settling.ts";
 import { hostnameOf,snapshotTabs } from "./tab-transition.ts";
-import { measureTelemetryStage,noteTelemetryRetry } from "./telemetry.ts";
+import { measureTelemetryStage,notePostObservation,noteTelemetryRetry } from "./telemetry.ts";
 import { responseMetadata as contractMetadata } from "./versions.ts";
 
 export class RuntimeInteraction extends RuntimeFoundation {
@@ -75,6 +75,7 @@ export class RuntimeInteraction extends RuntimeFoundation {
   }
 
   protected async observeAfterRun(args: ObserveInput, tabId: number, session: RuntimeSession, completedMutation: boolean, runDeadlineAt?: number) {
+    notePostObservation(args.mode);
     const canRecover = completedMutation && (args.mode === "read" || args.mode === "search" || args.mode === "extract");
     const ranksPage = args.mode === "search" || (args.mode === "extract" && !args.target?.selector);
     // With no explicit strategy the active profile can select a long search.

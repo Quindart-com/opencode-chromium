@@ -20,6 +20,7 @@ export interface RuntimeActivation {
   pendingReload?: boolean;
   stateIsolation?: boolean;
   autoUpdate?: boolean;
+  automaticActivation?: boolean;
   generation?: number;
   stagedRelease?: { root: string; version: string };
   approvedMajor?: number;

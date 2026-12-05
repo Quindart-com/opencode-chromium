@@ -8,9 +8,9 @@ For a 1.x host, use `npx -y opencode-chromium@latest setup --all` in a terminal 
 
 ## Blue-green activation
 
-An update is downloaded into a unique staging directory and checked for package identity, version, release metadata, required entrypoints, and hashes. Validation must finish before the release becomes `desired`; a merely staged release is never a fallback.
+An update is downloaded into a separate staging directory and checked for package identity, version, required entrypoints, and build integrity. With automatic updates enabled, the controller waits until requests and pending approvals have finished and the runtime has been quiet for at least 10 seconds. It then atomically publishes the verified release as the desired runtime. A staging or activation failure leaves the selected runtime in place. Failed downloads back off before retrying, and automatic checks pause while offline.
 
-New MCP connections and browser profiles select the desired release immediately. Each connection keeps a persistent lease containing its runtime and contract version, process and harness identity, heartbeat, in-flight work, approvals, and retained sessions. An initialized connection never changes to a contract-incompatible worker underneath the client. Busy connections drain on their existing worker, while idle processes and newly opened connections adopt independently.
+New MCP connections and browser profiles select the desired release. Each initialized connection keeps its worker for its lifetime during automatic updates, and picks up the release on its next normal connection. This also preserves requests in transit on a native browser port. The controller reports existing and desired worker versions separately.
 
 Browser compatibility is negotiated separately from package versions. Every published runtime declares the extension wire contracts it supports and must retain the immediately previous contract. A legacy extension that does not advertise a contract is treated as contract 1. The stable broker routes that browser profile to the desired release when compatible or to the retained fallback otherwise, so npm/CLI publication can safely precede Chrome Web Store approval. Raw version skew is informational and never disables browsing.
 
@@ -21,6 +21,10 @@ Lease cleanup is proof-based rather than age-based. A clean disconnect with unfi
 Compatible patch and minor releases may apply automatically. A major release requires one explicit approval showing its breaking changes. The controller updates itself by atomically preparing the next-run bootstrap while keeping capability negotiation backward compatible.
 
 From a shell, run `opencode-chromium updates install`. If it reports `approval_required`, review the release notes and rerun with `--approve-major` to approve the upgrade.
+
+The browser checks npm for compatible releases while connected. Automatic updates reuse the verified download to refresh an existing global npm or Bun CLI installation. If the package manager fails, the managed runtime stays available and the CLI update retries later. **Check and install updates** also refreshes the controller, native host registration, and managed client configurations. Setup remembers a global npm prefix or a Bun global install identified through its standard directory or environment overrides. A Bun update requires the global prefix to contain its own package manifest and the installed CLI.
+
+On Windows the runtime lives at `%LOCALAPPDATA%/OpenCode/browser`. On macOS and Linux it lives at `~/.config/opencode/browser`. The native host and managed MCP configurations use Node.js 24 or later. Setup prefers the existing managed interpreter or a stable system Node. If the only compatible interpreter is in a cache or temporary directory, setup copies it to the runtime's `node/` directory before writing launchers. If the host cannot start because a previously configured interpreter disappeared, run `opencode-chromium setup --all` with a working Node.js 24 or later to repair the launchers and client configs.
 
 ## Status and controls
 

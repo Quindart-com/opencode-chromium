@@ -1,6 +1,7 @@
 import { z } from "zod";
+import type { TelemetrySample } from "../shared/telemetry-schema.ts";
 import { measureTool,type TelemetryReporter } from "./telemetry.ts";
-import { defineRuntimeTool,type BrowserContext } from "./tool-definition.ts";
+import { defineRuntimeTool,type BrowserContext,type ToolAnnotations } from "./tool-definition.ts";
 
 const sessionFields = {
   sessionId: z.string().min(1).max(160).nullable().optional(),
@@ -71,18 +72,22 @@ const diagnosticSchema = z.object({
 });
 
 const readSource = z.enum(["page", "public"]).optional().describe("Read the displayed page by default. Use public with a query for a verified, current public value.");
+const observationMode = z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]);
+const screenshotFields = {
+  fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
+  format: z.enum(["png", "jpeg", "webp"]).optional(),
+  quality: z.number().int().min(0).max(100).optional(),
+};
 const observationSchema = z.object({
   source: readSource,
-  mode: z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]),
+  mode: observationMode,
   target: targetSchema,
   query: z.string().optional(),
   pack: z.string().max(64).optional(),
   uri: z.string().max(300).optional(),
   detail: z.enum(["lean", "compact", "full", "debug"]).optional(),
   limit: z.number().int().positive().optional(),
-  fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
-  format: z.enum(["png", "jpeg", "webp"]).optional(),
-  quality: z.number().int().min(0).max(100).optional(),
+  ...screenshotFields,
   diagnostic: diagnosticSchema.optional(),
   searchStrategy: z.enum(["auto", "semantic", "lexical", "deep"]).optional(),
 }).optional();
@@ -115,9 +120,7 @@ const stepSchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
   settle: settleSchema,
   delivery: z.enum(["artifact", "inline"]).optional(),
-  fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
-  format: z.enum(["png", "jpeg", "webp"]).optional(),
-  quality: z.number().int().min(0).max(100).optional(),
+  ...screenshotFields,
   retry: z.number().int().min(0).max(3).optional(),
   onError: z.enum(["stop", "continue"]).optional(),
   bypassCache: z.boolean().optional(),
@@ -159,15 +162,13 @@ export type RunInput = z.output<typeof runInputSchema>;
 export const observeInputSchema = z.object({
         source: readSource,
         ...sessionFields,
-        mode: z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]),
+        mode: observationMode,
         tabId: z.number().int().positive().optional(),
         target: targetSchema,
         query: z.string().optional(),
         detail: z.enum(["lean", "compact", "full", "debug"]).optional(),
         limit: z.number().int().positive().optional(),
-        fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
-        format: z.enum(["png", "jpeg", "webp"]).optional(),
-        quality: z.number().int().min(0).max(100).optional(),
+        ...screenshotFields,
         delivery: z.enum(["artifact", "inline"]).optional(),
         searchStrategy: z.enum(["auto", "semantic", "lexical", "deep"]).optional(),
         pack: z.string().max(64).optional(),
@@ -230,62 +231,52 @@ export interface RuntimePort {
   memorySearch(input: MemorySearchInput, context: BrowserContext): unknown | Promise<unknown>;
 }
 
+function measuredTool<S extends z.ZodType>(
+  runtime: TelemetryReporter, name: TelemetrySample["tool"], inputSchema: S,
+  description: string, annotations: ToolAnnotations,
+  execute: (input: z.output<S>, context: BrowserContext) => unknown,
+) {
+  return defineRuntimeTool({
+    description, inputSchema, outputSchema: resultSchema, annotations,
+    execute: (args, context) => measureTool(runtime, name, args, context, () => execute(args, context)),
+  });
+}
+
 export function createCoreRegistry(runtime: Pick<RuntimePort, "run" | "observe" | "session" | "finalize"> & TelemetryReporter) {
   return {
-    browser_run: defineRuntimeTool({
-      description: "Run an action chain with settle and post-observation. If authorization is blocked, ask Approve / Disapprove with the harness question tool.",
-      inputSchema: runInputSchema,
-      outputSchema: resultSchema,
-      annotations: { destructiveHint: true, openWorldHint: true },
-      execute: (args, context) => measureTool(runtime, "browser_run", args, context, () => runtime.run(args, context)),
-    }),
-    browser_observe: defineRuntimeTool({
-      description: "Read the displayed tab. Use mode read with a record ID or label as query. Use screenshot for visual evidence. Discover advanced inputs with pack schema in capabilities mode.",
-      inputSchema: observeInputSchema,
-      outputSchema: resultSchema,
-      annotations: { readOnlyHint: true, openWorldHint: true },
-      execute: (args, context) => measureTool(runtime, "browser_observe", args, context, () => runtime.observe(args, context)),
-    }),
-    browser_session: defineRuntimeTool({
-      description: "Manage a named-profile session. scope=user lists eligible unowned tabs, including grouped tabs. claim-tab requests approval for the selected tab.",
-      inputSchema: sessionInputSchema,
-      outputSchema: resultSchema,
-      annotations: { openWorldHint: true },
-      execute: (args, context) => measureTool(runtime, "browser_session", args, context, () => runtime.session(args, context)),
-    }),
-    browser_finalize: defineRuntimeTool({
-      description: "Finish the session. Extension browsers leave review tabs open and keep explicit handoffs controlled. Ladybird closes its managed browser.",
-      inputSchema: finalizeInputSchema,
-      outputSchema: resultSchema,
-      annotations: { destructiveHint: true, openWorldHint: true },
-      execute: (args, context) => measureTool(runtime, "browser_finalize", args, context, () => runtime.finalize(args, context)),
-    }),
+    browser_run: measuredTool(runtime, "browser_run", runInputSchema,
+      "Run an action chain with settle and post-observation. If authorization is blocked, ask Approve / Disapprove with the harness question tool.",
+      { destructiveHint: true, openWorldHint: true },
+      (args, context) => runtime.run(args, context)),
+    browser_observe: measuredTool(runtime, "browser_observe", observeInputSchema,
+      "Read the displayed tab. Use mode read with a record ID or label as query. Use screenshot for visual evidence. Discover advanced inputs with pack schema in capabilities mode.",
+      { readOnlyHint: true, openWorldHint: true },
+      (args, context) => runtime.observe(args, context)),
+    browser_session: measuredTool(runtime, "browser_session", sessionInputSchema,
+      "Manage a named-profile session. scope=user lists eligible unowned tabs, including grouped tabs. claim-tab requests approval for the selected tab.",
+      { openWorldHint: true },
+      (args, context) => runtime.session(args, context)),
+    browser_finalize: measuredTool(runtime, "browser_finalize", finalizeInputSchema,
+      "Finish the session. Extension browsers leave review tabs open and keep explicit handoffs controlled. Ladybird closes its managed browser.",
+      { destructiveHint: true, openWorldHint: true },
+      (args, context) => runtime.finalize(args, context)),
   };
 }
 
 export function createMemoryRegistry(runtime: Pick<RuntimePort, "memoryStatus" | "memoryQuery" | "memorySearch"> & TelemetryReporter) {
   return {
-    memory_status: defineRuntimeTool({
-      description: "Report local action-memory availability: capture state, model, quota, purge settings, and success-rate statistics. Read-only; reveals no memory content.",
-      inputSchema: memoryStatusInputSchema,
-      outputSchema: resultSchema,
-      annotations: { readOnlyHint: true, openWorldHint: true },
-      execute: (args, context) => measureTool(runtime, "memory_status", args, context, () => runtime.memoryStatus(args, context)),
-    }),
-    memory_query: defineRuntimeTool({
-      description: "Return bounded metadata-only signatures recorded for prior browser sessions (capability, hostname, bounded label, confirmed and failed counts) so a continued run can pick up where an earlier one left off. Never includes URLs, paths, typed text, arguments, results, or window titles. Results may enter model context.",
-      inputSchema: memoryQueryInputSchema,
-      outputSchema: resultSchema,
-      annotations: { readOnlyHint: true, openWorldHint: true },
-      execute: (args, context) => measureTool(runtime, "memory_query", args, context, () => runtime.memoryQuery(args, context)),
-    }),
-    memory_search: defineRuntimeTool({
-      description: "Semantically search local action memory: embed the query and return the top-k matching actions or ready-to-run chains, ranked by similarity times confidence. Confirmed actions rank above repeated failures; failures return with a failed-count badge as negative lessons. Query text is never stored.",
-      inputSchema: memorySearchInputSchema,
-      outputSchema: resultSchema,
-      annotations: { readOnlyHint: true, openWorldHint: true },
-      execute: (args, context) => measureTool(runtime, "memory_search", args, context, () => runtime.memorySearch(args, context)),
-    }),
+    memory_status: measuredTool(runtime, "memory_status", memoryStatusInputSchema,
+      "Report local action-memory availability: capture state, model, quota, purge settings, and success-rate statistics. Read-only; reveals no memory content.",
+      { readOnlyHint: true, openWorldHint: true },
+      (args, context) => runtime.memoryStatus(args, context)),
+    memory_query: measuredTool(runtime, "memory_query", memoryQueryInputSchema,
+      "Return bounded metadata-only signatures recorded for prior browser sessions (capability, hostname, bounded label, confirmed and failed counts) so a continued run can pick up where an earlier one left off. Never includes URLs, paths, typed text, arguments, results, or window titles. Results may enter model context.",
+      { readOnlyHint: true, openWorldHint: true },
+      (args, context) => runtime.memoryQuery(args, context)),
+    memory_search: measuredTool(runtime, "memory_search", memorySearchInputSchema,
+      "Semantically search local action memory: embed the query and return the top-k matching actions or ready-to-run chains, ranked by similarity times confidence. Confirmed actions rank above repeated failures; failures return with a failed-count badge as negative lessons. Query text is never stored.",
+      { readOnlyHint: true, openWorldHint: true },
+      (args, context) => runtime.memorySearch(args, context)),
   };
 }
 

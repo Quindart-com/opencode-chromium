@@ -2,11 +2,12 @@ import type { PreTrainedTokenizer } from "@huggingface/transformers";
 import fs from "node:fs";
 import path from "node:path";
 import { URL } from "node:url";
-import { isMainThread,Worker,workerData } from "node:worker_threads";
+import { isMainThread,parentPort,Worker,workerData } from "node:worker_threads";
 import { record } from "../../src/shared/values.ts";
 import { localModelCatalog } from "./model-catalog.ts";
 import { semanticModels } from "./semantic-models.ts";
 import { type Extractor,type LoadState,type Reranker,type SemanticModel } from "./semantic-types.ts";
+import { embeddingObservation,embeddingObservationSchema,type EmbeddingObservation } from "./telemetry/usage.ts";
 export { SEMANTIC_MODELS } from "./semantic-models.ts";
 
 import { configureSemanticSettingsHooks,effectiveModel,ensureSemanticDirs,getSemanticSettings,MODEL_CACHE_ENV,modelById,modelCacheDir,semanticDataDir } from "./semantic-settings.ts";
@@ -43,6 +44,27 @@ let semanticWorker: Worker|null = null;
 let semanticWorkerDir: string|null = null;
 let semanticWorkerRequestId = 1;
 const semanticWorkerPending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timeout: ReturnType<typeof setTimeout> }>();
+let embeddingReporter: ((value: EmbeddingObservation) => void) | undefined;
+export function configureEmbeddingDiagnostics(reporter: (value: EmbeddingObservation) => void) { embeddingReporter = reporter; }
+
+export async function measureEmbedding<T>(model: SemanticModel, source: EmbeddingObservation["embedding_source"], size: number | undefined, work: () => Promise<T>): Promise<T> {
+  const started = performance.now();
+  const report = (error?: EmbeddingObservation["embedding_error"]) => {
+    try {
+      const value = embeddingObservation(model.id, source, performance.now() - started, size, error);
+      if (IS_SEMANTIC_WORKER) parentPort?.postMessage({ embedding: value });
+      else embeddingReporter?.(value);
+    } catch { /* Diagnostics cannot change inference behavior. */ }
+  };
+  try {
+    const value = await work();
+    if (size !== undefined) report();
+    return value;
+  } catch (error) {
+    report(size === undefined ? "load_failed" : "inference_failed");
+    throw error;
+  }
+}
 export function nowIso() {
   return new Date().toISOString();
 }
@@ -65,6 +87,11 @@ export function semanticWorkerInstance() {
   const worker = semanticWorker;
   semanticWorker.unref();
   worker.on("message", (message) => {
+    if (message?.embedding) {
+      const sample = embeddingObservationSchema.safeParse(message.embedding);
+      if (sample.success) embeddingReporter?.(sample.data);
+      return;
+    }
     const pending = semanticWorkerPending.get(message?.id);
     if (!pending) return;
     semanticWorkerPending.delete(message.id);
@@ -188,9 +215,13 @@ const ONNX_SESSION_OPTIONS = {
   executionMode: "sequential" as const,
 };
 
-export async function loadEmbedding(model: SemanticModel) {
+export async function loadEmbedding(model: SemanticModel, source: EmbeddingObservation["embedding_source"] = "search") {
   const existing = embeddingPipelines.get(model.id);
   if (existing) return existing;
+  return measureEmbedding(model, source, undefined, () => createEmbedding(model));
+}
+
+async function createEmbedding(model: SemanticModel) {
   await unloadModelsExcept(model.id);
   await configureTransformersCache();
   const { AutoTokenizer, AutoModel, pipeline, Tensor } = await configureTransformersCache();
@@ -263,7 +294,7 @@ export async function loadReranker(model: SemanticModel) {
   return reranker;
 }
 
-export async function prepareSemanticModelLocal(modelId = getSemanticSettings().modelId) {
+export async function prepareSemanticModelLocal(modelId = getSemanticSettings().modelId, source: EmbeddingObservation["embedding_source"] = "search") {
   const model = modelById(modelId);
   if (embeddingPipelines.has(model.id) && (!model.reranker || rerankers.has(model.id))) {
     updateLoadState({ state: "ready", modelId: model.id, component: "all", completedAt: nowIso(), error: null, file: null, progress: 100 });
@@ -275,7 +306,7 @@ export async function prepareSemanticModelLocal(modelId = getSemanticSettings().
   updateLoadState({ state: "loading", modelId: model.id, component: "embedding", startedAt: nowIso(), completedAt: null, error: null, file: null, progress: null });
 
   const loading = (async () => {
-    const embedding = await loadEmbedding(model);
+    const embedding = await loadEmbedding(model, source);
     let reranker = null;
     if (model.reranker) {
       updateLoadState({ state: "loading", modelId: model.id, component: "reranker", file: null, progress: null });

@@ -3,7 +3,7 @@ import { PNG } from "pngjs";
 import { z } from "zod";
 import { defineObjectOperation } from "../browser/operation-definition.ts";
 import { record } from "../shared/values.ts";
-import type { RuntimePort } from "./runtime-port.ts";
+import type { RuntimePort } from "./runtime-types.ts";
 
 const MAX_PIXELS = 2_000_000;
 const MAX_PNG_BYTES = 4_000_000;

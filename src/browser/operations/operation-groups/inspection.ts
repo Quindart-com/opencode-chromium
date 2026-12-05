@@ -1,45 +1,75 @@
 import { z } from "zod";
+import type { BrowserContext } from "../../../core/tool-definition.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
 import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 import { createFileInputOperation } from "../../uploads.ts";
-import { freshSearch } from ".././fresh-search.ts";
-import { focusExpression } from '../focus-expressions.ts';
+import { focusExpression } from '../interaction-helpers.ts';
 import { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
 import { pageStateExpression } from '../page-state.ts';
 import { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
-export { keyDispatchEvents,parseKeyPress } from "../../keyboard.ts";
-export { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
-export { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
 
-// The browser operation engine is intentionally adapter-neutral. MCP, OpenCode,
-// and direct SDK adapters all consume this same operation registry.
+export async function freshSearch<P extends { observation?: unknown }, R>(capture: () => Promise<P>, rank: (page: P) => Promise<R>, state: () => Promise<unknown>) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const page = await capture(), ranking = await rank(page);
+    const current = record(await state()), observed = record(page.observation);
+    if (current.documentId === observed.documentId && current.revision === observed.revision && current.focusedRoot === observed.focusedRoot) return { page, ranking };
+  }
+  throw Object.assign(new Error("Page changed during search ranking. Observe it again."), { code: "STALE_OBSERVATION", uncertain: false, retryable: false, executionState: "not_started" });
+}
 
-const tool = Object.assign(defineBrowserOperation, { schema: z });
 export function createInspectionOperations(dependencies: Dependencies) {
   const { sessionParams, markProfileUsed, resolveSessionProfileId, cdp, enableCdpDomains, activate, pointCursor, resolveCursorPoint, stringify, shapePageSearchRanking, runtimeEvaluate, agentContextId, grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult, performClick, focusWithPointer, domNodeClickExpression, domNodeEditableExpression, selectorClickExpression, selectorEditableExpression, selectorTextExpression, insertTextAndVerify, fillFocusedEditable } = dependencies;
+  type DomTarget = { nodeId: string } | { selector: string };
+
+  async function pointAtTarget(context: BrowserContext, tabId: number, target: DomTarget, action: "click" | "text") {
+    await activate(context, tabId);
+    await pointCursor(context, tabId, await resolveCursorPoint(context, tabId, target), action);
+    return (trusted: boolean) => "nodeId" in target
+      ? domNodeClickExpression(target.nodeId, { trusted })
+      : selectorClickExpression(target.selector, { trusted });
+  }
+
+  async function clickTarget(context: BrowserContext, tabId: number, locator: DomTarget) {
+    const click = await pointAtTarget(context, tabId, locator, "click");
+    const { point: target, inputRoute } = await performClick(context, tabId, click);
+    return stringify({ clicked: true, tabId, ...locator, target, inputRoute });
+  }
+
+  async function editTarget(context: BrowserContext, tabId: number, locator: DomTarget, value: string, mode: "append" | "replace" | "focus") {
+    const click = await pointAtTarget(context, tabId, locator, "text");
+    await focusWithPointer(context, tabId, () => click(true));
+    if (mode === "focus") return stringify(await runtimeEvaluate(context, tabId, focusExpression(locator)));
+    const options = { selectAll: mode === "replace", cursorAtEnd: mode === "append", includeSelect: mode === "replace" };
+    const expression = "nodeId" in locator ? domNodeEditableExpression(locator.nodeId, options) : selectorEditableExpression(locator.selector, options);
+    const before = await runtimeEvaluate(context, tabId, expression);
+    if (mode === "replace") return stringify(await fillFocusedEditable(context, tabId, before, value));
+    const after = await insertTextAndVerify(context, tabId, before, value);
+    return stringify({ typed: true, tabId, ...locator, length: value.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash });
+  }
+
   return {
-      browser_page_search: tool({
+      browser_page_search: defineBrowserOperation({
         description: "Search the current page with local semantic retrieval (auto by default) and return only relevant actionable page units.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          query: tool.schema.string().describe("What to find on the page, such as 'checkout button' or 'repository danger zone'."),
-          maxResults: tool.schema.number().int().positive().default(5),
-          maxUnits: tool.schema.number().int().positive().default(700).describe("Maximum page units to extract before ranking."),
-          embeddingCandidates: tool.schema.number().int().positive().default(120).describe("Maximum extracted units to embed before reranking."),
-          rerankCandidates: tool.schema.number().int().positive().default(8).describe("Top embedding candidates to rerank with the local reranker."),
-          detail: tool.schema.enum(["lean", "compact", "full", "debug"]).default("lean"),
-          scope: tool.schema.enum(["auto", "page", "viewport", "focused"]).default("auto").describe("Search the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
-          selector: tool.schema.string().optional().describe("Restrict search to a CSS selector root."),
-          containerNodeId: tool.schema.string().optional().describe("Restrict search to a node ID from browser_page_search, browser_visual_map, or browser_dom_snapshot."),
-          clip: tool.schema.object({
-            x: tool.schema.number(),
-            y: tool.schema.number(),
-            width: tool.schema.number(),
-            height: tool.schema.number(),
+          tabId: z.number().int().positive(),
+          query: z.string().describe("What to find on the page, such as 'checkout button' or 'repository danger zone'."),
+          maxResults: z.number().int().positive().default(5),
+          maxUnits: z.number().int().positive().default(700).describe("Maximum page units to extract before ranking."),
+          embeddingCandidates: z.number().int().positive().default(120).describe("Maximum extracted units to embed before reranking."),
+          rerankCandidates: z.number().int().positive().default(8).describe("Top embedding candidates to rerank with the local reranker."),
+          detail: z.enum(["lean", "compact", "full", "debug"]).default("lean"),
+          scope: z.enum(["auto", "page", "viewport", "focused"]).default("auto").describe("Search the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
+          selector: z.string().optional().describe("Restrict search to a CSS selector root."),
+          containerNodeId: z.string().optional().describe("Restrict search to a node ID from browser_page_search, browser_visual_map, or browser_dom_snapshot."),
+          clip: z.object({
+            x: z.number(),
+            y: z.number(),
+            width: z.number(),
+            height: z.number(),
           }).optional().describe("Restrict candidates to a viewport clip rectangle."),
-          mode: tool.schema.enum(["auto", "semantic", "lexical", "deep", "snowflake", "hybrid"]).default("auto").describe("Retrieval strategy. Auto = lexical first, escalating to the active semantic model. Semantic = always the active adaptive embedding model (snowflake is a deprecated alias). Deep = Qwen embedding + reranker."),
-          timeoutMs: tool.schema.number().int().positive().default(120000),
+          mode: z.enum(["auto", "semantic", "lexical", "deep", "snowflake", "hybrid"]).default("auto").describe("Retrieval strategy. Auto = lexical first, escalating to the active semantic model. Semantic = always the active adaptive embedding model (snowflake is a deprecated alias). Deep = Qwen embedding + reranker."),
+          timeoutMs: z.number().int().positive().default(120000),
         },
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context);
@@ -82,25 +112,25 @@ export function createInspectionOperations(dependencies: Dependencies) {
           }, args.detail));
         },
       }),
-      browser_visual_map: tool({
+      browser_visual_map: defineBrowserOperation({
         description: "Return lean visual UI boxes for visible controls and containers without screenshot payloads.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          query: tool.schema.string().optional().describe("Optional target such as 'save button' or 'settings dialog'. Matching only affects ordering."),
-          scope: tool.schema.enum(["auto", "page", "viewport", "focused"]).default("auto").describe("Map the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
-          selector: tool.schema.string().optional().describe("Restrict mapping to a CSS selector root."),
-          nodeId: tool.schema.string().optional().describe("Restrict mapping to a node ID from a previous browser_page_search, browser_visual_map, or browser_dom_snapshot call."),
-          clip: tool.schema.object({
-            x: tool.schema.number(),
-            y: tool.schema.number(),
-            width: tool.schema.number(),
-            height: tool.schema.number(),
+          tabId: z.number().int().positive(),
+          query: z.string().optional().describe("Optional target such as 'save button' or 'settings dialog'. Matching only affects ordering."),
+          scope: z.enum(["auto", "page", "viewport", "focused"]).default("auto").describe("Map the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
+          selector: z.string().optional().describe("Restrict mapping to a CSS selector root."),
+          nodeId: z.string().optional().describe("Restrict mapping to a node ID from a previous browser_page_search, browser_visual_map, or browser_dom_snapshot call."),
+          clip: z.object({
+            x: z.number(),
+            y: z.number(),
+            width: z.number(),
+            height: z.number(),
           }).optional().describe("Restrict mapping to a viewport clip rectangle."),
-          maxResults: tool.schema.number().int().positive().default(80),
-          detail: tool.schema.enum(["lean", "debug"]).default("lean"),
-          vision: tool.schema.enum(["auto", "off", "force"]).default("auto").describe("Optional local screenshot detector. Auto only runs when DOM mapping finds no elements."),
-          labels: tool.schema.array(tool.schema.string()).optional().describe("Candidate labels for the optional screenshot detector."),
-          timeoutMs: tool.schema.number().int().positive().default(120000),
+          maxResults: z.number().int().positive().default(80),
+          detail: z.enum(["lean", "debug"]).default("lean"),
+          vision: z.enum(["auto", "off", "force"]).default("auto").describe("Optional local screenshot detector. Auto only runs when DOM mapping finds no elements."),
+          labels: z.array(z.string()).optional().describe("Candidate labels for the optional screenshot detector."),
+          timeoutMs: z.number().int().positive().default(120000),
         },
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context);
@@ -137,16 +167,16 @@ export function createInspectionOperations(dependencies: Dependencies) {
           return stringify(map);
         },
       }),
-      browser_page_inspect: tool({
+      browser_page_inspect: defineBrowserOperation({
         description: "Return focused zoom-in DOM context for a page-search node ID or CSS selector.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          nodeId: tool.schema.string().optional().describe("Node ID from browser_page_search or browser_dom_snapshot."),
-selector: tool.schema.string().optional().describe("CSS selector to inspect when nodeId is not available."),
-          depth: tool.schema.number().int().min(0).default(2),
-          maxChildren: tool.schema.number().int().positive().default(30),
-          maxText: tool.schema.number().int().positive().default(400),
-          detail: tool.schema.enum(["lean", "compact", "full", "debug"]).default("lean").describe("Includes verbose target html and styles only with debug."),
+          tabId: z.number().int().positive(),
+          nodeId: z.string().optional().describe("Node ID from browser_page_search or browser_dom_snapshot."),
+selector: z.string().optional().describe("CSS selector to inspect when nodeId is not available."),
+          depth: z.number().int().min(0).default(2),
+          maxChildren: z.number().int().positive().default(30),
+          maxText: z.number().int().positive().default(400),
+          detail: z.enum(["lean", "compact", "full", "debug"]).default("lean").describe("Includes verbose target html and styles only with debug."),
         },
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context);
@@ -158,104 +188,76 @@ selector: tool.schema.string().optional().describe("CSS selector to inspect when
           }));
         },
       }),
-      browser_dom_click: tool({
+      browser_dom_click: defineBrowserOperation({
         description: "Click a DOM node ID returned by browser_dom_snapshot.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          nodeId: tool.schema.string(),
+          tabId: z.number().int().positive(),
+          nodeId: z.string(),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { nodeId: args.nodeId }), "click");
-          const { point: target, inputRoute } = await performClick(context, args.tabId, (trusted: boolean) => domNodeClickExpression(args.nodeId, { trusted }));
-          return stringify({ clicked: true, tabId: args.tabId, nodeId: args.nodeId, target, inputRoute });
+        execute({ tabId, nodeId }, context) {
+          return clickTarget(context, tabId, { nodeId });
         },
       }),
-      browser_dom_type: tool({
+      browser_dom_type: defineBrowserOperation({
         description: "Focus, append to, or replace text in a DOM node returned by browser_dom_snapshot.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          nodeId: tool.schema.string(),
-          text: tool.schema.string(),
-          mode: tool.schema.enum(["append", "replace", "focus"]).default("append"),
+          tabId: z.number().int().positive(),
+          nodeId: z.string(),
+          text: z.string(),
+          mode: z.enum(["append", "replace", "focus"]).default("append"),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { nodeId: args.nodeId }), "text");
-          await focusWithPointer(context, args.tabId, () => domNodeClickExpression(args.nodeId, { trusted: true }));
-          if (args.mode === "focus") return stringify(await runtimeEvaluate(context, args.tabId, focusExpression({ nodeId: args.nodeId })));
-          const before = await runtimeEvaluate(context, args.tabId, domNodeEditableExpression(args.nodeId, {
-            selectAll: args.mode === "replace",
-            cursorAtEnd: args.mode === "append",
-            includeSelect: args.mode === "replace",
-          }));
-          if (args.mode === "replace") return stringify(await fillFocusedEditable(context, args.tabId, before, args.text));
-          const after = await insertTextAndVerify(context, args.tabId, before, args.text);
-          return stringify({ typed: true, tabId: args.tabId, nodeId: args.nodeId, length: args.text.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash });
+        execute({ tabId, nodeId, text, mode }, context) {
+          return editTarget(context, tabId, { nodeId }, text, mode);
         },
       }),
-      browser_locator_count: tool({
+      browser_locator_count: defineBrowserOperation({
         description: "Count elements matching a CSS selector in a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          selector: tool.schema.string(),
+          tabId: z.number().int().positive(),
+          selector: z.string(),
         },
         async execute(args, context) {
           const count = await runtimeEvaluate(context, args.tabId, `(() => { const selector = ${JSON.stringify(args.selector)}; try { return document.querySelectorAll(selector).length; } catch (error) { throw new Error('Invalid selector: ' + selector + ': ' + error.message); } })()`);
           return stringify({ count });
         },
       }),
-      browser_locator_click: tool({
+      browser_locator_click: defineBrowserOperation({
         description: "Click the first element matching a CSS selector in a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          selector: tool.schema.string(),
+          tabId: z.number().int().positive(),
+          selector: z.string(),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { selector: args.selector }), "click");
-          const { point: target, inputRoute } = await performClick(context, args.tabId, (trusted: boolean) => selectorClickExpression(args.selector, { trusted }));
-          return stringify({ clicked: true, tabId: args.tabId, selector: args.selector, target, inputRoute });
+        execute({ tabId, selector }, context) {
+          return clickTarget(context, tabId, { selector });
         },
       }),
-      browser_locator_fill: tool({
+      browser_locator_fill: defineBrowserOperation({
         description: "Focus, append to, or replace the first editable element matching a CSS selector.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          selector: tool.schema.string(),
-          value: tool.schema.string(),
-          mode: tool.schema.enum(["append", "replace", "focus"]).default("replace"),
+          tabId: z.number().int().positive(),
+          selector: z.string(),
+          value: z.string(),
+          mode: z.enum(["append", "replace", "focus"]).default("replace"),
         },
-        async execute(args, context) {
-          await activate(context, args.tabId);
-          await pointCursor(context, args.tabId, await resolveCursorPoint(context, args.tabId, { selector: args.selector }), "text");
-          await focusWithPointer(context, args.tabId, () => selectorClickExpression(args.selector, { trusted: true }));
-          if (args.mode === "focus") return stringify(await runtimeEvaluate(context, args.tabId, focusExpression({ selector: args.selector })));
-          const before = await runtimeEvaluate(context, args.tabId, selectorEditableExpression(args.selector, {
-            selectAll: args.mode === "replace",
-            cursorAtEnd: args.mode === "append",
-            includeSelect: args.mode === "replace",
-          }));
-          if (args.mode === "replace") return stringify(await fillFocusedEditable(context, args.tabId, before, args.value));
-          const after = await insertTextAndVerify(context, args.tabId, before, args.value);
-          return stringify({ typed: true, tabId: args.tabId, selector: args.selector, length: args.value.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash });
+        execute({ tabId, selector, value, mode }, context) {
+          return editTarget(context, tabId, { selector }, value, mode);
         },
       }),
-      browser_locator_text: tool({
+      browser_locator_text: defineBrowserOperation({
         description: "Read text from the first element matching a CSS selector in a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          selector: tool.schema.string(),
+          tabId: z.number().int().positive(),
+          selector: z.string(),
         },
         async execute(args, context) {
           return stringify(await runtimeEvaluate(context, args.tabId, selectorTextExpression(args.selector)));
         },
       }),
-      browser_set_file_input: createFileInputOperation({ tool, cdp, enableCdpDomains, stringify, agentContextId }),
-      browser_clipboard_read_text: tool({
+      browser_set_file_input: createFileInputOperation({ cdp, enableCdpDomains, stringify, agentContextId }),
+      browser_clipboard_read_text: defineBrowserOperation({
         description: "Read plain text from the browser clipboard in a controlled tab context.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           await activate(context, args.tabId);
@@ -264,11 +266,11 @@ selector: tool.schema.string().optional().describe("CSS selector to inspect when
           return stringify({ text });
         },
       }),
-      browser_clipboard_write_text: tool({
+      browser_clipboard_write_text: defineBrowserOperation({
         description: "Write plain text to the browser clipboard in a controlled tab context.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          text: tool.schema.string(),
+          tabId: z.number().int().positive(),
+          text: z.string(),
         },
         async execute(args, context) {
           await activate(context, args.tabId);

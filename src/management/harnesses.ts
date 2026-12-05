@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runtimeDir } from "../cli/native-host.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { harnessDefinitions,harnessEnv,harnessTargets } from "../shared/harnesses.ts";
 import { record } from "../shared/values.ts";
 import { type HarnessId,managedConfiguration,planConfiguration } from "./configuration.ts";
@@ -62,10 +63,11 @@ export function detectHarnesses(home = os.homedir(), { versions = true } = {}): 
   });
 }
 
-export function planHarness(harness: Harness, runtimeDir: string, action: "install" | "uninstall" = "install"): FileChange {
+export function planHarness(harness: Harness, runtimeDir: string, action: "install" | "uninstall" = "install", interpreter?: string): FileChange {
   if (!harness.supported) throw new Error(`${harness.label} is unsupported on ${process.platform}`);
   const before = fs.existsSync(harness.configPath) ? fs.readFileSync(harness.configPath, "utf8") : null;
   const after = planConfiguration(before ?? "", { client: harness.id, action,
+    interpreter: interpreter ?? (action === "install" && harness.id !== "opencode" ? chooseNodeRuntime(runtimeDir) : undefined),
     version: harness.version ?? undefined, serverPath: path.join(runtimeDir, harness.id === "opencode" ? "plugin.mjs" : "mcp.mjs") });
   return { filePath: harness.configPath, before, after: action === "uninstall" && before === null ? null : after };
 }

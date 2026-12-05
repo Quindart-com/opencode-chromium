@@ -10,8 +10,7 @@ const EXTENSION_ID_ENV = "OPENCODE_BROWSER_EXTENSION_ID";
 const USER_DATA_ENV = "OPENCODE_BROWSER_USER_DATA_DIR";
 const PREFERENCES_ENV = "OPENCODE_BROWSER_PREFERENCES_PATH";
 
-import { BROWSERS, browserUserDataRoot, chromiumProfileDirectories } from "../src/cli/browsers.ts";
-import { firefoxProfiles } from "../src/cli/firefox-profiles.ts";
+import { BROWSERS, browserUserDataRoot, chromiumProfileDirectories, firefoxProfiles } from "../src/cli/browsers.ts";
 import { readJsonIfPresent } from "../src/shared/node-files.ts";
 
 function usage() {

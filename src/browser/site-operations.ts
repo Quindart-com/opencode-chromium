@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { noteCatalogUsage } from "../core/telemetry.ts";
 import { PLUGIN_VERSION } from "../core/versions.ts";
 import {
   createSiteResolver,
@@ -202,6 +203,7 @@ export function createSiteOperations(
         if (current.kind === "catalog") {
           const operations = await catalog.resolve(current, task);
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+          noteCatalogUsage(operations.length ? "resolve_hit" : "resolve_miss");
           return { matches: operations.slice(0, 3).map(operation => ({
             handle: storeHandle({ kind: "catalog", operation, scope, until }),
             key: operation.id,
@@ -237,10 +239,15 @@ export function createSiteOperations(
         if (handle && (!hit || hit.kind !== current.kind || hit.scope !== scope || hit.until <= Date.now())) throw Error("SITE_HANDLE_MISMATCH");
         if (current.kind === "catalog") {
           const operations = hit?.kind === "catalog" ? [hit.operation] : await catalog.resolve(current, task!);
-          if (operations.length !== 1) throw Error("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
+          if (operations.length !== 1) {
+            noteCatalogUsage("resolve_miss");
+            throw Error("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
+          }
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+          if (!hit) noteCatalogUsage("resolve_hit");
           const data = await catalog.read(current, operations[0]!);
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+          noteCatalogUsage("read");
           return { data, source: "Verified public API for " + current.url.hostname, retrievedAt: new Date().toISOString() };
         }
         const { profile, grant, item, name } = current;

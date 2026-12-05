@@ -1,4 +1,4 @@
-import type { UsageDay } from "../../../src/shared/decision-usage.ts";
+import type { UsageDay } from "../../../src/shared/decision-catalog.ts";
 import { t } from "../../i18n";
 
 export default function UsageTrend({ days }: { days: UsageDay[] }) {

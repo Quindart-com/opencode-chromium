@@ -9,6 +9,6 @@ export function zarazPayload(input: unknown, endpoint: string) {
   return { events: batch.events.map(({ dimensions, count }) => ({
     client: { __zarazTrack: dimensions.tool === "runtime" ? "opencode_runtime_health" : "opencode_tool_outcome",
       ...dimensions, occurrences: count, schema_version: 1, cid },
-    system: { cookies: {}, page, device: { "user-agent": "OpenCodeBrowserDiagnostics/1" } },
+    system: { cookies: {}, page },
   })) };
 }

@@ -29,7 +29,6 @@ import { createInputOperations } from "./operation-groups/input.ts";
 import { createInspectionOperations } from "./operation-groups/inspection.ts";
 import { createSessionOperations } from "./operation-groups/session.ts";
 import { createOperationSessionRuntime } from "./session-runtime.ts";
-const tool = Object.assign(defineBrowserOperation, { schema: z });
 type SearchResult = z.infer<typeof candidateSchema>;
 
 const operationSession = createOperationSessionRuntime();
@@ -415,7 +414,7 @@ async function fetchConsoleSourceMaps(context: BrowserContext, tabId: number, ev
   return resolver;
 }
 
-const networkInspectOperation = Object.assign(tool({
+const networkInspectOperation = Object.assign(defineBrowserOperation({
   description: "Inspect one controlled tab's request/response lifecycle with bounded, redacted detail.",
   args: NETWORK_INSPECT_ARGS,
   async execute(args, context) {

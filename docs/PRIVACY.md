@@ -93,11 +93,16 @@ no analytics. Help and release-note links open GitHub only when you select them.
   bundle (a standard Hugging Face transformer) to a local cache directory you
   can inspect and delete from the extension popup. Local semantic inference
   happens in the native host. Model downloads contact the model distributor.
-- **Local diagnostics.** Version 3.0.0 keeps diagnostics on your machine by default.
-  The diagnostics preference starts on. A separately configured build can send bounded, aggregated
-  tool outcomes, allowlisted error codes, coarse timing, retry/recovery categories,
-  release, browser family/major version and OS family through a Quindart endpoint
-  to Google Analytics 4 when the release has a configured collector endpoint.
+- **Anonymous diagnostics.** Diagnostics are on by default. The native host sends bounded, aggregated
+  tool outcomes, allowlisted error codes, coarse timing, retry/recovery and memory reuse
+  categories, release, browser family/version and OS family through Cloudflare to
+  Google Analytics 4. Counters also cover host starts, possible unclean exits,
+  extension installs and updates, tool and observation-mode usage, local embedding
+  enablement and allowlisted model families, inference batch-size and latency ranges,
+  and coarse failure codes. They include decision model family and route, text or
+  image mode, outcome and latency, and ranges for batch totals of provider-reported
+  input tokens and cost when present. They include Action Memory enablement and
+  replay-size ranges, site-registry consent state, and catalog hits, misses and reads.
   Disable this in **Settings → Anonymous diagnostics** at any time. This applies to
   existing installations as well as new ones. Firefox also respects its optional
   technical-data permission. No browsing content, URLs/domains, profile identifiers,
@@ -105,10 +110,12 @@ no analytics. Help and release-note links open GitHub only when you select them.
   Counters stay in memory until sent or discarded; disabling clears pending counters.
   A local running marker can report a possible crash, forced termination, or shutdown
   as an unclean exit on the next start. Each batch uses a fresh random analytics client
-  ID. The standalone collector excludes source IPs and browser user-agent strings from forwarded
-  diagnostics and denies advertising consent. A Zaraz deployment controls forwarding and
-  consent in the Cloudflare zone. Network services receive normal
-  connection metadata. Diagnostics are used only to measure and improve reliability.
+  ID. The Cloudflare zone controls forwarding and consent. Network services receive normal
+  connection metadata. We exclude IP addresses from the diagnostics payload and do not
+  store them in diagnostics. Cloudflare can derive country and first-level region from
+  the connection for analytics. The direct collector forwards those codes and excludes
+  the source IP, city, coordinates and raw browser user-agent string. Diagnostics are used
+  to measure use and improve the product and its reliability.
   See [diagnostics](telemetry.md) for the fields, exclusions, environment opt-out and
   delivery limits.
 - **No extension account.** Provider accounts and their data-handling

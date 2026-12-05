@@ -139,7 +139,3 @@ CREATE INDEX IF NOT EXISTS idx_action_profiles_profile ON memory_action_profiles
 CREATE INDEX IF NOT EXISTS idx_chain_profiles_profile ON memory_chain_profiles(profile_id, item_id);
 CREATE INDEX IF NOT EXISTS idx_event_profiles_profile ON memory_event_profiles(profile_id, item_id);
 `;
-
-export function stepFingerprint(chainId: string | number, position: number) {
-  return `${chainId}:${position}`;
-}

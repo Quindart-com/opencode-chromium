@@ -14,7 +14,6 @@ export const providerSettingsSchema = z.object({
   keyEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).default(decisionServices.typesafe.keyEnv),
 });
 export type ProviderSettings = z.infer<typeof providerSettingsSchema>;
-export const LUNA_MODEL = decisionChoice({ provider: "openai-decisions", route: "openrouter" })!.model;
 export function providerModel(settings: ProviderSettings, image = false): string | null {
   if (settings.provider === "off") return null;
   const choice = decisionChoice(settings);

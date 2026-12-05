@@ -3,7 +3,7 @@ import { record } from "../../../src/shared/values.ts";
 import { selectRecipe } from "../decisions/recipes.ts";
 import { memoryCommandSchema } from "./commands.ts";
 import type { MemoryStore } from "./index.ts";
-import { candidateRecipes } from "./recipe-candidates.ts";
+import { candidateRecipes } from "./store-query.ts";
 
 // Browser-session operations that only need the local store. The extension
 // host handles its own tab bindings, contribution grants and admin commands.

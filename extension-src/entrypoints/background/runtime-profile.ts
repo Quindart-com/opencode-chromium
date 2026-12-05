@@ -26,6 +26,19 @@ export function createProfileRuntime(dependencies: Dependencies) {
   const { chrome, IS_FIREFOX, PROFILE_STORAGE_KEY, VERSION_REMINDER_KEY, hostStatus, storageGet, storageSet, broadcastNativeStatus, versionCheck, acceptReconciliationToken } = dependencies;
   const rpc = dependencies.rpc as NativeRpc;
   let profileStatePromise: Promise<ProfileState> | null = null;
+  let announcedConnection = -1;
+  let pendingLifecycle: "install" | "update" | undefined;
+  function sendExtensionLifecycle() {
+    if (!pendingLifecycle || announcedConnection !== rpc.connectionGeneration()) return;
+    const reason = pendingLifecycle;
+    pendingLifecycle = undefined;
+    void rpc.request("telemetry.extensionLifecycle", { reason }).catch(() => { });
+  }
+  function recordExtensionLifecycle(reason: string) {
+    if (reason !== "install" && reason !== "update") return;
+    pendingLifecycle = reason;
+    sendExtensionLifecycle();
+  }
 function randomProfileId() {
     if (globalThis.crypto?.randomUUID)
         return globalThis.crypto.randomUUID();
@@ -71,12 +84,15 @@ async function setProfileLabel(label: unknown) {
 async function profileMetadata() {
     const profile = await getProfileState();
     const manifest = chrome.runtime.getManifest();
+    const browserName = browserNameFromUserAgent();
+    const versionPattern = IS_FIREFOX ? /Firefox\/(\d+(?:\.\d+)*)/ : browserName === "Microsoft Edge" ? /Edg\/(\d+(?:\.\d+)*)/ :
+        browserName === "Opera" ? /OPR\/(\d+(?:\.\d+)*)/ : /Chrome\/(\d+(?:\.\d+)*)/;
     return {
         profileId: profile.profileId,
         profileIdMasked: maskIdentifier(profile.profileId),
         profileLabel: profile.profileLabel,
-        browserName: browserNameFromUserAgent(),
-        browserVersion: navigator.userAgent?.match(/(?:Firefox|Edg|OPR|Chrome)\/(\d+(?:\.\d+)*)/)?.[1] ?? null,
+        browserName,
+        browserVersion: navigator.userAgent?.match(versionPattern)?.[1] ?? null,
         extensionId: chrome.runtime.id,
         extensionVersion: manifest.version,
         browserContractVersion: BROWSER_CONTRACT_VERSION,
@@ -84,7 +100,12 @@ async function profileMetadata() {
 }
 async function announceProfile() {
     const generation = ++versionCheck.generation;
-    const result = await rpc.request("profile.hello", { ...await profileMetadata(), uploadConsentVersion: 1 }).catch(() => null);
+    const connection = rpc.connectionGeneration();
+    const result = await rpc.request("profile.hello", { ...await profileMetadata(), uploadConsentVersion: 1, online: navigator.onLine }).catch(() => null);
+    if (record(result).registered === true && connection === rpc.connectionGeneration()) {
+        announcedConnection = connection;
+        sendExtensionLifecycle();
+    }
     const reminder = (await storageGet(VERSION_REMINDER_KEY).catch((): Record<string, unknown> => ({})))[VERSION_REMINDER_KEY] ?? null;
     if (generation !== versionCheck.generation || hostStatus.state !== "connected")
         return;
@@ -115,5 +136,5 @@ async function updateVersionBadge() {
     await chrome.action.setBadgeText({ text: notice && !notice.snoozed ? (notice.kind === "unknown" ? "?" : "!") : "" }).catch(() => { });
     await chrome.action.setBadgeBackgroundColor({ color: "#a86b00" }).catch(() => { });
 }
-  return { getProfileState, setProfileLabel, profileMetadata, publicProfile, sanitizeSemanticForPopup, announceProfile, applyHostVersions, updateVersionBadge };
+  return { getProfileState, setProfileLabel, profileMetadata, publicProfile, sanitizeSemanticForPopup, announceProfile, recordExtensionLifecycle, applyHostVersions, updateVersionBadge };
 }

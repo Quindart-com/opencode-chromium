@@ -25,7 +25,7 @@ export function parseRuntimeActivation(value: unknown): RuntimeActivation {
   if (typeof data.root !== "string" || !data.root) throw new TypeError("Runtime root is missing");
   for (const key of ["sourceRoot", "linkedAt", "fingerprint", "blockedAutomaticVersion"] as const) if (data[key] !== undefined && typeof data[key] !== "string") throw new TypeError(`Invalid runtime ${key}`);
   if (data.version !== undefined && data.version !== null && typeof data.version !== "string") throw new TypeError("Invalid runtime version");
-  for (const key of ["followBranch", "pendingReload", "stateIsolation", "autoUpdate"] as const) if (data[key] !== undefined && typeof data[key] !== "boolean") throw new TypeError(`Invalid runtime ${key}`);
+  for (const key of ["followBranch", "pendingReload", "stateIsolation", "autoUpdate", "automaticActivation"] as const) if (data[key] !== undefined && typeof data[key] !== "boolean") throw new TypeError(`Invalid runtime ${key}`);
   if (data.channel !== undefined && data.channel !== "development" && data.channel !== "production") throw new TypeError("Invalid runtime channel");
   if (data.generation !== undefined && (!Number.isSafeInteger(data.generation) || Number(data.generation) < 0)) throw new TypeError("Invalid runtime generation");
   if (data.stagedRelease !== undefined && (typeof record(data.stagedRelease).root !== "string" || typeof record(data.stagedRelease).version !== "string")) throw new TypeError("Invalid staged release");
@@ -41,12 +41,13 @@ export function parseRuntimeActivation(value: unknown): RuntimeActivation {
 // The same short lock protects startup leases and pointer changes. Downloads
 // never hold this lock, so starting an agent never waits for an installation.
 const RUNTIME_GATE = "runtime-gate.lock";
+export const AUTOMATIC_ACTIVATION_GATE = "automatic-activation.lock";
 const LOCK_RETRY_MAX_MS = 50;
 
-export async function withRuntimeLock<T>(dir: string, action: () => T | Promise<T>, name = RUNTIME_GATE): Promise<T> {
+export async function withRuntimeLock<T>(dir: string, action: () => T | Promise<T>, name = RUNTIME_GATE, waitMs = 5000): Promise<T> {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, name), deadline = Date.now() + 5000;
-  const shortGate = name === RUNTIME_GATE;
+  const file = path.join(dir, name), deadline = Date.now() + waitMs;
+  const shortGate = name === RUNTIME_GATE || name === AUTOMATIC_ACTIVATION_GATE;
   let backoffMs = shortGate ? 4 : LOCK_RETRY_MAX_MS;
   let descriptor;
   for (;;) {

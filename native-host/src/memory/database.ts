@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EmbeddingResult } from "./embedding-service.ts";
 export type SqlValue = string | number | bigint | Uint8Array | null;
 
 export interface Statement {
@@ -13,6 +14,21 @@ export interface Database {
   prepare(sql: string): Statement;
   close(finalizeStatements?: boolean): void;
 }
+
+/** Structural store contract shared by memory helpers. */
+export interface MemoryStorePort {
+  readonly db: Database;
+  readonly meta: Record<string, unknown>;
+  readonly open?: boolean;
+  writeMeta?(key: string, value: unknown): unknown;
+  noteEmbeddingAttempt?(count: number): unknown;
+  noteEmbeddingFailure?(error: unknown): unknown;
+  usageEvent?(event: { eventType: string; stepsReused?: number; profileId?: string | null }): unknown;
+  touchFailureHits?(fingerprints: string[]): unknown;
+  reindex(options: { embed: (texts: string[]) => Promise<EmbeddingResult> }): Promise<unknown> | unknown;
+}
+
+export type CompositionStore = Pick<MemoryStorePort, "db" | "meta">;
 
 export function integerField(value: unknown, key: string): number {
   if (value === null || typeof value !== "object" || !(key in value)) throw new Error(`Missing database field: ${key}`);

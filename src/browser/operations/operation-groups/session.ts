@@ -5,18 +5,11 @@ import { browserRequest,listBrowserProfiles,resolveBrowserProfile } from "../../
 import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 import { assertNavigationAllowed } from "../../url-policy.ts";
 import { pageStateExpression } from '../page-state.ts';
-export { keyDispatchEvents,parseKeyPress } from "../../keyboard.ts";
-export { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
-export { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
 
-// The browser operation engine is intentionally adapter-neutral. MCP, OpenCode,
-// and direct SDK adapters all consume this same operation registry.
-
-const tool = Object.assign(defineBrowserOperation, { schema: z });
 export function createSessionOperations(dependencies: Dependencies) {
   const { keepHiddenTabRendering, selectedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, markProfileUsed, resolveSessionProfileId, extensionProfileRequest, extensionRequest, addProfileToTabResult, clearTabCache, clearSessionCache, cdp, enableCdpDomains, activate, stringify, navigateDataUrl, runtimeEvaluate, navigateHistory, waitForPageReady } = dependencies;
   return {
-      browser_status: tool({
+      browser_status: defineBrowserOperation({
         description: "Check the agent-browser native host connection status.",
         args: {},
         async execute(_args, context) {
@@ -35,14 +28,14 @@ export function createSessionOperations(dependencies: Dependencies) {
           return stringify({ host, selectedProfileId: selectedProfilesBySession.get(sessionKey(context)) ?? null, extension });
         },
       }),
-      browser_list_profiles: tool({
+      browser_list_profiles: defineBrowserOperation({
         description: "List currently connected browser profiles available to OpenCode. Closed profiles are not launched or returned.",
         args: {},
         async execute() {
           return stringify({ profiles: await listBrowserProfiles() });
         },
       }),
-      browser_selected_profile: tool({
+      browser_selected_profile: defineBrowserOperation({
         description: "Return the browser profile selected for this OpenCode session, if any.",
         args: {},
         async execute(_args, context) {
@@ -52,10 +45,10 @@ export function createSessionOperations(dependencies: Dependencies) {
           return stringify({ selectedProfileId, selectedProfile, profiles });
         },
       }),
-      browser_select_profile: tool({
+      browser_select_profile: defineBrowserOperation({
         description: "Select which connected browser profile subsequent browser tools should use.",
         args: {
-          profileId: tool.schema.string().describe("Profile ID from browser_list_profiles"),
+          profileId: z.string().describe("Profile ID from browser_list_profiles"),
         },
         async execute(args, context) {
           const profile = await resolveBrowserProfile(args.profileId);
@@ -65,11 +58,11 @@ export function createSessionOperations(dependencies: Dependencies) {
           return stringify({ selected: true, profileId: profile.profileId, profileLabel: profile.profileLabel ?? null, browserName: profile.browserName ?? null });
         },
       }),
-      browser_name_profile: tool({
+      browser_name_profile: defineBrowserOperation({
         description: "Set a local label for a connected browser profile, such as work or personal.",
         args: {
-          profileId: tool.schema.string().optional().describe("Profile ID from browser_list_profiles. Defaults to the selected profile."),
-          label: tool.schema.string().describe("Short local label for this browser profile."),
+          profileId: z.string().optional().describe("Profile ID from browser_list_profiles. Defaults to the selected profile."),
+          label: z.string().describe("Short local label for this browser profile."),
         },
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context, args.profileId ?? null);
@@ -77,17 +70,17 @@ export function createSessionOperations(dependencies: Dependencies) {
           return stringify(result);
         },
       }),
-      browser_capabilities: tool({
+      browser_capabilities: defineBrowserOperation({
         description: "List capabilities advertised by the agent-browser extension.",
         args: {},
         async execute(_args, context) {
           return stringify(await extensionRequest(context, "getInfo"));
         },
       }),
-      browser_list_tabs: tool({
+      browser_list_tabs: defineBrowserOperation({
         description: "List this session's tabs or user tabs available for an approved claim.",
         args: {
-          scope: tool.schema.enum(["session", "user"]).default("user"),
+          scope: z.enum(["session", "user"]).default("user"),
         },
         async execute(args, context) {
           const method = args.scope === "session" ? "getTabs" : "getUserTabs";
@@ -95,7 +88,7 @@ export function createSessionOperations(dependencies: Dependencies) {
           return stringify(addProfileToTabResult(result, profileId));
         },
       }),
-      browser_selected_tab: tool({
+      browser_selected_tab: defineBrowserOperation({
         description: "Return the current logical tab selected for this browser session.",
         args: {},
         async execute(_args, context) {
@@ -103,17 +96,17 @@ export function createSessionOperations(dependencies: Dependencies) {
           return stringify(result ? addProfileToTabResult(result, profileId) : null);
         },
       }),
-      browser_get_tab: tool({
+      browser_get_tab: defineBrowserOperation({
         description: "Get metadata for a controlled Chromium tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           const { profileId, result } = await extensionProfileRequest(context, "getTab", { tabId: args.tabId });
           return stringify(addProfileToTabResult(result, profileId));
         },
       }),
-      browser_new_tab: tool({
+      browser_new_tab: defineBrowserOperation({
         description: "Create a new Chromium tab controlled by OpenCode.",
         args: {},
         async execute(_args, context) {
@@ -121,34 +114,34 @@ export function createSessionOperations(dependencies: Dependencies) {
           return stringify(addProfileToTabResult(result, profileId));
         },
       }),
-      browser_claim_tab: tool({
+      browser_claim_tab: defineBrowserOperation({
         description: "Complete an approved claim of a tab in the selected profile.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          profileId: tool.schema.string(),
-          claimToken: tool.schema.string(),
+          tabId: z.number().int().positive(),
+          profileId: z.string(),
+          claimToken: z.string(),
         },
         async execute(args, context) {
           const { profileId, result } = await extensionProfileRequest(context, "claimUserTab", args);
           return stringify(addProfileToTabResult(result, profileId));
         },
       }),
-      browser_name_session: tool({
+      browser_name_session: defineBrowserOperation({
         description: "Name the current browser automation session and tab group.",
         args: {
-          name: tool.schema.string(),
+          name: z.string(),
         },
         async execute(args, context) {
           return stringify(await extensionRequest(context, "nameSession", { name: args.name }));
         },
       }),
-      browser_navigate: tool({
+      browser_navigate: defineBrowserOperation({
         description: "Navigate a controlled Chromium tab to a URL. Creates a tab when tabId is omitted.",
         args: {
-          url: tool.schema.string().url().describe("Destination URL"),
-          tabId: tool.schema.number().int().positive().optional().describe("Existing controlled tab ID"),
-          waitUntil: tool.schema.enum(["none", "domcontentloaded", "load"]).default("domcontentloaded"),
-          timeoutMs: tool.schema.number().int().positive().default(15000),
+          url: z.string().url().describe("Destination URL"),
+          tabId: z.number().int().positive().optional().describe("Existing controlled tab ID"),
+          waitUntil: z.enum(["none", "domcontentloaded", "load"]).default("domcontentloaded"),
+          timeoutMs: z.number().int().positive().default(15000),
         },
 async execute(args, context) {
           assertNavigationAllowed(args.url, context?.urlPolicy);
@@ -169,38 +162,38 @@ async execute(args, context) {
           return stringify({ profileId, tabId: tab.id, url: args.url, readiness });
         },
       }),
-      browser_reload: tool({
+      browser_reload: defineBrowserOperation({
         description: "Reload a controlled Chromium tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          bypassCache: tool.schema.boolean().default(false),
+          tabId: z.number().int().positive(),
+          bypassCache: z.boolean().default(false),
         },
         async execute(args, context) {
           return stringify(await extensionRequest(context, "reloadTab", { tabId: args.tabId, bypassCache: args.bypassCache }));
         },
       }),
-      browser_back: tool({
+      browser_back: defineBrowserOperation({
         description: "Navigate a controlled Chromium tab back in its history.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           return stringify(await navigateHistory(context, args.tabId, -1));
         },
       }),
-      browser_forward: tool({
+      browser_forward: defineBrowserOperation({
         description: "Navigate a controlled Chromium tab forward in its history.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           return stringify(await navigateHistory(context, args.tabId, 1));
         },
       }),
-      browser_close_tab: tool({
+      browser_close_tab: defineBrowserOperation({
         description: "Close a controlled Chromium tab and remove it from the session.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           const result = await extensionRequest(context, "closeTab", { tabId: args.tabId });
@@ -208,34 +201,34 @@ async execute(args, context) {
           return stringify(result);
         },
       }),
-      browser_history: tool({
+      browser_history: defineBrowserOperation({
         description: "Search recent browser history through the extension history API.",
         args: {
-          query: tool.schema.string().default(""),
-          limit: tool.schema.number().int().positive().default(25),
-          from: tool.schema.string().optional(),
-          to: tool.schema.string().optional(),
+          query: z.string().default(""),
+          limit: z.number().int().positive().default(25),
+          from: z.string().optional(),
+          to: z.string().optional(),
         },
         async execute(args, context) {
           return stringify(await extensionRequest(context, "getUserHistory", args));
         },
       }),
-      browser_screenshot: tool({
+      browser_screenshot: defineBrowserOperation({
         description: "Capture a screenshot from a Chromium tab via CDP. fullPage:false captures the visible viewport; fullPage:true captures the entire scrollable page. The payload is sized for direct visual inspection.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          fullPage: tool.schema.boolean().default(false).describe("false (default) captures the visible viewport; true captures the full scrollable page height."),
-          format: tool.schema.enum(["png", "jpeg", "webp"]).default("png").describe("Capture format. jpeg and webp are significantly smaller than png."),
-          quality: tool.schema.number().int().min(0).max(100).optional().describe("Compression quality for jpeg and webp. Ignored for png."),
-          allowFormatFallback: tool.schema.boolean().default(true),
-          clip: tool.schema.object({
-            x: tool.schema.number(),
-            y: tool.schema.number(),
-            width: tool.schema.number(),
-            height: tool.schema.number(),
-            scale: tool.schema.number().optional(),
+          tabId: z.number().int().positive(),
+          fullPage: z.boolean().default(false).describe("false (default) captures the visible viewport; true captures the full scrollable page height."),
+          format: z.enum(["png", "jpeg", "webp"]).default("png").describe("Capture format. jpeg and webp are significantly smaller than png."),
+          quality: z.number().int().min(0).max(100).optional().describe("Compression quality for jpeg and webp. Ignored for png."),
+          allowFormatFallback: z.boolean().default(true),
+          clip: z.object({
+            x: z.number(),
+            y: z.number(),
+            width: z.number(),
+            height: z.number(),
+            scale: z.number().optional(),
           }).optional(),
-          timeoutMs: tool.schema.number().int().positive().default(30000),
+          timeoutMs: z.number().int().positive().default(30000),
         },
         async execute(args, context) {
           await activate(context, args.tabId);

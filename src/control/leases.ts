@@ -2,13 +2,14 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { withRuntimeLock } from "./state.ts";
+import { AUTOMATIC_ACTIVATION_GATE,withRuntimeLock } from "./state.ts";
 
 export interface ParticipantState {
   id: string; pid: number; kind: "supervisor" | "runtime" | "host";
   version: string; root?: string; inFlight: number; sessions: string[]; approvals: number;
   contractVersion?: number; desiredVersion?: string; harness?: string; profileId?: string; heartbeatAt?: number; draining?: boolean;
   abandonedAt?: number; approvalExpiresAt?: number;
+  activityAt?: number;
   prepared?: string; committed?: string; error?: string;
   profiles?: string[];
 }
@@ -19,6 +20,7 @@ export interface SwitchJournal {
 }
 export const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const HOST_IDLE_PUBLISH_MS = 25;
+export const AUTOMATIC_UPDATE_QUIET_MS = 10000;
 export function processAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
 }
@@ -62,11 +64,17 @@ export function participants(dir: string): ParticipantState[] {
   });
 }
 export function participantBusy(row: ParticipantState) { return row.inFlight > 0 || row.sessions.length > 0 || row.approvals > 0; }
+export function runtimeIsQuiet(dir: string, now: number) {
+  return !participants(dir).some(row =>
+    participantActive(row) && (row.inFlight > 0 || row.approvals > 0) ||
+    now - (row.activityAt ?? Number.NEGATIVE_INFINITY) < AUTOMATIC_UPDATE_QUIET_MS);
+}
 // Reap only after every extension has independently confirmed that no session remains.
 export function reapParticipants(dir: string, verifiedProfiles: readonly string[] = []) {
   for (const row of participants(dir)) {
     const independentlyIdle = row.inFlight === 0 && row.approvals === 0 && !!row.profiles?.length && row.profiles.every(id => verifiedProfiles.includes(id));
-    if (!participantActive(row) && (!participantBusy(row) || independentlyIdle)) fs.rmSync(path.join(dir, "participants", `${row.id}.json`), { force: true });
+    const idleRecordExpired = !participantBusy(row) && Date.now() - (row.activityAt ?? 0) >= AUTOMATIC_UPDATE_QUIET_MS;
+    if (!participantActive(row) && (idleRecordExpired || independentlyIdle)) fs.rmSync(path.join(dir, "participants", `${row.id}.json`), { force: true });
   }
 }
 export function createParticipant(dir: string, kind: ParticipantState["kind"], version: string, root?: string, metadata: Partial<ParticipantState> = {}) {
@@ -77,11 +85,13 @@ export function createParticipant(dir: string, kind: ParticipantState["kind"], v
   const folder = path.join(dir, "participants");
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   const file = path.join(folder, `${state.id}.json`);
+  const automaticGate = path.join(dir, AUTOMATIC_ACTIVATION_GATE);
   let closed = false;
   let hostIdleWrite: ReturnType<typeof setTimeout> | undefined;
   const publish = (patch: Partial<ParticipantState> = {}) => {
     if (closed) return;
     const next = { ...state, ...patch, heartbeatAt: Date.now() };
+    if (next.inFlight !== state.inFlight || next.approvals !== state.approvals) next.activityAt = next.heartbeatAt;
     atomicJson(file, next);
     clearTimeout(hostIdleWrite);
     hostIdleWrite = undefined;
@@ -103,6 +113,7 @@ export function createParticipant(dir: string, kind: ParticipantState["kind"], v
       return;
     }
     state.inFlight = inFlight;
+    state.activityAt = Date.now();
     if (inFlight === 0 && !hostIdleWrite) {
       // Keep the durable lease busy across adjacent relay messages. The in-memory
       // count tracks each call, and the file goes idle when the burst drains.
@@ -112,7 +123,15 @@ export function createParticipant(dir: string, kind: ParticipantState["kind"], v
   };
   publish();
   const heartbeat = setInterval(() => publish(), 15000); heartbeat.unref();
-  const close = () => { closed = true; clearTimeout(hostIdleWrite); clearInterval(heartbeat); fs.rmSync(file, { force: true }); };
+  const close = () => {
+    if (closed) return;
+    const now = Date.now();
+    if (state.inFlight > 0 || now - (state.activityAt ?? 0) < AUTOMATIC_UPDATE_QUIET_MS) {
+      // Preserve the end of a short request burst even if its connection exits.
+      publish({ abandonedAt: now, activityAt: now, inFlight: 0, approvals: 0, sessions: [] });
+    } else fs.rmSync(file, { force: true });
+    closed = true; clearTimeout(hostIdleWrite); clearInterval(heartbeat);
+  };
   process.once("exit", close);
   return { state, publish, close() { process.removeListener("exit", close); close(); },
     abandon(patch: Partial<ParticipantState> = {}) {
@@ -130,7 +149,15 @@ export function createParticipant(dir: string, kind: ParticipantState["kind"], v
       let journal: SwitchJournal | null;
       try { journal = readJournal(dir); }
       catch (error) { publish({ inFlight: state.inFlight - 1 }); throw error; }
-      if (!journal) return;
+      if (!journal) {
+        // An automatic commit installs its gate before reading the registry.
+        // Either it sees this admission, or admission waits for the commit.
+        if (fs.existsSync(automaticGate)) {
+          try { await withRuntimeLock(dir, () => {}, AUTOMATIC_ACTIVATION_GATE); }
+          catch (error) { leave(); throw error; }
+        }
+        return;
+      }
       publish({ inFlight: state.inFlight - 1 });
 
       for (;;) {

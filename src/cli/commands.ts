@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { runtimeDirectory as runtimeDir } from "../control/state.ts";
 import { readProfileRegistrations } from "../shared/profile-registry.ts";
+import type { DecisionRoute } from "../shared/decision-catalog.ts";
 
 
 async function runtimeBusy() {
@@ -32,6 +33,22 @@ function valueAfter(argv: string[], flag: string) {
 
 function has(argv: string[], flag: string) {
   return argv.includes(flag);
+}
+
+async function runProviderCommand(argv: string[]) {
+  const usage = "providers status | configure --provider off|jev|openai-decisions [--route typesafe|openrouter|openai] [--model MODEL] [--image-model MODEL] [--share-text] [--share-images] [--key-env NAME]";
+  if (has(argv, "--help") || has(argv, "-h")) return { usage };
+  const { configureProvider,providerStatus } = await import("../../native-host/src/decisions/settings.js");
+  if (argv[0] === "status" || argv.length === 0) return providerStatus();
+  if (argv[0] !== "configure") throw new Error(`Usage: ${usage}`);
+  const { decisionServices } = await import("../shared/decision-catalog.ts");
+  const provider = valueAfter(argv, "--provider") ?? "off";
+  const route = valueAfter(argv, "--route") ?? (provider === "openai-decisions" ? "openrouter" : "typesafe");
+  const settings = configureProvider({ provider, route,
+    keyEnv: valueAfter(argv, "--key-env") ?? decisionServices[route as DecisionRoute]?.keyEnv,
+    textModel: valueAfter(argv, "--model"), imageModelOverride: valueAfter(argv, "--image-model"),
+    shareText: has(argv, "--share-text"), shareImages: has(argv, "--share-images") });
+  return { ...settings, ...providerStatus() };
 }
 
 export async function dispatchCommand(argv = process.argv.slice(2)) {
@@ -107,8 +124,7 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
     return;
   }
   if (command === "providers") {
-    const { runProviderCommand } = await import("./providers.ts");
-    console.log(JSON.stringify(runProviderCommand(rest), null, 2));
+    console.log(JSON.stringify(await runProviderCommand(rest), null, 2));
     return;
   }
   if (command === "firefox") { const { runFirefoxCommand } = await import("./firefox.ts"); console.log(JSON.stringify(await runFirefoxCommand(rest), null, 2)); return; }

@@ -2,14 +2,7 @@ type ScrollSnapshot = { window: { scrollLeft: number; scrollTop: number }; targe
 import type { BrowserContext } from "../../core/tool-definition.ts";
 import type { BrowserOperationDependencies as Dependencies } from "../operation-definition.ts";
 import { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
-import { focusExpression,selectionSnapshotExpression } from './focus-expressions.ts';
-import { domNodeHoverTargetExpression,interactionHelpersSource,selectorHoverTargetExpression } from './interaction-helpers.ts';
-export { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
-export { pageInspectExpression,visualMapExpression } from './inspection-expressions.ts';
-export { pageSearchUnitsExpression } from './snapshot-expressions.ts';
-
-// The browser operation engine is intentionally adapter-neutral. MCP, OpenCode,
-// and direct SDK adapters all consume this same operation registry.
+import { domNodeHoverTargetExpression,focusExpression,interactionHelpersSource,selectionSnapshotExpression,selectorHoverTargetExpression } from './interaction-helpers.ts';
 
 type EditableOptions = { selectAll?: boolean; cursorAtEnd?: boolean; includeSelect?: boolean };
 type PointClickOptions = { button?: "left" | "middle" | "right"; focusTextControl?: boolean };

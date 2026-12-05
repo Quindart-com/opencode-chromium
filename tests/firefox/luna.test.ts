@@ -23,6 +23,19 @@ test("Luna accepts its dated canonical response ID but rejects another model", a
     expect((await provider.decide(request)).status).toBe(expected);
   }
 });
+test("OpenRouter uses Luna confidence and winner thresholds for base and dated decision models", async () => {
+  for (const id of [model, model + "-20261006", model + "-2026-10-06"]) {
+    for (const [confidence, winner, expected] of [[0.65, 0.70, "selected"], [0.64, 0.90, "abstained"], [0.79, 0.69, "abstained"]] as const) {
+      const fetcher = (async () => {
+        const body = await response("blue", { blue: winner, red: 0.05, __abstain: 0.95 - winner }).json();
+        body.model = id;
+        body.answers.decision.confidence = confidence;
+        return Response.json(body);
+      }) as typeof fetch;
+      expect((await new JevProvider("fixture", fetcher, id, 1500, "openrouter").decide(request)).status).toBe(expected);
+    }
+  }
+});
 test("credential, credit and rate errors fall back without retry", async () => {
   for (const [status, reason] of [[401, "invalid_key"], [402, "insufficient_credit"], [429, "rate_limited"]] as const) {
     let calls = 0; const provider = new JevProvider("synthetic", (async () => { calls++; return new Response("private", { status }); }) as typeof fetch, model, 1500, "openrouter");

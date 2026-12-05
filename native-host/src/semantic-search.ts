@@ -74,13 +74,13 @@ async function embedMemoryLocal({ texts = [], modelId = null }: EmbeddingInput =
   const list = Array.isArray(texts) ? texts.filter((text) => typeof text === "string" && text.length > 0) : [];
   if (list.length === 0) return { model: null, dims: null, embeddingProfile: null, vectors: [] };
   const selected = modelId ?? getSemanticSettings().modelId;
-  await prepareSemanticModelLocal(selected);
+  await prepareSemanticModelLocal(selected, "memory");
   const model = semanticModelFor(selected);
   if (!model) return { model: null, dims: null, embeddingProfile: null, vectors: [] };
-  const extractor = await loadEmbedding(model);
+  const extractor = await loadEmbedding(model, "memory");
   const vectors = [];
   for (const text of list) {
-    const [vector] = await embedTexts(extractor, modelQuery(model, text), model);
+    const [vector] = await embedTexts(extractor, modelQuery(model, text), model, "memory");
     vectors.push(Array.isArray(vector) ? vector : Array.from(vector ?? []));
   }
   return { model: model.id, dims: model.embedding.dimensions, embeddingProfile: embeddingProfileFor(model), vectors };

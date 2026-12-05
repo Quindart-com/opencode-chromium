@@ -385,8 +385,7 @@ function bodyResult(value: unknown): FetchedBody {
   return { body: value, base64Encoded: false };
 }
 
-async function fetchBody(fetcher: BodyFetcher, kind: string, requestId: string): Promise<FetchedBody> {
-  const method = kind === "request" ? "getRequestBody" : "getResponseBody";
+async function fetchBody(fetcher: BodyFetcher, method: keyof BodyFetcher, requestId: string): Promise<FetchedBody> {
   if (typeof fetcher?.[method] !== "function") return { unavailable: true };
   try {
     const call = fetcher[method];
@@ -422,53 +421,25 @@ export async function inspectNetworkEvents(events: unknown, options: NetworkOpti
     for (const [index, record] of selectedRecords.entries()) {
       const output = outputEvents[index];
       if (!output) continue;
-      const artifactDelivery = normalized.bodyDelivery === "artifact";
-      if (["request", "both"].includes(normalized.includeBody)) {
-        let requestBody: FetchedBody | null = record.requestPostData !== undefined
-          ? { body: record.requestPostData, base64Encoded: false }
-          : null;
-        if (!requestBody && bodyFetches < MAX_BODY_FETCHES) {
+      for (const kind of ["request", "response"] as const) {
+        if (normalized.includeBody !== kind && normalized.includeBody !== "both") continue;
+        const method = kind === "request" ? "getRequestBody" : "getResponseBody";
+        const captured = kind === "request" ? record.requestPostData : undefined;
+        let body: FetchedBody | null = null;
+        if (captured !== undefined) body = { body: captured, base64Encoded: false };
+        else if (bodyFetches < MAX_BODY_FETCHES) {
           bodyFetches += 1;
-          requestBody = await fetchBody(fetcher, "request", record.requestId);
-        } else if (!requestBody && typeof fetcher.getRequestBody === "function") {
+          body = await fetchBody(fetcher, method, record.requestId);
+        } else if (typeof fetcher[method] === "function") {
           bodyFetchLimited = true;
         }
-        if (requestBody?.error) output.requestBodyError = requestBody.error;
-        else if (requestBody?.unavailable) output.requestBodyError = "request body fetch unavailable";
-        else if (requestBody?.body !== undefined) {
-          if (artifactDelivery) {
-            const redacted = networkBodyRedacted(requestBody.body, { base64Encoded: requestBody.base64Encoded, mimeType: record.mimeType });
-            if (redacted !== null) output.requestBodyRaw = redacted;
-            else output.requestBody = networkBodyPreview(requestBody.body, normalized.bodyMaxChars, { base64Encoded: requestBody.base64Encoded, mimeType: record.mimeType });
-          } else {
-            output.requestBody = networkBodyPreview(requestBody.body, normalized.bodyMaxChars, {
-              base64Encoded: requestBody.base64Encoded,
-              mimeType: record.mimeType,
-            });
-          }
-        }
-      }
-      if (["response", "both"].includes(normalized.includeBody)) {
-        let responseBody: FetchedBody | null = null;
-        if (bodyFetches < MAX_BODY_FETCHES) {
-          bodyFetches += 1;
-          responseBody = await fetchBody(fetcher, "response", record.requestId);
-        } else if (typeof fetcher.getResponseBody === "function") {
-          bodyFetchLimited = true;
-        }
-        if (responseBody?.error) output.responseBodyError = responseBody.error;
-        else if (responseBody?.unavailable) output.responseBodyError = "response body fetch unavailable";
-        else if (responseBody?.body !== undefined) {
-          if (artifactDelivery) {
-            const redacted = networkBodyRedacted(responseBody.body, { base64Encoded: responseBody.base64Encoded, mimeType: record.mimeType });
-            if (redacted !== null) output.responseBodyRaw = redacted;
-            else output.responseBody = networkBodyPreview(responseBody.body, normalized.bodyMaxChars, { base64Encoded: responseBody.base64Encoded, mimeType: record.mimeType });
-          } else {
-            output.responseBody = networkBodyPreview(responseBody.body, normalized.bodyMaxChars, {
-              base64Encoded: responseBody.base64Encoded,
-              mimeType: record.mimeType,
-            });
-          }
+        if (body?.error) output[`${kind}BodyError`] = body.error;
+        else if (body?.unavailable) output[`${kind}BodyError`] = `${kind} body fetch unavailable`;
+        else if (body?.body !== undefined) {
+          const format = { base64Encoded: body.base64Encoded, mimeType: record.mimeType };
+          const redacted = normalized.bodyDelivery === "artifact" ? networkBodyRedacted(body.body, format) : null;
+          if (redacted !== null) output[`${kind}BodyRaw`] = redacted;
+          else output[`${kind}Body`] = networkBodyPreview(body.body, normalized.bodyMaxChars, format);
         }
       }
     }
@@ -482,8 +453,4 @@ export async function inspectNetworkEvents(events: unknown, options: NetworkOpti
     ...(normalized.includeBody !== "none" ? { bodyFetches, bodyFetchLimit: MAX_BODY_FETCHES, bodyFetchLimited } : {}),
     events: outputEvents,
   };
-}
-
-export function shapeNetworkInspection(events: unknown, options: NetworkOptions = {}) {
-  return inspectNetworkEvents(events, { ...options, includeBody: "none" });
 }

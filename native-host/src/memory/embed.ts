@@ -1,6 +1,6 @@
 import { record } from "../../../src/shared/values.ts";
 import { EMBED_BATCH_SIZE,MEMORY_EMBED_MAX_ATTEMPTS,WRITER_FLUSH_MS,WRITER_QUEUE_CAPACITY } from "./config.ts";
-import type { MemoryStorePort } from "./contracts.ts";
+import type { MemoryStorePort } from "./database.ts";
 import type { Embedder,EmbeddingResult } from "./embedding-service.ts";
 import { EmbeddingService } from "./embedding-service.ts";
 import { dot,scoreFor } from "./rank.ts";

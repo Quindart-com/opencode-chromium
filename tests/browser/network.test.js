@@ -163,3 +163,22 @@ test("inline body delivery keeps bounded previews by default", async () => {
   assert.equal("responseBodyRaw" in event, false);
   assert.equal(event.responseBody.truncated, true);
 });
+
+test("both body directions share one fetch budget without suppressing captured request data", async () => {
+  const events = Array.from({ length: 11 }, (_, index) => {
+    const rows = requestEvents({ requestId: String(index) });
+    if (index < 10) delete rows[0].params.request.postData;
+    return rows;
+  }).flat();
+  const calls = [];
+  const result = await inspectNetworkEvents(events, { includeBody: "both", bodyDelivery: "artifact" }, {
+    async getRequestBody(id) { calls.push(`request:${id}`); return "request text"; },
+    async getResponseBody(id) { calls.push(`response:${id}`); throw new Error("No response"); },
+  });
+  assert.deepEqual(calls, Array.from({ length: 10 }, (_, index) => [`request:${index}`, `response:${index}`]).flat());
+  assert.equal(result.bodyFetches, result.bodyFetchLimit);
+  assert.equal(result.bodyFetchLimited, true);
+  assert.equal(result.events[0].responseBodyError, "No response");
+  assert.doesNotMatch(result.events[10].requestBodyRaw, /private/);
+  assert.equal(result.events[10].responseBodyRaw, undefined);
+});

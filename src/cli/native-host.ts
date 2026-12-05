@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { chooseNodeRuntime } from "./node-runtime.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { browserIds,BROWSERS,browserUserDataRoot,installedBrowsers,nativeMessagingDir,windowsRegistryKey } from "./browsers.ts";
 
 const HOST_NAME = PRODUCT.nativeHost;
@@ -132,12 +132,15 @@ function detectExtensionIds(browser: string): string[] {
   return [...ids];
 }
 
+export function hostWrapperSource(node: string, launcher: string, windows = process.platform === "win32") {
+  const quote = (value: string) => windows ? `"${value.replaceAll("%", "%%")}"` : `'${value.replaceAll("'", "'\\''")}'`;
+  return windows ? `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${quote(node)} ${quote(launcher)}\r\n`
+    : `#!/usr/bin/env sh\nexec ${quote(node)} ${quote(launcher)}\n`;
+}
 function writeWrapper(targetDir: string, launcherPath: string) {
-  const windows = process.platform === "win32", node = chooseNodeRuntime().execPath;
+  const windows = process.platform === "win32";
   const wrapperPath = path.join(targetDir, windows ? "opencode-browser-host.cmd" : "opencode-browser-host");
-  fs.writeFileSync(wrapperPath, windows
-    ? `@echo off\r\n"${node}" "${launcherPath}"\r\n`
-    : `#!/usr/bin/env sh\nexec "${node}" "${launcherPath}"\n`, { encoding: "utf8", mode: windows ? undefined : 0o755 });
+  fs.writeFileSync(wrapperPath, hostWrapperSource(chooseNodeRuntime(targetDir), launcherPath), { encoding: "utf8", mode: windows ? undefined : 0o755 });
   return wrapperPath;
 }
 
@@ -163,14 +166,14 @@ function writeManifest({ browser, extensionIds, hostPath, targetDir }: { browser
 }
 
 // Plan host files and registry entries before setup applies any changes.
-export function planNativeHosts(targetDir = runtimeDir()) {
+export function planNativeHosts(targetDir = runtimeDir(), node = chooseNodeRuntime(targetDir, true)) {
   const changes: FileChange[] = [], registry: RegistryChange[] = [], seen = new Set<string>();
   const hostPath = path.join(targetDir, process.platform === "win32" ? "opencode-browser-host.cmd" : "opencode-browser-host");
-  const runtime = chooseNodeRuntime(), node = runtime.execPath;
-  const wrapper = process.platform === "win32" ? `@echo off\r\n"${node}" "${path.join(targetDir, "host.mjs")}"\r\n` : `#!/usr/bin/env sh\nexec "${node}" "${path.join(targetDir, "host.mjs")}"\n`;
+  const wrapper = hostWrapperSource(node, path.join(targetDir, "host.mjs"));
   const add = (filePath: string, after: string) => changes.push({ filePath, before: fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : null, after });
   add(hostPath, wrapper);
-  for (const browser of installedBrowsers()) {
+  const browsers = new Set([...installedBrowsers(), ...browserIds().filter(browser => readRegistration(browser, targetDir).registered)]);
+  for (const browser of browsers) {
     const ids = resolveExtensionIds({ browser, targetDir }).extensionIds;
     if (!ids.length && BROWSERS[browser]?.engine !== "gecko") ids.push("hdljmmpfnhojebplbbgdgejoobmjcbml");
     const id = BROWSERS[browser]?.engine === "gecko" ? "firefox" : browser;
@@ -179,7 +182,7 @@ export function planNativeHosts(targetDir = runtimeDir()) {
     add(filePath, JSON.stringify({ name: HOST_NAME, description: "OpenCode Browser native messaging host", path: hostPath, type: "stdio", ...(BROWSERS[browser]?.engine === "gecko" ? { allowed_extensions: [FIREFOX_EXTENSION_ID] } : { allowed_origins: ids.map(value => `chrome-extension://${value}/`) }) }, null, 2) + "\n");
     if (process.platform === "win32") registry.push({ key: requiredRegistryKey(browser), before: registryManifestPath(browser), after: filePath });
   }
-  return { changes, registry, hostPath, warnings: runtime.warning ? [runtime.warning] : [] as string[] };
+  return { changes, registry, hostPath, warnings: [] as string[] };
 }
 export function applyRegistryChanges(changes: RegistryChange[], restore = false) {
   const completed = [];

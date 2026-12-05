@@ -4,25 +4,18 @@ import { VIEW_STYLES,layoutScale,projectSnapshot,renderDelta,renderView,type Nat
 import { defineBrowserOperation,defineObjectOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 import { pageStateExpression } from '../page-state.ts';
 import { domSnapshotExpression } from '../snapshot-expressions.ts';
-export { keyDispatchEvents,parseKeyPress } from "../../keyboard.ts";
-export { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
-export { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
 
-// The browser operation engine is intentionally adapter-neutral. MCP, OpenCode,
-// and direct SDK adapters all consume this same operation registry.
-
-const tool = Object.assign(defineBrowserOperation, { schema: z });
 export function createInputOperations(dependencies: Dependencies) {
   const views = new Map<string, NativeView>();
   const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, stringify, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
   return {
-      browser_move: tool({
+      browser_move: defineBrowserOperation({
         description: "Move the visible OpenCode cursor overlay in a Chromium tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          x: tool.schema.number(),
-          y: tool.schema.number(),
-          waitForArrival: tool.schema.boolean().default(false),
+          tabId: z.number().int().positive(),
+          x: z.number(),
+          y: z.number(),
+          waitForArrival: z.boolean().default(false),
         },
         async execute(args, context) {
           finiteNumber(args.x, "x");
@@ -31,13 +24,13 @@ export function createInputOperations(dependencies: Dependencies) {
           return stringify({ moved: true, visibleCursor: result !== null, tabId: args.tabId, x: args.x, y: args.y, result });
         },
       }),
-      browser_click: tool({
+      browser_click: defineBrowserOperation({
         description: "Click Chromium tab viewport coordinates.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          x: tool.schema.number(),
-          y: tool.schema.number(),
-          button: tool.schema.enum(["left", "middle", "right"]).default("left"),
+          tabId: z.number().int().positive(),
+          x: z.number(),
+          y: z.number(),
+          button: z.enum(["left", "middle", "right"]).default("left"),
         },
         async execute(args, context) {
           await pointCursor(context, args.tabId, args, "click");
@@ -45,13 +38,13 @@ export function createInputOperations(dependencies: Dependencies) {
           return stringify({ clicked: true, tabId: args.tabId, x: args.x, y: args.y, inputRoute });
         },
       }),
-      browser_double_click: tool({
+      browser_double_click: defineBrowserOperation({
         description: "Double-click Chromium tab viewport coordinates.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          x: tool.schema.number(),
-          y: tool.schema.number(),
-          button: tool.schema.enum(["left", "middle", "right"]).default("left"),
+          tabId: z.number().int().positive(),
+          x: z.number(),
+          y: z.number(),
+          button: z.enum(["left", "middle", "right"]).default("left"),
         },
         async execute(args, context) {
           finiteNumber(args.x, "x");
@@ -63,14 +56,14 @@ export function createInputOperations(dependencies: Dependencies) {
           return stringify({ doubleClicked: true, tabId: args.tabId, x: args.x, y: args.y, inputRoute });
         },
       }),
-      browser_hover: tool({
+      browser_hover: defineBrowserOperation({
         description: "Hover the pointer over a DOM node, CSS selector, or viewport coordinates in a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          nodeId: tool.schema.string().optional().describe("DOM node ID from browser_page_search or browser_dom_snapshot."),
-          selector: tool.schema.string().optional().describe("CSS selector to hover."),
-          x: tool.schema.number().optional().describe("Viewport x coordinate when not using a nodeId or selector."),
-          y: tool.schema.number().optional().describe("Viewport y coordinate when not using a nodeId or selector."),
+          tabId: z.number().int().positive(),
+          nodeId: z.string().optional().describe("DOM node ID from browser_page_search or browser_dom_snapshot."),
+          selector: z.string().optional().describe("CSS selector to hover."),
+          x: z.number().optional().describe("Viewport x coordinate when not using a nodeId or selector."),
+          y: z.number().optional().describe("Viewport y coordinate when not using a nodeId or selector."),
         },
         async execute(args, context) {
           let point;
@@ -88,12 +81,12 @@ export function createInputOperations(dependencies: Dependencies) {
           return stringify({ hovered: true, tabId: args.tabId, x: point.x, y: point.y, target: point, inputRoute });
         },
       }),
-      browser_handle_dialog: tool({
+      browser_handle_dialog: defineBrowserOperation({
         description: "Accept or dismiss the currently showing JavaScript dialog on a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          value: tool.schema.enum(["accept", "dismiss"]).default("accept"),
-          promptText: tool.schema.string().max(2000).optional().describe("Text to provide when accepting a prompt dialog."),
+          tabId: z.number().int().positive(),
+          value: z.enum(["accept", "dismiss"]).default("accept"),
+          promptText: z.string().max(2000).optional().describe("Text to provide when accepting a prompt dialog."),
         },
         async execute(args, context) {
           const result = await executeCdpRequest(context, args.tabId, "Page.handleJavaScriptDialog", {
@@ -109,25 +102,25 @@ export function createInputOperations(dependencies: Dependencies) {
           });
         },
       }),
-      browser_scroll: tool({
+      browser_scroll: defineBrowserOperation({
         description: "Scroll a Chromium tab from a viewport coordinate.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          x: tool.schema.number().optional().describe("Viewport x coordinate. Defaults to the viewport center."),
-          y: tool.schema.number().optional().describe("Viewport y coordinate. Defaults to the viewport center."),
-          scrollX: tool.schema.number().default(0),
-          scrollY: tool.schema.number().default(0),
+          tabId: z.number().int().positive(),
+          x: z.number().optional().describe("Viewport x coordinate. Defaults to the viewport center."),
+          y: z.number().optional().describe("Viewport y coordinate. Defaults to the viewport center."),
+          scrollX: z.number().default(0),
+          scrollY: z.number().default(0),
         },
         async execute(args, context) {
           return stringify(await scrollTab(context, args.tabId, args));
         },
       }),
-      browser_drag: tool({
+      browser_drag: defineBrowserOperation({
         description: "Drag in a Chromium tab along a path of viewport coordinates.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          path: tool.schema.array(tool.schema.object({ x: tool.schema.number(), y: tool.schema.number() })),
-          button: tool.schema.enum(["left", "middle", "right"]).default("left"),
+          tabId: z.number().int().positive(),
+          path: z.array(z.object({ x: z.number(), y: z.number() })),
+          button: z.enum(["left", "middle", "right"]).default("left"),
         },
         async execute(args, context) {
           if (args.path.length < 2) throw new Error("browser_drag requires at least two path points");
@@ -156,11 +149,11 @@ export function createInputOperations(dependencies: Dependencies) {
           return stringify({ dragged: true, tabId: args.tabId, points: args.path.length, dispatchedPoints: points.length });
         },
       }),
-      browser_type: tool({
+      browser_type: defineBrowserOperation({
         description: "Type text into the currently focused element in a Chromium tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          text: tool.schema.string(),
+          tabId: z.number().int().positive(),
+          text: z.string(),
         },
         async execute(args, context) {
           await activate(context, args.tabId);
@@ -170,21 +163,21 @@ export function createInputOperations(dependencies: Dependencies) {
           return stringify({ typed: true, tabId: args.tabId, length: args.text.length, kind: after.kind, valueLength: after.value.length });
         },
       }),
-      browser_keypress: tool({
+      browser_keypress: defineBrowserOperation({
         description: "Focus an optional target, then dispatch a key press or chord. Without a target, use current focus.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          key: tool.schema.string().describe("Key value or chord, such as Enter, Tab, Escape, Control+A, Shift+Tab, or a single character"),
-          nodeId: tool.schema.string().optional(), selector: tool.schema.string().optional(),
+          tabId: z.number().int().positive(),
+          key: z.string().describe("Key value or chord, such as Enter, Tab, Escape, Control+A, Shift+Tab, or a single character"),
+          nodeId: z.string().optional(), selector: z.string().optional(),
         },
         async execute(args, context) {
           return stringify(await pressKey(context, args.tabId, args.key, args));
         },
       }),
-      browser_snapshot: tool({
+      browser_snapshot: defineBrowserOperation({
         description: "Get a Chromium accessibility tree snapshot for a tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           await enableCdpDomains(context, args.tabId, ["Accessibility"], { optional: true });
@@ -192,10 +185,10 @@ export function createInputOperations(dependencies: Dependencies) {
           return stringify(result);
         },
       }),
-      browser_dom_snapshot: tool({
+      browser_dom_snapshot: defineBrowserOperation({
         description: "Return visible interactable DOM nodes with stable node IDs for DOM CUA actions.",
         args: {
-          tabId: tool.schema.number().int().positive(),
+          tabId: z.number().int().positive(),
         },
         async execute(args, context) {
           return stringify(await runtimeEvaluate(context, args.tabId, domSnapshotExpression()));
@@ -206,7 +199,7 @@ export function createInputOperations(dependencies: Dependencies) {
       browser_dom_quiet: defineObjectOperation({
         capabilityOnly: true,
         description: "Report how long the page DOM has been free of relevant mutations.",
-        args: { tabId: tool.schema.number().int().positive() },
+        args: { tabId: z.number().int().positive() },
         async execute(args, context) {
           return runtimeEvaluate(context, args.tabId, pageStateExpression());
         },
@@ -216,7 +209,7 @@ export function createInputOperations(dependencies: Dependencies) {
       browser_ref_point: defineObjectOperation({
         capabilityOnly: true,
         description: "Return the current click point of a [ref] from the read view, scrolled into view.",
-        args: { tabId: tool.schema.number().int().positive(), ref: tool.schema.number().int().positive() },
+        args: { tabId: z.number().int().positive(), ref: z.number().int().positive() },
         async execute(args, context) {
           await enableCdpDomains(context, args.tabId, ["DOM"], { optional: true });
           await cdp(context, args.tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId: args.ref }).catch(() => null);
@@ -234,11 +227,11 @@ export function createInputOperations(dependencies: Dependencies) {
         capabilityOnly: true,
         description: "Click a viewport point, then replace or append text in the editable it focused.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          x: tool.schema.number(),
-          y: tool.schema.number(),
-          text: tool.schema.string().default(""),
-          mode: tool.schema.enum(["replace", "append", "focus"]).default("replace"),
+          tabId: z.number().int().positive(),
+          x: z.number(),
+          y: z.number(),
+          text: z.string().default(""),
+          mode: z.enum(["replace", "append", "focus"]).default("replace"),
         },
         async execute(args, context) {
           const { inputRoute } = await clickPoint(context, args.tabId, args.x, args.y, { focusTextControl: true });
@@ -256,12 +249,12 @@ export function createInputOperations(dependencies: Dependencies) {
         capabilityOnly: true,
         description: "Read the page as compact text lines without running page script; repeat reads return changes only.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          query: tool.schema.string().optional(),
-          countMatches: tool.schema.boolean().optional(),
-          scope: tool.schema.enum(["viewport", "page", "target"]).default("viewport"),
-          maxChars: tool.schema.number().int().positive().default(3000),
-          delta: tool.schema.boolean().default(false),
+          tabId: z.number().int().positive(),
+          query: z.string().optional(),
+          countMatches: z.boolean().optional(),
+          scope: z.enum(["viewport", "page", "target"]).default("viewport"),
+          maxChars: z.number().int().positive().default(3000),
+          delta: z.boolean().default(false),
         },
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context);

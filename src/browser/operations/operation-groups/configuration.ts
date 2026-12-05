@@ -1,51 +1,19 @@
 import { z } from "zod";
 import { ProfileSelectionError } from "../../../core/profiles.ts";
+import { environmentSchema } from "../../../core/registry.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
 import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
-export { keyDispatchEvents,parseKeyPress } from "../../keyboard.ts";
-export { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
-export { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
 
-// The browser operation engine is intentionally adapter-neutral. MCP, OpenCode,
-// and direct SDK adapters all consume this same operation registry.
-
-const tool = Object.assign(defineBrowserOperation, { schema: z });
 export function createConfigurationOperations(dependencies: Dependencies) {
   const { usedProfilesBySession, sessionKey, sessionParams, targetProfileIdsForSession, extensionRequest, clearSessionCache, stringify, environmentController, applyEnvironment, resetEnvironment } = dependencies;
   return {
-      browser_configure: tool({
+      browser_configure: defineBrowserOperation({
         description: "Apply persistent emulation, network, and initialization overrides to a controlled tab.",
         args: {
-          tabId: tool.schema.number().int().positive(),
-          environment: tool.schema.object({
-            reset: tool.schema.boolean().optional().describe("Clear all applied overrides instead of applying new ones."),
-            viewport: tool.schema.object({
-              width: tool.schema.number().int().positive(),
-              height: tool.schema.number().int().positive(),
-              deviceScaleFactor: tool.schema.number().min(0).optional(),
-              mobile: tool.schema.boolean().optional(),
-              touch: tool.schema.boolean().optional(),
-            }).optional(),
-            network: tool.schema.union([
-              tool.schema.enum(["offline", "slow-2g", "slow-3g", "fast-3g", "slow-4g", "online"]),
-              tool.schema.object({
-                offline: tool.schema.boolean().optional(),
-                latency: tool.schema.number().min(0).optional(),
-                downloadThroughput: tool.schema.number().optional(),
-                uploadThroughput: tool.schema.number().optional(),
-              }),
-            ]).optional(),
-            cpuThrottling: tool.schema.number().min(1).optional(),
-            colorScheme: tool.schema.enum(["light", "dark", "no-preference"]).optional(),
-            geolocation: tool.schema.object({
-              latitude: tool.schema.number(),
-              longitude: tool.schema.number(),
-              accuracy: tool.schema.number().min(0).optional(),
-            }).optional(),
-            userAgent: tool.schema.string().max(500).optional(),
-            headers: tool.schema.record(tool.schema.string(), tool.schema.string()).optional(),
-            initScripts: tool.schema.array(tool.schema.string().max(20000)).max(50).optional(),
+          tabId: z.number().int().positive(),
+          environment: environmentSchema.extend({
+            reset: environmentSchema.shape.reset.describe("Clear all applied overrides instead of applying new ones."),
           }),
         },
         async execute(args, context) {
@@ -57,20 +25,20 @@ export function createConfigurationOperations(dependencies: Dependencies) {
         },
       }),
 
-browser_finalize: tool({
+browser_finalize: defineBrowserOperation({
         description: "Return tabs open for user review. Preserve pre-existing groups and keep ownership only for explicit handoffs.",
         args: {
-          keep: tool.schema.array(
-            tool.schema.union([
-              tool.schema.number().int().positive(),
-              tool.schema.object({
-                tabId: tool.schema.number().int().positive(),
-                status: tool.schema.enum(["handoff", "deliverable"]).default("deliverable"),
-                profileId: tool.schema.string().optional(),
+          keep: z.array(
+            z.union([
+              z.number().int().positive(),
+              z.object({
+                tabId: z.number().int().positive(),
+                status: z.enum(["handoff", "deliverable"]).default("deliverable"),
+                profileId: z.string().optional(),
               }),
             ]),
           ).default([]),
-          blockedTabs: tool.schema.array(tool.schema.object({ tabId: tool.schema.number().int().positive(), profileId: tool.schema.string().nullable(), reason: tool.schema.string() })).default([]),
+          blockedTabs: z.array(z.object({ tabId: z.number().int().positive(), profileId: z.string().nullable(), reason: z.string() })).default([]),
         },
         async execute(args, context) {
           const profileIds = await targetProfileIdsForSession(context);

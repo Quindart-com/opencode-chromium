@@ -3,18 +3,19 @@ import path from "node:path";
 import { CODEX_MARKETPLACE_UPDATE } from "../cli/codex-marketplace.ts";
 import { packageRoot } from "../cli/config.ts";
 import { applyRegistryChanges,planNativeHosts,runtimeDir } from "../cli/native-host.ts";
-import { launcherSource } from "../cli/runtime-link.ts";
+import { launcherSource,opencodeV2Launcher } from "../cli/runtime-link.ts";
 import { parseRuntimeActivation,withRuntimeLock } from "../control/state.ts";
+import { globalInstall,npmCliFile } from "../control/npm-client.ts";
 import { packagedRuntime } from "../control/update.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { samePath } from "../shared/node-files.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { desiredRuntime,selectDesiredRuntime,type RuntimeRelease } from "../shared/runtime-config.ts";
 import { record } from "../shared/values.ts";
 import { managedConfiguration,nativeCodexPluginEnabled,type HarnessId } from "./configuration.js";
 import { detectHarnesses,planHarness,type Harness } from "./harnesses.js";
 import { refreshBrowserMarketplace } from "./marketplace.ts";
 import { selectHarnesses } from "./menu.js";
-import { opencodeV2Launcher } from "./opencode-v2.ts";
 import { offerRestart } from "./restart.js";
 import { planSkills } from "./skills.js";
 import { ensureManagedRelease,supervisorFiles } from "./supervisor.ts";
@@ -27,6 +28,7 @@ interface SetupEnvironment {
   rows?: Harness[];
   planHosts?: typeof planNativeHosts;
   registerHosts?: typeof applyRegistryChanges;
+  nodeRuntime?: typeof chooseNodeRuntime;
   restart?: typeof offerRestart;
 }
 
@@ -54,7 +56,7 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   if (argv.includes("--targets") && (!targetValue || targetValue.startsWith("--") || !targetValue.split(",").every(id => id.trim()))) {
     throw new Error("Use --targets codex,opencode,claude-code,claude-desktop,dsh, or --all for detected apps");
   }
-  const explicit = argv.includes("--all") ? rows.filter(row => (remove ? row.managed : row.installed === true || configOverrides.has(row.id)) && row.supported).map(row => row.id) :
+  const explicit = argv.includes("--all") ? rows.filter(row => (row.managed || !remove && (row.installed === true || configOverrides.has(row.id))) && row.supported).map(row => row.id) :
     argv.includes("--targets") ? [...new Set(targetValue!.split(",").map(id => id.trim()))] : undefined;
   if (argv.includes("--json") && !explicit) return { ok: true, applied: false, harnesses: rows, runtimeDir: dir };
   const selected = explicit ?? await selectHarnesses(rows);
@@ -64,23 +66,27 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   const pkg = record(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as unknown);
   if (!remove && !fs.existsSync(path.join(root, "dist", "build-manifest.json"))) throw new Error("Build the runtime before setup: bun run build");
   const changes: FileChange[] = [];
+  const dryRun = argv.includes("--dry-run");
+  const interpreter = remove ? undefined : (environment.nodeRuntime ?? chooseNodeRuntime)(dir, dryRun);
   for (const row of rows) {
-    if (selected.includes(row.id)) changes.push(planHarness(row, dir, remove ? "uninstall" : "install"));
+    if (selected.includes(row.id)) changes.push(planHarness(row, dir, remove ? "uninstall" : "install", interpreter));
     else if (!explicit && row.managed) changes.push(planHarness(row, dir, "uninstall"));
   }
   const nativePlugins = remove ? [] : rows.filter(row => selected.includes(row.id) && row.id === "codex" &&
     fs.existsSync(row.configPath) && nativeCodexPluginEnabled(fs.readFileSync(row.configPath, "utf8"))).map(row => row.id);
   changes.push(...planSkills(root, selected.filter(id => !nativePlugins.includes(id as HarnessId)) as HarnessId[], remove, environment.home));
-  const dryRun = argv.includes("--dry-run");
   if (!remove) {
     changes.push(...supervisorFiles(dir));
     const controller = path.join(dir, "controller.json");
     const controllerBefore = fs.existsSync(controller) ? fs.readFileSync(controller, "utf8") : null;
     const previousController = controllerBefore ? record(JSON.parse(controllerBefore) as unknown) : {};
+    const install = globalInstall(root) ?? previousController.globalInstall;
+    let npmCli = previousController.npmCli;
+    try { npmCli = npmCliFile(dir); } catch { /* npm may be installed after local setup. */ }
     const controllerUnchanged = previousController.protocolVersion === 2 && previousController.controllerVersion === pkg.version &&
       previousController.globalCliVersion === pkg.version && typeof previousController.installedAt === "string";
     changes.push({ filePath: controller, before: controllerBefore,
-      after: JSON.stringify({ protocolVersion: 2,controllerVersion: pkg.version,globalCliVersion: pkg.version,
+      after: JSON.stringify({ protocolVersion: 2,controllerVersion: pkg.version,globalCliVersion: pkg.version,globalInstall: install,npmCli,
         installedAt: controllerUnchanged ? previousController.installedAt : new Date().toISOString() }, null, 2) + "\n" });
     for (const kind of ["host", "mcp", "plugin"] as const) {
       const filePath = path.join(dir, `${kind}.mjs`);
@@ -104,10 +110,10 @@ export async function manageSetup(argv: string[], remove = false, environment: S
     const activation = existing?.followBranch && !production || desiredUnchanged ? base : selectDesiredRuntime(base, release, desiredRuntime(base));
     const manifest = { ...activation,
       autoUpdate: argv.includes("--no-auto-update") ? false : argv.includes("--auto-update") ? true : existing?.autoUpdate ?? packagedRuntime(root),
-      ...(production ? { channel: "production" as const,followBranch: false,pendingReload: true } : {}) };
+      ...(production ? { channel: "production" as const,followBranch: false,pendingReload: true,automaticActivation: undefined } : {}) };
     changes.push({ filePath, before: fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : null, after: JSON.stringify(manifest, null, 2) + "\n" });
   }
-  const hosts = !remove ? (environment.planHosts ?? planNativeHosts)(dir) : null;
+  const hosts = !remove ? (environment.planHosts ?? planNativeHosts)(dir, interpreter) : null;
   if (hosts) changes.push(...hosts.changes);
   const apply = () => applyTransaction(changes, dryRun, hosts ? () => { if (process.platform !== "win32") fs.chmodSync(hosts.hostPath, 0o755); (environment.registerHosts ?? applyRegistryChanges)(hosts.registry); } : undefined);
   const result = dryRun ? apply() : await withRuntimeLock(dir, apply);

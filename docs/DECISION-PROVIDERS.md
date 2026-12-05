@@ -23,7 +23,9 @@ OpenAI Luna is available through OpenRouter with model `openai/gpt-6-luna-decisi
 
 For direct OpenAI Platform access, select **OpenAI Luna · OpenAI Platform** and save/test an OpenAI API key. This uses OpenAI's Decisions API and model `gpt-6-luna`. The OpenAI and OpenRouter keys occupy separate private credential slots; switching services preserves both. CLI: `opencode-chromium providers configure --provider openai-decisions --route openai --share-text`. Screenshot sharing is separately opt-in and sends images to the selected service.
 
-Enable screenshot sharing separately in Settings or with `--share-images`. For an ambiguous page decision, at most one JPEG screenshot of the controlled tab is shared, bounded to 300 KB before base64 encoding. Capture and inference share the 1.5-second budget. Exact named matches never capture an image. Coalescing includes provider, model, page state, and tab identity; visual cache entries also include image identity. Revoking consent prevents sending new images. Validated candidate IDs and probabilities can only reorder existing targets; normal live checks and approvals remain authoritative.
+Luna uses the same acceptance thresholds on both routes. It requires at least 0.65 confidence and at least 0.70 probability for the winning choice. Text, capture and image inference share a 3-second budget. The host starts an image fallback only when at least 1.75 seconds remain.
+
+Enable screenshot sharing separately in Settings or with `--share-images`. For an ambiguous page decision, at most one JPEG screenshot of the controlled tab is shared, bounded to 300 KB before base64 encoding. Exact named matches never capture an image. Coalescing includes provider, model, page state, and tab identity. Visual cache entries also include image identity. Revoking consent prevents sending new images. Validated candidate IDs and probabilities can only reorder existing targets. Normal live checks and approvals remain authoritative.
 
 Requests follow the [multimodal state contract](https://openrouter.ai/docs/guides/community/multimodal-decisions): text plus a base64 `image_url` part with low detail. [Luna documentation](https://openrouter.ai/openai/gpt-6-luna-decisions). Images may contain private page content.
 
@@ -54,5 +56,3 @@ One synthetic two-button fixture through OpenRouter on October 22 produced:
 | Text + 384×288 JPEG | 763 | $0.000032046 | 607 ms | Correct target |
 
 These are single requests using a 5-second measurement timeout, not a benchmark or a latency guarantee. The runtime retains its 1.5-second total budget. Token differences include image and request-structure overhead. At the measured smaller size, 1,000 text-plus-image fallback pairs would cost about $0.0495 at the current rate; other pages can differ. Request caps bound frequency, not dollar spending. Set an upstream API-key spending limit for a financial cap; cancelled requests may still be billed.
-
-The synthetic probe defaults to offline checks. To reproduce it, build its Node runner with `bun build scripts/verify-jev-images.ts --target=node --packages=external --outfile=reports/verify-jev-images.mjs`, then run `node reports/verify-jev-images.mjs`. Add `--cloud` for exactly three billable requests using an existing credential. It opens its own headless browser and leaves saved provider settings unchanged.

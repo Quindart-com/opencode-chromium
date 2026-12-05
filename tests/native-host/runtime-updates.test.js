@@ -2,14 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import { PassThrough } from "node:stream";
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { createRuntimeUpdater, createIdleUpdateCheck, releaseVersion,validateRelease } from "../../src/control/update.ts";
-import { rollbackRelease } from "../../src/control/activation.ts";
-import { createParticipant } from "../../src/control/leases.ts";
+import { activateRelease,rollbackRelease } from "../../src/control/activation.ts";
+import { AUTOMATIC_UPDATE_QUIET_MS,createParticipant } from "../../src/control/leases.ts";
 import { desiredRuntime } from "../../src/shared/runtime-config.ts";
 import { resolveRuntime, activeRuntimeLeases, withRuntimeLock } from "../../src/control/state.ts";
 import { RpcRelay } from "../../native-host/src/rpc-relay.ts";
@@ -36,7 +38,8 @@ function fixture(options = {}) {
   const manifest = path.join(dir, "runtime.json");
   fs.writeFileSync(manifest, JSON.stringify({ root, version: "1.9.2", channel: "production", autoUpdate: true, preserved: "yes" }));
   let installs = 0;
-  const updater = createRuntimeUpdater({ dir, install: async (stage, version) => { installs++; release(path.join(stage, "node_modules/opencode-chromium"), version); }, ...options });
+  const updater = createRuntimeUpdater({ dir, online: () => true, syncGlobal: async () => true,
+    install: async (stage, version) => { installs++; release(path.join(stage, "node_modules/opencode-chromium"), version); }, ...options });
   return { dir, root, manifest, updater, installs: () => installs, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 test("legacy state migrates to schema v2 and a validated release becomes desired without deleting the fallback", async () => {
@@ -52,11 +55,11 @@ test("legacy state migrates to schema v2 and a validated release becomes desired
     assert.equal(f.updater.status().state, "ready");
   } finally { f.cleanup(); }
 });
-test("busy existing connections remain pinned while new connections see the desired release", async () => {
+test("manual activation remains immediate and keeps busy existing connections pinned", async () => {
   const f = fixture();
   const lease = createParticipant(f.dir, "supervisor", "1.9.2", f.root, { contractVersion: 1, sessions: ["busy"], inFlight: 1, harness: "codex" });
   try {
-    await f.updater.tick("1.9.3");
+    await f.updater.tick("1.9.3", { manual: true });
     const activation = JSON.parse(fs.readFileSync(f.manifest));
     assert.equal(desiredRuntime(activation).version, "1.9.3");
     assert.equal(lease.state.version, "1.9.2");
@@ -73,7 +76,6 @@ test("automatic discovery records a retry, survives a restart, and checks once a
     return { name: "opencode-chromium", version: "1.9.3" };
   };
   const f = fixture({ now: () => clock, metadata });
-  const lease = createParticipant(f.dir, "supervisor", "1.9.2", f.root, { contractVersion: 1, sessions: ["busy"], inFlight: 1, harness: "codex" });
   try {
     await f.updater.checkForUpdates();
     const offline = f.updater.status().releaseCheck;
@@ -83,7 +85,7 @@ test("automatic discovery records a retry, survives a restart, and checks once a
     assert.equal(offline.lastSuccessfulCheckAt, undefined);
     assert.equal(f.installs(), 0);
 
-    const restarted = createRuntimeUpdater({ dir: f.dir, now: () => clock, metadata,
+    const restarted = createRuntimeUpdater({ dir: f.dir, now: () => clock, metadata, online: () => true, syncGlobal: async () => true,
       install: async (stage, version) => { release(path.join(stage, "node_modules/opencode-chromium"), version); } });
     await restarted.checkForUpdates();
     assert.equal(checks, 1);
@@ -96,11 +98,91 @@ test("automatic discovery records a retry, survives a restart, and checks once a
     assert.equal(status.releaseCheck.error, undefined);
     assert.equal(status.installedVersion, "1.9.3");
     assert.equal(status.fallback.version, "1.9.2");
-    assert.deepEqual(status.loadedVersions, ["1.9.2"]);
-    assert.equal(status.state, "draining");
+    assert.equal(status.state, "ready");
+  } finally { f.cleanup(); }
+});
+
+test("automatic updates stage once and wait a full quiet window after the last request", async () => {
+  let elapsed = 0, globalInstalls = 0;
+  const now = () => Date.now() + elapsed;
+  const f = fixture({ now, metadata: async () => ({ name: "opencode-chromium", version: "1.9.3" }),
+    syncGlobal: async (_dir, { version }) => {
+      assert.equal(version, "1.9.3");
+      assert.equal(f.updater.status().installedVersion, version);
+      globalInstalls++;
+      return true;
+    } });
+  const lease = createParticipant(f.dir, "supervisor", "1.9.2", f.root);
+  try {
+    await lease.enter();
+    await f.updater.checkForUpdates();
+    assert.equal(f.updater.status().state, "staged");
+    assert.equal(f.updater.status().stagedVersion, "1.9.3");
+    assert.equal(f.updater.status().installedVersion, "1.9.2");
+    assert.equal(f.installs(), 1);
+    assert.equal(globalInstalls, 0);
+
+    elapsed = 2 * AUTOMATIC_UPDATE_QUIET_MS;
+    await f.updater.checkForUpdates();
+    assert.equal(f.updater.status().installedVersion, "1.9.2");
+    assert.equal(lease.state.version, "1.9.2");
+    lease.leave();
+
+    elapsed = AUTOMATIC_UPDATE_QUIET_MS / 2;
+    await f.updater.checkForUpdates();
+    await lease.enter();
+    lease.leave();
     lease.close();
-    assert.equal(restarted.status().state, "ready");
+    await f.updater.checkForUpdates();
+    assert.equal(f.updater.status().installedVersion, "1.9.2");
+
+    elapsed = AUTOMATIC_UPDATE_QUIET_MS;
+    await f.updater.checkForUpdates();
+    await f.updater.checkForUpdates();
+    assert.equal(f.updater.status().installedVersion, "1.9.3");
+    assert.equal(f.installs(), 1);
+    assert.equal(globalInstalls, 1);
   } finally { lease.close(); f.cleanup(); }
+});
+
+test("a request admitted during the atomic commit waits for publication", async () => {
+  let admitted;
+  const f = fixture({ activate: (dir, next, options) => activateRelease(dir, next, {
+    ...options, preparing: () => {
+      admitted = lease.enter().then(() => {
+        assert.equal(f.updater.status().installedVersion, "1.9.3");
+        assert.equal(lease.state.version, "1.9.2");
+        lease.leave();
+      });
+      assert.equal(f.updater.status().installedVersion, "1.9.2");
+      options.preparing();
+    },
+  }) });
+  const lease = createParticipant(f.dir, "supervisor", "1.9.2", f.root);
+  try {
+    await f.updater.tick("1.9.3");
+    assert.ok(admitted);
+    await admitted;
+  } finally { lease.close(); f.cleanup(); }
+});
+
+test("offline and development configurations do not make automatic network requests", async () => {
+  let online = false, checks = 0;
+  const f = fixture({ online: () => online, metadata: async () => { checks++; return { name: "opencode-chromium", version: "1.9.3" }; } });
+  try {
+    await f.updater.checkForUpdates();
+    await f.updater.tick("1.9.3");
+    assert.equal(checks, 0);
+    assert.equal(f.installs(), 0);
+    const current = JSON.parse(fs.readFileSync(f.manifest));
+    fs.writeFileSync(f.manifest, JSON.stringify({ ...current, followBranch: true }));
+    online = true;
+    await f.updater.checkForUpdates();
+    await f.updater.tick("1.9.3");
+    assert.equal(checks, 0);
+    assert.equal(f.installs(), 0);
+    assert.equal(f.updater.status().installedVersion, "1.9.2");
+  } finally { f.cleanup(); }
 });
 
 test("automatic discovery respects opt-out before the npm request and before activation", async () => {
@@ -146,7 +228,7 @@ test("the shell update waits for major approval before changing the global CLI o
     updater: f.updater,
     latest: async () => "2.0.0",
     globalInstall: async version => { changes.push(`global:${version}`); },
-    refreshSkills: () => { changes.push("skills"); return 0; },
+    refreshSetup: async () => { changes.push("setup"); },
     refreshMarketplace: async () => { changes.push("marketplace"); return null; },
   };
   try {
@@ -159,7 +241,7 @@ test("the shell update waits for major approval before changing the global CLI o
       { ok: true, code: "updated", version: "2.0.0", marketplace: null });
     assert.equal(f.installs(), 1);
     assert.equal(f.updater.status().installedVersion, "2.0.0");
-    assert.deepEqual(changes, ["global:2.0.0", "skills", "marketplace"]);
+    assert.deepEqual(changes, ["global:2.0.0", "setup", "marketplace"]);
   } finally { f.cleanup(); }
 });
 
@@ -176,6 +258,22 @@ test("release validation preserves one Web Store compatibility generation", () =
     fs.rmSync(path.join(dir, "dist/control/browser-compatibility.js"));
     assert.throws(() => validateRelease(dir, "2.0.0"), /Incomplete runtime controller/);
   } finally { fs.rmSync(dir, { recursive: true,force: true }); }
+});
+
+test("release validation detects changed bytes in a published build", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-integrity-"));
+  try {
+    release(dir, "1.9.3");
+    const dist = path.join(dir, "dist"), manifest = path.join(dist, "build-manifest.json");
+    const files = fs.readdirSync(dist, { recursive: true }).map(String).map(file => file.replaceAll(path.sep, "/"))
+      .filter(file => file !== "build-manifest.json" && fs.statSync(path.join(dist, file)).isFile()).sort();
+    const hash = createHash("sha256");
+    for (const file of files) hash.update(file).update(fs.readFileSync(path.join(dist, file)));
+    fs.writeFileSync(manifest, JSON.stringify({ name: "opencode-chromium", version: "1.9.3", files: files.length, sha256: hash.digest("hex") }));
+    validateRelease(dir, "1.9.3");
+    fs.appendFileSync(path.join(dist, "cli/index.js"), "// changed\n");
+    assert.throws(() => validateRelease(dir, "1.9.3"), /checksum mismatch/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("rollback assigns fallback as desired and drains through the same path", async () => {
@@ -198,14 +296,83 @@ test("concurrent updaters install once and corrupt downloads never change desire
   const f = fixture(); let installs = 0;
   try {
     const install = async (stage, version) => { installs++; await new Promise(resolve => setTimeout(resolve, 30)); release(path.join(stage, "node_modules/opencode-chromium"), version); };
-    await Promise.all([createRuntimeUpdater({ dir: f.dir, install }).tick("1.9.3"), createRuntimeUpdater({ dir: f.dir, install }).tick("1.9.3")]);
+    const options = { dir: f.dir, online: () => true, syncGlobal: async () => true, install };
+    await Promise.all([createRuntimeUpdater(options).tick("1.9.3"), createRuntimeUpdater(options).tick("1.9.3")]);
     assert.equal(installs, 1);
-    const broken = createRuntimeUpdater({ dir: f.dir, install: async () => { throw new Error("registry unavailable"); } });
+    const broken = createRuntimeUpdater({ ...options, install: async () => { throw new Error("registry unavailable"); } });
     await broken.tick("1.9.4");
     assert.equal(broken.status().state, "retry");
     assert.equal(broken.status().failurePhase, "install");
     assert.equal(desiredRuntime(JSON.parse(fs.readFileSync(f.manifest))).version, "1.9.3");
     assert.ok(!JSON.stringify(broken.status()).includes("registry unavailable"));
+  } finally { f.cleanup(); }
+});
+
+test("a failed stage is removed and another updater observes the same download backoff", async () => {
+  let clock = 100, attempts = 0;
+  const f = fixture();
+  const options = { dir: f.dir, online: () => true, syncGlobal: async () => true, now: () => clock,
+    install: async (stage, version) => {
+      attempts++;
+      release(path.join(stage, "node_modules/opencode-chromium"), attempts === 1 ? "1.9.99" : version);
+    } };
+  const updater = createRuntimeUpdater(options), restarted = createRuntimeUpdater(options);
+  try {
+    await updater.tick("1.9.3");
+    const { retryAt, installedVersion, stagedVersion, failurePhase } = updater.status();
+    assert.equal(installedVersion, "1.9.2");
+    assert.equal(stagedVersion, null);
+    assert.equal(failurePhase, "validation");
+    assert.ok(retryAt > clock);
+    assert.equal(fs.readdirSync(f.dir).some(name => name.startsWith("update-stage-")), false);
+    assert.equal(fs.existsSync(path.join(f.dir, "releases/1.9.3")), false);
+    await Promise.all([updater.tick("1.9.3"), restarted.tick("1.9.3")]);
+    assert.equal(attempts, 1);
+    clock = retryAt;
+    await restarted.tick("1.9.3");
+    assert.equal(attempts, 2);
+    assert.equal(updater.status().installedVersion, "1.9.3");
+  } finally { f.cleanup(); }
+});
+
+test("a failed activation leaves the current runtime working and retains the validated stage", async () => {
+  let clock = 100;
+  const f = fixture({ now: () => clock, activate: async () => { throw new Error("failed activation"); } });
+  try {
+    await f.updater.tick("1.9.3");
+    const { retryAt, installedVersion, stagedVersion, failurePhase } = f.updater.status();
+    assert.equal(installedVersion, "1.9.2");
+    assert.equal(stagedVersion, "1.9.3");
+    assert.equal(failurePhase, "activation");
+    clock = retryAt;
+    const updater = createRuntimeUpdater({ dir: f.dir, now: () => clock, online: () => true, syncGlobal: async () => true,
+      install: async () => assert.fail("A validated stage should be reused") });
+    await updater.tick("1.9.3");
+    assert.equal(updater.status().installedVersion, "1.9.3");
+  } finally { f.cleanup(); }
+});
+
+test("global CLI retries survive restart without downloading or rolling back the active runtime", async () => {
+  let clock = 100, attempts = 0;
+  const syncGlobal = async () => {
+    attempts++;
+    if (attempts === 1) throw new Error("global manager temporarily unavailable");
+    return true;
+  };
+  const f = fixture({ now: () => clock, syncGlobal });
+  const other = createRuntimeUpdater({ dir: f.dir, online: () => true, now: () => clock, syncGlobal,
+    install: async () => assert.fail("The CLI should reuse the installed release") });
+  try {
+    await f.updater.tick("1.9.3");
+    assert.equal(f.updater.status().installedVersion, "1.9.3");
+    assert.equal(f.updater.status().globalUpdateFailed, true);
+    await other.tick("1.9.3");
+    assert.equal(attempts, 1);
+    clock = JSON.parse(fs.readFileSync(path.join(f.dir, "global-update.json"))).retryAt;
+    await other.tick("1.9.3");
+    assert.equal(attempts, 2);
+    assert.equal(other.status().globalUpdateFailed, false);
+    assert.equal(f.installs(), 1);
   } finally { f.cleanup(); }
 });
 
@@ -261,6 +428,46 @@ test("idle probes never create an unknown-client version warning", async () => {
   relay.addClient(socket);
   await relay.handleClientMessage(socket, { jsonrpc: "2.0", id: 1, method: "runtime.activity", params: {} });
   assert.equal(broadcasts.length, 0); socket.destroy();
+});
+
+test.each([false, true])("a native browser request keeps its admission until the extension finishes (client closed: %s)", async clientClosed => {
+  const f = fixture();
+  const participant = createParticipant(f.dir, "host", "1.9.2", f.root);
+  const socket = new PassThrough(), forwarded = [];
+  const relay = new RpcRelay({ state: {}, extensionWriter: async message => forwarded.push(message),
+    admit: async () => { await participant.enter(); return participant.leave; } });
+  try {
+    relay.addClient(socket);
+    await relay.handleClientMessage(socket, { jsonrpc: "2.0", id: 5, method: "getTab", params: {} });
+    if (clientClosed) {
+      const closed = once(socket, "close");
+      socket.destroy();
+      await closed;
+    }
+    assert.equal(participant.state.inFlight, 1);
+    assert.equal(relay.activity().pending, 1);
+    await f.updater.tick("1.9.3");
+    assert.equal(f.updater.status().installedVersion, "1.9.2");
+    const request = forwarded.find(message => message.method === "getTab");
+    await relay.handleExtensionMessage({ jsonrpc: "2.0", id: request.id, result: { done: true } });
+    assert.equal(participant.state.inFlight, 0);
+    assert.equal(relay.activity().pending, 0);
+  } finally { relay.shutdown(); participant.close(); f.cleanup(); }
+});
+
+test("an unanswered request releases its admission after the client closes and the relay times out", async () => {
+  const socket = new PassThrough();
+  const { promise: released, resolve: leave } = Promise.withResolvers();
+  const relay = new RpcRelay({ state: {}, extensionWriter() {}, admit: async () => leave });
+  try {
+    relay.addClient(socket);
+    await relay.handleClientMessage(socket, { jsonrpc: "2.0", id: 5, method: "getTab", params: { deadlineAt: Date.now() - 5000 } });
+    const closed = once(socket, "close");
+    socket.destroy();
+    await closed;
+    await released;
+    assert.equal(relay.activity().pending, 0);
+  } finally { relay.shutdown(); }
 });
 
 test("routine no-update ticks do not scan participant files; explicit status still reports them", async () => {

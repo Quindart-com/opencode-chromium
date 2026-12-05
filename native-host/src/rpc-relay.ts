@@ -6,7 +6,7 @@ import { record } from "../../src/shared/values.ts";
 import { HarnessConnections } from "./connections.ts";
 type RpcSocket = Pick<Writable, "write" | "on" | "destroy">;
 export interface RelayState { startedAt: string; ipcPath?: string; profile: (ProfileRegistration & { uploadConsentVersion?: number }) | null; nativeHostVersion?: string; lastExtensionMessageAt?: string }
-type PendingRequest = { socket: RpcSocket; clientId: RpcId; timeout: ReturnType<typeof setTimeout> };
+type PendingRequest = { socket: RpcSocket; clientId: RpcId; timeout: ReturnType<typeof setTimeout>; leave?: () => void; disconnected?: boolean };
 type ExtensionWriter = (message: object) => unknown | Promise<unknown>;
 
 const JSON_RPC_VERSION = "2.0";
@@ -95,7 +95,12 @@ export class RpcRelay {
     this.#coordinated.delete(socket);
     if (this.#clientVersions.delete(socket)) this.#broadcastVersions();
     const pendingIds = this.#pendingBySocket.get(socket) ?? new Set();
-    for (const extensionId of pendingIds) this.#deletePending(extensionId);
+    for (const extensionId of pendingIds) {
+      const pending = this.#pendingRequests.get(extensionId);
+      // The browser may still be executing a command for a closed client.
+      if (pending?.leave) pending.disconnected = true;
+      else this.#deletePending(extensionId);
+    }
     this.#pendingBySocket.delete(socket);
   }
 
@@ -142,10 +147,16 @@ export class RpcRelay {
       });
       return;
     }
-    try { await this.#dispatchClientMessage(socket, parsed); } finally { leave?.(); }
+    try {
+      await this.#dispatchClientMessage(socket, parsed, () => {
+        const finish = leave;
+        leave = undefined;
+        return finish;
+      });
+    } finally { leave?.(); }
   }
 
-  async #dispatchClientMessage(socket: RpcSocket, input: unknown) {
+  async #dispatchClientMessage(socket: RpcSocket, input: unknown, transferAdmission: () => (() => void) | undefined) {
     const message = rpcMessageSchema.parse(input);
     const commands: unknown[] = (message.method === "inputGesture" || message.method === "executeInputGesture") && Array.isArray(message.params.steps) ? message.params.steps : message?.method === "executeCdp" ? [message.params] : [];
     if (message.method?.startsWith("siteSettings.")) {
@@ -157,7 +168,7 @@ export class RpcRelay {
       if (message.id !== undefined) await this.#writeClientError(socket, message.id, -32000, "Reload the updated extension to enable upload confirmation; no files were uploaded");
       return;
     }
-    if (message.method?.startsWith("repositoryStar.") || ["telemetry.status", "telemetry.configure"].includes(message.method ?? "") || message?.method?.startsWith("connections.") || message?.method?.startsWith("uploads.") || message?.method?.startsWith("firefox.") || message?.method?.startsWith("runtime.update")) {
+    if (message.method?.startsWith("repositoryStar.") || ["telemetry.status", "telemetry.configure", "telemetry.extensionLifecycle"].includes(message.method ?? "") || message?.method?.startsWith("connections.") || message?.method?.startsWith("uploads.") || message?.method?.startsWith("firefox.") || message?.method?.startsWith("runtime.update")) {
       if (message.id !== undefined) await this.#writeClientError(socket, message.id, -32000, "This operation is restricted to the extension");
       return;
     }
@@ -199,20 +210,22 @@ export class RpcRelay {
       const extensionId = this.#nextRequestId++;
       const timeout = setTimeout(() => {
         const pending = this.#deletePending(extensionId);
-        if (pending) {
-          void this.#writeClientError(pending.socket, pending.clientId, -32000, `Timed out waiting for extension response to ${message.method}`);
+        if (pending?.disconnected) pending.leave?.();
+        else if (pending) {
+          void this.#writeClientError(pending.socket, pending.clientId, -32000, `Timed out waiting for extension response to ${message.method}`).finally(pending.leave);
         }
       }, requestTimeoutMs(message));
       this.#setPending(extensionId, {
         clientId: message.id,
         socket,
         timeout,
+        leave: transferAdmission(),
       });
       try {
         await this.#extensionWriter({ ...message, id: extensionId });
       } catch (error) {
-        this.#deletePending(extensionId);
-        await this.#writeClientError(socket, message.id, -32000, "Could not write request to browser extension", error instanceof Error ? error.message : String(error));
+        const pending = this.#deletePending(extensionId);
+        if (pending) await this.#writeClientError(socket, message.id, -32000, "Could not write request to browser extension", error instanceof Error ? error.message : String(error)).finally(pending.leave);
       }
       return;
     }
@@ -307,7 +320,8 @@ export class RpcRelay {
     }
     const pending = this.#deletePending(message.id);
     if (!pending) return;
-    await writeFrame(pending.socket, { ...message, id: pending.clientId });
+    if (pending.disconnected) pending.leave?.();
+    else await writeFrame(pending.socket, { ...message, id: pending.clientId }).finally(pending.leave);
   }
 
   async #handleExtensionRequestOrNotification(message: RpcMessage) {
@@ -376,7 +390,7 @@ export class RpcRelay {
     this.#hostPending.clear();
     for (const extensionId of [...this.#pendingRequests.keys()]) {
       const pending = this.#deletePending(extensionId);
-      if (pending) void this.#writeClientError(pending.socket, pending.clientId, -32000, message);
+      if (pending) void this.#writeClientError(pending.socket, pending.clientId, -32000, message).finally(pending.leave);
     }
     for (const client of [...this.#clients]) client.destroy();
     this.#clients.clear();

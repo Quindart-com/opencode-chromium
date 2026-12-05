@@ -1,6 +1,7 @@
 import type { Browser,WxtBrowser } from "wxt/browser";
 import { beforeDeadline } from "../../../src/shared/deadline.ts";
 import { record } from "../../../src/shared/values.ts";
+import type { ConnectionVersionStatus } from "../../version-status.ts";
 import { commandParamsSchema,type CommandParams } from "./command-schema.ts";
 
 interface Pending {
@@ -9,17 +10,9 @@ interface Pending {
   timeout: ReturnType<typeof setTimeout>;
 }
 
-export interface RpcStatusPatch {
-  state?: string;
+export interface RpcStatusPatch extends ConnectionVersionStatus {
   error?: string | null;
   nextRetryMs?: number | null;
-  versionChecked?: boolean;
-  nativeHostVersion?: string | null;
-  clientVersions?: string[];
-  unknownClientVersion?: boolean;
-  browserCompatible?: boolean;
-  browserContractVersion?: number;
-  runtimeBrowserContractVersions?: number[];
 }
 
 export class NativeRpc {

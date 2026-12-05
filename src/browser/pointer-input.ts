@@ -170,4 +170,3 @@ export function createPointerInput(dependencies: PointerDependencies) {
     lastPoint: (context: BrowserContext, tabId: number) => lastPoint.get(key(context, tabId)),
   };
 }
-export type PointerInput = ReturnType<typeof createPointerInput>;

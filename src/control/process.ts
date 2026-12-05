@@ -4,9 +4,9 @@ export class ProcessFailure extends Error {
   constructor(message: string, options: { cause?: unknown } = {}) { super(message, options.cause ? { cause: options.cause } : undefined); this.name = "ProcessFailure"; }
 }
 
-export async function runProcess(executable: string, args: readonly string[], options: { cwd: string; timeoutMs: number; signal?: AbortSignal }): Promise<void> {
+export async function runProcess(executable: string, args: readonly string[], options: { cwd: string; timeoutMs: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv }): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(executable, args, { cwd: options.cwd, windowsHide: true, stdio: "ignore" });
+    const child = spawn(executable, args, { cwd: options.cwd, env: options.env, windowsHide: true, stdio: "ignore" });
     let settled = false;
     let terminationError: ProcessFailure | undefined;
     const finish = (error?: Error) => {

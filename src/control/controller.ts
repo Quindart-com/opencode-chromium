@@ -21,9 +21,9 @@ export function controllerMetadata(dir: string): ControllerMetadata {
   } catch { return { protocolVersion: 2,controllerVersion: "0.0.0",globalCliVersion: null,installedAt: new Date(0).toISOString() }; }
 }
 
-export function createController({ dir }: { dir: string }) {
+export function createController({ dir, online }: { dir: string; online?: () => boolean }) {
   const jobs = createControlJobs({ dir });
-  const updater = createRuntimeUpdater({ dir });
+  const updater = createRuntimeUpdater({ dir, online });
   const capabilities: ControlCapabilities = { protocolVersion: CONTROL_PROTOCOL_VERSION,methods: CONTROL_METHODS,activation: "blue-green",majorUpgradeApproval: true,rollback: true };
 
   function status(params: Record<string, unknown> = {}): ControlStatus {
@@ -32,7 +32,8 @@ export function createController({ dir }: { dir: string }) {
     const meta = controllerMetadata(dir);
     const components: ComponentVersion[] = [
       { component: "extension",version: validVersion(params.extensionVersion) ? params.extensionVersion : null,state: validVersion(params.extensionVersion) ? "current" : "unknown" },
-      { component: "global-cli",version: meta.globalCliVersion,state: meta.globalCliVersion === desired.version ? "current" : meta.globalCliVersion ? "draining" : "unknown" },
+      { component: "global-cli",version: meta.globalCliVersion,state: update.globalUpdateFailed ? "failed" :
+        meta.globalCliVersion === desired.version ? "current" : meta.globalCliVersion ? "draining" : "unknown" },
       { component: "controller",version: meta.controllerVersion,state: "current" },
       { component: "desired-runtime",version: desired.version,state: update.state === "approval_required" ? "approval_required" : update.state === "retry" ? "failed" : "current" },
     ];

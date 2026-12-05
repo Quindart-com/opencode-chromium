@@ -1,4 +1,4 @@
-import type { UsageReport } from "../../../src/shared/decision-usage.ts";
+import type { UsageReport } from "../../../src/shared/decision-catalog.ts";
 import { browser } from "wxt/browser";
 import type { VersionStatus } from "../../version-status";
 export { formatBytes } from "../../../src/shared/values";

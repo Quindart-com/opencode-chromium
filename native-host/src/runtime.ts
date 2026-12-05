@@ -13,8 +13,9 @@ import { PRODUCT } from "../../src/shared/product.ts";
 import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
 import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegistration,writeProfileRegistration } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
+import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
 import { record } from "../../src/shared/values.ts";
-import { handleDecisionHostMethod } from "./decisions/index.ts";
+import { handleDecisionHostMethod,type ReportDecision } from "./decisions/index.ts";
 import { decisionSearch } from "./decisions/search.ts";
 import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
@@ -27,10 +28,13 @@ import { sessionMemoryCommand } from "./memory/session-commands.ts";
 import { configureNetworkFamilyFallback } from "./network-policy.ts";
 import type { RelayState } from "./rpc-relay.ts";
 import { RpcRelay } from "./rpc-relay.ts";
-import { embedMemoryTexts,handleSemanticHostMethod,rankPageUnits } from "./semantic-search.ts";
+import { configureEmbeddingDiagnostics } from "./semantic-runtime.ts";
+import { embedMemoryTexts,getSemanticSettings,handleSemanticHostMethod,rankPageUnits } from "./semantic-search.ts";
+import { DISABLE_MODEL_ENV } from "./semantic-settings.ts";
 import { rankInputSchema } from "./semantic-types.ts";
 import { createUploadFiles } from "./uploads.ts";
-import { createTelemetry } from "./telemetry/index.ts";
+import { createTelemetry,runtimeSample } from "./telemetry/index.ts";
+import { decisionSample,embeddingModel } from "./telemetry/usage.ts";
 import { handleVisualHostMethod } from "./visual-map.ts";
 
 const PLUGIN_NAME = PRODUCT.pluginId;
@@ -43,7 +47,48 @@ const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVer
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
 const telemetry = createTelemetry({ environment: () => state.profile,
-  allowed: async () => record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true });
+  allowed: async () => {
+    // Chromium has no browser-level diagnostics grant. Firefox must confirm its
+    // current permission for each upload, so a disconnected Firefox fails closed.
+    const family = telemetryEnvironment(state.profile).browser_family;
+    if (family === "chromium" || family === "edge" || family === "opera") return true;
+    if (process.stdin.readableEnded || process.stdin.destroyed) return false;
+    return record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true;
+  } });
+const reportDecision: ReportDecision = sample => telemetry.recordDecision(decisionSample(nativeHostVersion, sample), sample.usage);
+configureEmbeddingDiagnostics(sample => telemetry.record(runtimeSample("embedding", nativeHostVersion, {
+  ...sample, ...(sample.embedding_error ? { outcome: "failure", error_code: "OTHER" } : {}),
+})));
+
+function reportEmbeddingState(source: "search" | "memory") {
+  const settings = getSemanticSettings();
+  const enabled = source === "search" ? settings.enabled && (process.env[DISABLE_MODEL_ENV] ?? process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL) !== "1" :
+    Boolean(memoryQueue.embed && memoryStore?.captureState().enabled);
+  telemetry.record(runtimeSample("embedding_state", nativeHostVersion, {
+    embedding_source: source, embedding_enabled: enabled ? "enabled" : "disabled", embedding_model: embeddingModel(settings.modelId),
+  }));
+}
+
+function reportMemoryState() {
+  telemetry.record(runtimeSample("memory_state", nativeHostVersion, { memory_enabled: memoryStore?.captureState().enabled ? "enabled" : "disabled" }));
+  reportEmbeddingState("memory");
+}
+
+function reportRegistryState(profile: string, previous?: { sharing: boolean; enabled: boolean }) {
+  const sharing = Boolean(patterns?.grant(profile)), enabled = sharing && siteEnabled(profile);
+  if (previous?.sharing !== sharing) telemetry.record(runtimeSample("registry_consent", nativeHostVersion, {
+    registry_consent: sharing ? "contribution_enabled" : "contribution_disabled",
+  }));
+  if (previous?.enabled !== enabled) telemetry.record(runtimeSample("registry_consent", nativeHostVersion, {
+    registry_consent: enabled ? "reads_enabled" : "reads_disabled",
+  }));
+  return { sharing, enabled };
+}
+
+function reportFeaturePreferences(profile: string) {
+  try { reportMemoryState(); reportEmbeddingState("search"); reportRegistryState(profile); }
+  catch { /* A settings read cannot affect profile registration. */ }
+}
 
 function registerProfile(profile: ProfileHello) {
   if (activeProfileId && activeProfileId !== profile.profileId) {
@@ -69,6 +114,7 @@ function registerProfile(profile: ProfileHello) {
   if (providerStatus().ready) void import("./decisions/provider.ts").catch(() => {});
   void telemetry.start(nativeHostVersion);
   memoryStore?.profiles.register(profile);
+  reportFeaturePreferences(profile.profileId);
 }
 
 let memoryStore: MemoryStore | null = null;
@@ -125,14 +171,23 @@ const relay: RpcRelay = new RpcRelay({
     }
     if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
-      if (!profile) throw Error("No active browser profile");
+      if (profile === null) throw Error("No active browser profile");
       patterns?.reconcileDestination(profile);
       const consentScope = patterns?.consentScope(profile) ?? null;
+      const wasSharing = Boolean(patterns?.grant(profile));
+      const wasReading = wasSharing && siteEnabled(profile);
+      const siteSettings = () => {
+        const { enabled, sharing } = reportRegistryState(profile, { sharing: wasSharing, enabled: wasReading });
+        return { enabled, sharing, patternChoice: Boolean(patterns?.chosen(profile)),
+          patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
+      };
       if (method === "siteSettings.enableMemory") {
         if (!memoryStore) throw Error("Action Memory storage is unavailable.");
         const wasEnabled = memoryStore.captureState().enabled;
         const result = memoryStore.enable();
         if (!wasEnabled && consentScope && params.consentScope === consentScope) patterns?.applyDefault(profile);
+        if (!wasEnabled) reportMemoryState();
+        siteSettings();
         return result;
       }
       if (method !== "siteSettings.status" && params.enabled === true && (!consentScope || consentScope !== params.consentScope))
@@ -150,12 +205,19 @@ const relay: RpcRelay = new RpcRelay({
         if (!patterns) throw Error("Action Memory storage is unavailable.");
         patterns.configure(profile, z.boolean().parse(params.enabled));
       }
-      const sharing = Boolean(patterns?.grant(profile));
-      return { enabled: sharing && siteEnabled(profile), sharing, patternChoice: Boolean(patterns?.chosen(profile)),
-        patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
+      return siteSettings();
+    }
+    if (method === "telemetry.extensionLifecycle") {
+      const reason = z.strictObject({ reason: z.enum(["install", "update"]) }).safeParse(params);
+      const release = state.profile?.extensionVersion;
+      if (reason.success && release) telemetry.record(runtimeSample(reason.data.reason === "install" ? "extension_install" : "extension_update", release));
+      return { ok: true };
     }
     const diagnosticsTelemetry = telemetry.handle(method, params);
-    if (diagnosticsTelemetry !== undefined) return diagnosticsTelemetry;
+    if (diagnosticsTelemetry !== undefined) {
+      if (method === "telemetry.configure" && params.enabled === true && activeProfileId) reportFeaturePreferences(activeProfileId);
+      return diagnosticsTelemetry;
+    }
     const firefox = await firefoxHost(method, params);
     if (firefox !== undefined) return firefox;
     if (method.startsWith("uploads.")) return uploadFiles(method, params);
@@ -163,17 +225,20 @@ const relay: RpcRelay = new RpcRelay({
       const idle = await relay.requestExtension("runtime.canReconnect", {}, 1500).catch(() => null);
       return { ...relay.activity(), extensionIdle: record(idle).idle === true, nativeHostVersion };
     }
-    const decision = await handleDecisionHostMethod(method, params);
+    const decision = await handleDecisionHostMethod(method, params, reportDecision);
     if (decision !== undefined) return decision;
     if (method === "semantic.rankPageUnits") {
       const ranked = await decisionSearch(params, input => rankPageUnits(rankInputSchema.parse(input)), async () => {
         const result = await relay.requestExtension("decisionImage", params, 750);
         return typeof record(result).image === "string" ? String(record(result).image) : undefined;
-      });
+      }, reportDecision);
       if (ranked !== undefined) return ranked;
     }
     const semantic = await handleSemanticHostMethod(method, params);
-    if (semantic !== undefined) return semantic;
+    if (semantic !== undefined) {
+      if (method === "semantic.setSettings") { reportEmbeddingState("search"); reportEmbeddingState("memory"); }
+      return semantic;
+    }
     const visual = await handleVisualHostMethod(method, params);
     if (visual !== undefined) return visual;
     const diagnostics = handleDiagnosticsHostMethod(method, params);
@@ -229,10 +294,13 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
     if (!activeProfileId || !patterns || !params.patternGrant || !params.sessionId || !params.tabId || !params.query) return null;
     return patterns.begin(activeProfileId, params.patternGrant, params.sessionId, params.tabId, params.query);
   }
-  if (method === "memory.configure") return memoryStore.configure(params);
+  if (method === "memory.configure" || method === "memory.enable" || method === "memory.disable") {
+    const previous = memoryStore.captureState().enabled;
+    const result = method === "memory.configure" ? memoryStore.configure(params) : method === "memory.enable" ? memoryStore.enable() : memoryStore.disable();
+    if (previous !== memoryStore.captureState().enabled) reportMemoryState();
+    return result;
+  }
   if (method === "memory.prune") return memoryStore.prune(params);
-  if (method === "memory.enable") return memoryStore.enable();
-  if (method === "memory.disable") return memoryStore.disable();
   if (method === "memory.pause") return memoryStore.pause();
   if (method === "memory.resume") return memoryStore.resume();
   if (method === "memory.recordStep") {
@@ -312,18 +380,19 @@ function shutdownHost(reason: string|undefined, exitCode = 0) {
   clearInterval(patternTimer);
   patterns?.close();
   memoryStore?.close();
-  cleanupProfileRegistration();
-  relay.shutdown(reason);
-  server.close(async () => {
-    await telemetry.close();
-    await firefoxHost.close();
-    cleanupSocketPath();
-    process.exit(exitCode);
+  void telemetry.close().finally(() => {
+    cleanupProfileRegistration();
+    relay.shutdown(reason);
+    server.close(async () => {
+      await firefoxHost.close();
+      cleanupSocketPath();
+      process.exit(exitCode);
+    });
   });
   const forceExit = setTimeout(() => {
     cleanupSocketPath();
     process.exit(exitCode);
-  }, 2000);
+  }, 6000);
   forceExit.unref?.();
 }
 
