@@ -3,13 +3,13 @@ import path from "node:path";
 import { CODEX_MARKETPLACE_UPDATE } from "../cli/codex-marketplace.ts";
 import { packageRoot } from "../cli/config.ts";
 import { applyRegistryChanges,planNativeHosts,runtimeDir } from "../cli/native-host.ts";
-import { chooseNodeRuntime } from "../cli/node-runtime.ts";
 import { launcherSource,opencodeV2Launcher } from "../cli/runtime-link.ts";
 import { parseRuntimeActivation,withRuntimeLock } from "../control/state.ts";
 import { globalInstall,npmCliFile } from "../control/npm-client.ts";
 import { packagedRuntime } from "../control/update.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { samePath } from "../shared/node-files.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { desiredRuntime,selectDesiredRuntime,type RuntimeRelease } from "../shared/runtime-config.ts";
 import { record } from "../shared/values.ts";
 import { managedConfiguration,nativeCodexPluginEnabled,type HarnessId } from "./configuration.js";
@@ -110,7 +110,7 @@ export async function manageSetup(argv: string[], remove = false, environment: S
     const activation = existing?.followBranch && !production || desiredUnchanged ? base : selectDesiredRuntime(base, release, desiredRuntime(base));
     const manifest = { ...activation,
       autoUpdate: argv.includes("--no-auto-update") ? false : argv.includes("--auto-update") ? true : existing?.autoUpdate ?? packagedRuntime(root),
-      ...(production ? { channel: "production" as const,followBranch: false,pendingReload: true } : {}) };
+      ...(production ? { channel: "production" as const,followBranch: false,pendingReload: true,automaticActivation: undefined } : {}) };
     changes.push({ filePath, before: fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : null, after: JSON.stringify(manifest, null, 2) + "\n" });
   }
   const hosts = !remove ? (environment.planHosts ?? planNativeHosts)(dir, interpreter) : null;

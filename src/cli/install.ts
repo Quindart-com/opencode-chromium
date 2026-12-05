@@ -3,7 +3,7 @@ import type { HarnessId } from "../management/configuration.ts";
 import { harnessClients } from "../shared/harnesses.ts";
 import { packageRoot,updateClientConfig } from "./config.ts";
 import { runtimeDir } from "./native-host.ts";
-import { chooseNodeRuntime } from "./node-runtime.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { installSkills,uninstallSkills } from "./skills.ts";
 
 export interface ClientInstallOptions {

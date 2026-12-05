@@ -4,8 +4,10 @@ import { EventEmitter,once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { expect,test } from "bun:test";
 import { activateRelease } from "../../src/control/activation.ts";
+import { AUTOMATIC_UPDATE_QUIET_MS,participants } from "../../src/control/leases.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 
 function startBroker(entry: string, dir: string) {
@@ -20,10 +22,15 @@ function startBroker(entry: string, dir: string) {
       await writeFrame(child.stdin, { jsonrpc: "2.0", id: 1, method: "profile.hello", params: { browserContractVersion: 1 } });
       return (await response)[0];
     },
+    async ping() {
+      const response = once(events, "reply", { signal: AbortSignal.timeout(4000) });
+      await writeFrame(child.stdin, { jsonrpc: "2.0", id: 2, method: "ping" });
+      return (await response)[0];
+    },
   };
 }
 
-test("an idle upgrade reconnects the extension so the next worker receives its profile hello", async () => {
+test.each([[false], [true]])("a browser profile adopts the desired release on a new port (automatic: %s)", async automatic => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "browser-broker-upgrade-"));
   const previous = { root: path.join(dir, "previous"), version: "2.0.3" };
   const next = { root: path.join(dir, "next"), version: "2.0.5" };
@@ -52,7 +59,16 @@ test("an idle upgrade reconnects the extension so the next worker receives its p
     const original = startBroker(entry, dir);
     children.push(original.child);
     expect(await original.hello()).toMatchObject({ result: { nativeHostVersion: previous.version } });
-    expect(await activateRelease(dir, next)).toBe(true);
+    while (participants(dir).some(row => row.inFlight)) await setTimeout(25);
+    expect(await activateRelease(dir, next, { automatic, now: () => Date.now() + AUTOMATIC_UPDATE_QUIET_MS })).toBe(true);
+    if (automatic) {
+      // One maintenance cycle is sufficient for the manual path to retire an
+      // idle port. An automatic switch preserves the existing transport.
+      await setTimeout(5200);
+      expect(await original.ping()).toMatchObject({ result: { nativeHostVersion: previous.version } });
+      expect(await original.hello()).toMatchObject({ result: { nativeHostVersion: previous.version } });
+      original.child.stdin.end();
+    }
     expect(await once(original.child, "close", { signal: AbortSignal.timeout(8000) })).toEqual([0,null]);
 
     const replacement = startBroker(entry, dir);

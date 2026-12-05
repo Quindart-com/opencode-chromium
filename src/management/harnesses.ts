@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runtimeDir } from "../cli/native-host.ts";
-import { chooseNodeRuntime } from "../cli/node-runtime.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { harnessDefinitions,harnessEnv,harnessTargets } from "../shared/harnesses.ts";
 import { record } from "../shared/values.ts";
 import { type HarnessId,managedConfiguration,planConfiguration } from "./configuration.ts";

@@ -101,7 +101,7 @@ async function profileMetadata() {
 async function announceProfile() {
     const generation = ++versionCheck.generation;
     const connection = rpc.connectionGeneration();
-    const result = await rpc.request("profile.hello", { ...await profileMetadata(), uploadConsentVersion: 1 }).catch(() => null);
+    const result = await rpc.request("profile.hello", { ...await profileMetadata(), uploadConsentVersion: 1, online: navigator.onLine }).catch(() => null);
     if (record(result).registered === true && connection === rpc.connectionGeneration()) {
         announcedConnection = connection;
         sendExtensionLifecycle();

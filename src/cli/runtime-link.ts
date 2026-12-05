@@ -12,7 +12,7 @@ import { browserIds,installedBrowsers } from "./browsers.ts";
 import { configPath,packageRoot,updateClientConfig } from "./config.ts";
 import { installClient } from "./install.ts";
 import { HOST_NAME,hostWrapperSource,installManifest,readRegistration,runtimeDir } from "./native-host.ts";
-import { chooseNodeRuntime } from "./node-runtime.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { directoryHash,installSkills,skillSourceDirectory,skillTargets } from "./skills.ts";
 import { buildStatus } from "./source-fingerprint.ts";
 import { packageInfo } from "./version.ts";

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isFile,readJsonIfPresent,samePath } from "../shared/node-files.ts";
+import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { record } from "../shared/values.ts";
 
@@ -15,7 +16,7 @@ function executable(name: string) {
 
 export function npmNode(dir = process.env[PRODUCT.runtimeEnvironment]) {
   const managed = dir && path.join(dir, "node", windows ? "node.exe" : "node");
-  const node = process.versions.bun ? managed && isFile(managed) ? managed : executable("node") : process.execPath;
+  const node = managed && isFile(managed) ? managed : process.versions.bun ? executable("node") : process.execPath;
   if (!node) throw new Error("Node.js and npm are required for automatic updates");
   return node;
 }
@@ -33,8 +34,9 @@ export function npmCliFile(dir = process.env[PRODUCT.runtimeEnvironment]) {
   return file;
 }
 
-export async function npmMetadata({ cwd = process.cwd(), env = process.env, dir }: { cwd?: string; env?: NodeJS.ProcessEnv; dir?: string } = {}): Promise<unknown> {
-  return new Promise((resolve, reject) => execFile(npmNode(dir), [npmCliFile(dir), "view", `${PRODUCT.packageName}@latest`, "name", "version", "--json"],
+export async function npmMetadata({ cwd = process.cwd(), env = process.env, dir, automatic = false }: { cwd?: string; env?: NodeJS.ProcessEnv; dir?: string; automatic?: boolean } = {}): Promise<unknown> {
+  return new Promise((resolve, reject) => execFile(npmNode(dir), [npmCliFile(dir), "view", `${PRODUCT.packageName}@latest`, "name", "version", "--json",
+    ...(automatic ? ["--fetch-retries=0"] : [])],
     // npm startup, authentication and registry metadata can exceed 15 seconds
     // on a healthy installation. The detached update job stays pollable.
     { windowsHide: true, timeout: 60000, maxBuffer: 65536, cwd, env }, (error, stdout) => {
@@ -68,21 +70,33 @@ export function globalInstall(root?: string): GlobalInstall | undefined {
   return undefined;
 }
 
-export function globalInstallCommand(dir: string, specification: string) {
+export function globalInstallTarget(dir: string): GlobalInstall | undefined {
   const saved = record(record(readJsonIfPresent(path.join(dir, "controller.json"))).globalInstall);
   const target = typeof saved.prefix === "string" && path.isAbsolute(saved.prefix) ?
     saved.manager === "npm" ? { manager: "npm" as const, prefix: saved.prefix } :
       saved.manager === "bun" && typeof saved.bin === "string" && path.isAbsolute(saved.bin) ? { manager: "bun" as const, prefix: saved.prefix, bin: saved.bin,
         executable: typeof saved.executable === "string" && path.isAbsolute(saved.executable) && isFile(saved.executable) ? saved.executable : bunBinary() } : undefined : undefined;
-  const install = target ?? globalInstall();
+  return target ?? globalInstall();
+}
+
+export function globalPackage(install: GlobalInstall) {
+  const root = install.manager === "npm" ? npmRoot(install.prefix) : bunRoot(install.prefix);
+  const pkg = readJsonIfPresent(path.join(root, "package.json"));
+  return pkg?.name === PRODUCT.packageName ? pkg : null;
+}
+
+export function globalInstallCommand(dir: string, specification: string, { install = globalInstallTarget(dir), automatic = false } = {}) {
   if (install?.manager === "bun") {
     const manifest = readJsonIfPresent(path.join(install.prefix, "package.json"));
     // A prefix without its own manifest can make older Bun releases resolve an ancestor project.
     if (!installed(bunRoot(install.prefix)) || typeof record(manifest?.dependencies)[PRODUCT.packageName] !== "string")
       throw Object.assign(new Error("The Bun global prefix no longer contains this installation. Rerun setup from the installed CLI."), { code: "bun_prefix_unavailable" });
-    return { executable: install.executable, cwd: install.prefix, args: ["add", "--global", "--ignore-scripts", "--exact", specification],
+    // An explicit package name tells Bun to replace the existing dependency,
+    // including when the previous automatic update also used a local archive.
+    const target = automatic ? `${PRODUCT.packageName}@file:${windows ? specification.replaceAll("\\", "/") : specification}` : specification;
+    return { executable: install.executable, cwd: install.prefix, args: ["add", "--global", "--ignore-scripts", "--exact", target],
       env: { ...process.env, BUN_INSTALL_GLOBAL_DIR: install.prefix, BUN_INSTALL_BIN: install.bin } };
   }
-  return { executable: npmNode(dir), args: [npmCliFile(dir), "install", "--global", "--ignore-scripts", "--no-audit", "--no-fund",
-    ...(install ? ["--prefix", install.prefix] : []), specification], env: process.env };
+  return { executable: chooseNodeRuntime(dir), args: [npmCliFile(dir), "install", "--global", "--ignore-scripts", "--no-audit", "--no-fund",
+    ...(install ? ["--prefix", install.prefix] : []), ...(automatic ? ["--prefer-offline", "--fetch-retries=0"] : []), specification], env: process.env };
 }

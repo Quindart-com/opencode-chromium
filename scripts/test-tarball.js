@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { npmCliFile, npmNode } from "../dist/control/npm-client.js";
+import { validateRelease } from "../dist/control/update.js";
 import { validVersion, compareVersions } from "../dist/shared/semver.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -24,6 +25,7 @@ try {
   }
   npm(["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=true", tarball], "inherit");
   const packageRoot = path.join(temp, "node_modules", packageJson.name);
+  validateRelease(packageRoot, packageJson.version);
   const lock = JSON.parse(fs.readFileSync(path.join(temp, "package-lock.json"), "utf8"));
   const integrity = "sha512-" + createHash("sha512").update(fs.readFileSync(tarball)).digest("base64");
   if (lock.packages[`node_modules/${packageJson.name}`]?.integrity !== integrity) throw new Error("Installed package integrity mismatch");

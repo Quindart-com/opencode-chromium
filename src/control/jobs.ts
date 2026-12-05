@@ -68,7 +68,7 @@ export function createControlJobs({ dir, launch = spawn }: { dir: string; launch
 async function execute(job: Job, dir: string): Promise<{ state: Job["state"]; code: string; details?: LocalAction["details"] }> {
   if (job.kind === "rollback") { const result = await rollbackRelease(dir); return { state: result.ok ? "succeeded" : "failed",code: result.code }; }
   if (job.kind === "reconcile") {
-    const reconciled = await reconcileRuntimeState(dir), removed = garbageCollectReleases(dir);
+    const reconciled = await reconcileRuntimeState(dir), removed = await garbageCollectReleases(dir);
     const changed = reconciled.removedParticipants + reconciled.releasedSessions + reconciled.removedProfiles + removed.length;
     return { state: "succeeded",code: changed ? "reconciled" : "already_current",details: { blockerCount: reconciled.deferredParticipants } };
   }
@@ -97,7 +97,7 @@ async function execute(job: Job, dir: string): Promise<{ state: Job["state"]; co
   const activation = parseRuntimeActivation(JSON.parse(fs.readFileSync(path.join(dir, "runtime.json"), "utf8")) as unknown);
   const desired = desiredRuntime(activation);
   await refreshPublishedSetup(dir, desired.root);
-  garbageCollectReleases(dir);
+  await garbageCollectReleases(dir);
   return { state: "succeeded",code: "updated",details: { targetVersion: metadata.version } };
 }
 

@@ -13,6 +13,7 @@ import { createController } from "./controller.ts";
 import { createParticipant } from "./leases.ts";
 import { reconcileRuntimeState } from "./reconcile.ts";
 import { parseRuntimeActivation } from "./state.ts";
+import { networkAvailable } from "./update.ts";
 
 type RpcId = string | number;
 type RpcMessage = { jsonrpc?: string; id?: RpcId; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown };
@@ -29,18 +30,20 @@ export function routeFailureReply(value: unknown, error: unknown) {
 }
 
 export async function runBrowserBroker(dir: string) {
-  const controller = createController({ dir });
+  let online = true;
+  const controller = createController({ dir, online: () => online && networkAvailable() });
   const reconciliationToken = controlToken(dir);
   const activation = () => parseRuntimeActivation(JSON.parse(fs.readFileSync(path.join(dir, "runtime.json"), "utf8")) as unknown);
   let extensionContractVersion = LEGACY_BROWSER_CONTRACT_VERSION;
-  const selected = (contractVersion = extensionContractVersion): RuntimeRelease => {
-    const release = selectBrowserRelease(activation(), contractVersion);
+  const selected = (contractVersion = extensionContractVersion, state = activation()): RuntimeRelease => {
+    const release = selectBrowserRelease(state, contractVersion);
     if (release) return release;
     throw Object.assign(new Error(`No installed runtime supports browser contract ${contractVersion}`), { code: "extension_upgrade_required" });
   };
   let release = selected(), child: ChildProcessWithoutNullStreams | null = null, closing = false, swapping = false, maintenanceRunning = false, extensionVersion: string | null = null, lastMaintenanceAt = 0;
   let profileConnected = false;
   const extensionRequests = new Set<RpcId>(), childRequests = new Set<RpcId>(), profileHelloRequests = new Set<RpcId>();
+  const tracked = new Set<RpcId>();
   const probes = new Map<string, { resolve(value: Record<string, unknown> | null): void; timer: ReturnType<typeof setTimeout> }>();
   const lease = createParticipant(dir, "host", release.version, release.root, { contractVersion: release.contractVersion, harness: "browser" });
 
@@ -50,6 +53,7 @@ export async function runBrowserBroker(dir: string) {
     return writeFrame(child.stdin, message);
   };
   const compatibility = () => browserCompatibilityStatus(activation(), release, extensionContractVersion);
+  const finishRequest = (id: RpcId) => { if (tracked.delete(id)) lease.leave(); };
 
   function failForwarded(message = "Browser worker restarted; retry the request") {
     for (const id of extensionRequests) {
@@ -64,6 +68,7 @@ export async function runBrowserBroker(dir: string) {
       });
     }
     extensionRequests.clear(); childRequests.clear(); profileHelloRequests.clear();
+    for (const id of tracked) finishRequest(id);
   }
 
   function startWorker(next = selected()) {
@@ -89,7 +94,9 @@ export async function runBrowserBroker(dir: string) {
       }
       if (message.id !== undefined && !message.method) extensionRequests.delete(message.id);
       if (message.id !== undefined && message.method) childRequests.add(message.id);
-      void sendExtension(value).catch(() => fatal());
+      void sendExtension(value).catch(() => fatal()).finally(() => {
+        if (message.id !== undefined && !message.method) finishRequest(message.id);
+      });
     } });
     worker.stdout.on("data", chunk => { try { output.push(chunk); } catch { worker.kill(); } });
     worker.stderr.on("data", chunk => process.stderr.write(chunk));
@@ -122,18 +129,30 @@ export async function runBrowserBroker(dir: string) {
   const legacyControl = new Set(["runtime.updateNow", "runtime.actionStatus", "runtime.updateStatus", "runtime.updateConfigure", "connections.reconnect", "connections.diagnose"]);
   async function route(value: unknown) {
     const message = record(value) as RpcMessage;
+    if (message.method === "runtime.networkStatus") {
+      if (typeof message.params?.online === "boolean") online = message.params.online;
+      return;
+    }
+    if (message.method && message.method !== "ping" && message.id !== undefined &&
+      !message.method.startsWith("control.") && !legacyControl.has(message.method)) {
+      await lease.enter();
+      tracked.add(message.id);
+    }
     if (message.method === "profile.hello") {
       const nextContract = browserContractFromHello(message.params);
+      if (typeof message.params?.online === "boolean") online = message.params.online;
       try {
-        const nextRelease = selected(nextContract);
+        const state = activation(), nextRelease = selected(nextContract, state);
         extensionContractVersion = nextContract;
-        if (nextRelease.root !== release.root) {
+        const canSelectWorker = !profileConnected && !extensionRequests.size && !childRequests.size;
+        if (nextRelease.root !== release.root && (!state.automaticActivation || canSelectWorker)) {
           const previous = child; child = null; previous?.kill("SIGTERM"); startWorker(nextRelease);
         }
       } catch (error) {
         const fields = record(error);
         if (message.id !== undefined) await sendExtension({ jsonrpc: "2.0",id: message.id,error: { code: -32000,
           message: error instanceof Error ? error.message : String(error),data: { code: fields.code ?? "extension_upgrade_required",retryable: false } } });
+        if (message.id !== undefined) finishRequest(message.id);
         return;
       }
       if (message.id !== undefined) profileHelloRequests.add(message.id);
@@ -171,13 +190,13 @@ export async function runBrowserBroker(dir: string) {
     if (!maintenanceRunning && Date.now() - lastMaintenanceAt >= 60000) {
       lastMaintenanceAt = Date.now(); maintenanceRunning = true;
       void reconcileRuntimeState(dir).catch(() => {}).finally(() => { maintenanceRunning = false; });
-      if (profileConnected) {
-        void controller.checkForUpdates().catch(() => { /* Scheduling is best-effort during browser maintenance. */ });
-      }
     }
+    if (profileConnected) void controller.checkForUpdates().catch(() => { /* Scheduling is best-effort during browser maintenance. */ });
     const state = activation(), desired = desiredRuntime(state), compatible = selectBrowserRelease(state, extensionContractVersion);
     lease.publish({ desiredVersion: desired.version,draining: desired.root !== release.root });
-    if (!compatible || compatible.root === release.root) return;
+    // A native port can have requests in transit after an idle probe. Keep
+    // automatic activations pinned until the browser opens its next port.
+    if (!compatible || compatible.root === release.root || state.automaticActivation) return;
     swapping = true;
     try {
       const activity = await probe();
@@ -192,7 +211,10 @@ export async function runBrowserBroker(dir: string) {
   const input = new FrameDecoder({ onMessage: value => { void route(value).catch(error => {
     process.stderr.write(`[controller] ${String(error)}\n`);
     const id = record(value).id;
-    if (id !== undefined && typeof record(value).method === "string") extensionRequests.delete(id as RpcId);
+    if (id !== undefined && typeof record(value).method === "string") {
+      extensionRequests.delete(id as RpcId);
+      finishRequest(id as RpcId);
+    }
     const reply = routeFailureReply(value, error);
     if (reply) void sendExtension(reply).catch(() => fatal());
   }); } });

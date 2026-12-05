@@ -269,7 +269,7 @@ OpenCode Browser connects to its shared site registry without setup. To improve 
 
 Extension updates open [what’s new](https://quindart-com.github.io/opencode-chromium/updates/) once per version in a background tab. Turn this off in the extension’s setup guide.
 
-Published CLI installations set up with `setup --all` use fixed launchers and a stable local controller. Validated releases become desired immediately for new connections; initialized connections and browser profiles stay pinned until they are idle, then drain independently. A forgotten `browser_finalize` cannot block desired-state activation forever: after a grace period, the controller releases ownership only when the owner lease is closed or its process is dead, no approval is live, no replacement lease owns the session, and the extension confirms no command or dialog is pending. Tabs stay open. **Settings → Updates** reports the extension, global CLI, controller, desired runtime, active workers, and harness adapters separately. Development checkouts and explicit pins stay manual. See [runtime operations](docs/runtime-updates.md) for compatibility and recovery details.
+Published CLI installations set up with `setup --all` stage and verify automatic updates in the background. After at least 10 seconds of runtime inactivity, new connections select the verified release and existing connections keep their worker until reconnect. The global CLI is refreshed from the staged download. **Settings → Updates** shows each component’s version and lets you turn automatic updates off. Development checkouts and explicit pins stay manual. See [runtime operations](docs/runtime-updates.md) for compatibility and recovery details.
 
 ## npm downloads
 

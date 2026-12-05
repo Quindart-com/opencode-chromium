@@ -18,6 +18,9 @@ test("Bun updates require an existing global manifest and start in the verified 
     fs.writeFileSync(path.join(prefix, "package.json"), '{"dependencies":{"opencode-chromium":"3.0.0"}}');
     const command = globalInstallCommand(root, "opencode-chromium@3.0.2");
     expect(command).toMatchObject({ executable: process.execPath, cwd: prefix, env: { BUN_INSTALL_GLOBAL_DIR: prefix, BUN_INSTALL_BIN: bin } });
+    const archive = path.join(root, "staged release", "release.tgz");
+    expect(globalInstallCommand(root, archive, { automatic: true }).args.at(-1))
+      .toBe(`opencode-chromium@file:${archive.split(path.sep).join("/")}`);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

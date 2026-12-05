@@ -1,6 +1,6 @@
 ﻿import { expect,test } from "bun:test";
 import { hostWrapperSource } from "../../src/cli/native-host.ts";
-import { selectNodeRuntime,type NodeRuntimeDeps } from "../../src/cli/node-runtime.ts";
+import { selectNodeRuntime,type NodeRuntimeDeps } from "../../src/shared/node-runtime.ts";
 
 const SYSTEM = "/opt/nodejs/bin/node";
 const MANAGED = "/home/fixture/Browser Runtime/node/node";
