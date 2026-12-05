@@ -11,7 +11,8 @@ import { record } from "../shared/values.ts";
 import { browserIds,installedBrowsers } from "./browsers.ts";
 import { configPath,packageRoot,updateClientConfig } from "./config.ts";
 import { installClient } from "./install.ts";
-import { HOST_NAME,installManifest,readRegistration,runtimeDir } from "./native-host.ts";
+import { HOST_NAME,hostWrapperSource,installManifest,readRegistration,runtimeDir } from "./native-host.ts";
+import { chooseNodeRuntime } from "./node-runtime.ts";
 import { directoryHash,installSkills,skillSourceDirectory,skillTargets } from "./skills.ts";
 import { buildStatus } from "./source-fingerprint.ts";
 import { packageInfo } from "./version.ts";
@@ -106,6 +107,7 @@ function writeExecutable(filePath: string, contents: string | NodeJS.ArrayBuffer
 }
 
 export function writeLaunchers(root: string, dir = runtimeDir()) {
+  const node = chooseNodeRuntime(dir);
   fs.mkdirSync(dir, { recursive: true });
   for (const file of supervisorFiles(dir)) { fs.mkdirSync(path.dirname(file.filePath), { recursive: true }); fs.writeFileSync(file.filePath, file.after!, "utf8"); }
   const version = packageInfo().version ?? "0.0.0";
@@ -119,9 +121,7 @@ export function writeLaunchers(root: string, dir = runtimeDir()) {
   // The browser registration already points at this filename, so rewriting it
   // is enough: no registry or manifest change is needed on re-link.
   const wrapper = process.platform === "win32" ? path.join(dir, "opencode-browser-host.cmd") : path.join(dir, "opencode-browser-host");
-  writeExecutable(wrapper, process.platform === "win32"
-    ? `@echo off\r\n"${process.execPath}" "${launchers.host}"\r\n`
-    : `#!/usr/bin/env sh\nexec "${process.execPath}" "${launchers.host}"\n`);
+  writeExecutable(wrapper, hostWrapperSource(node, launchers.host));
   return { ...launchers, wrapper, dir };
 }
 
@@ -195,7 +195,8 @@ export function linkRuntime({ root = packageRoot(), dir = runtimeDir(), dryRun =
     auto: true,
     browsers: targets,
     extensionIds: [],
-    hostPath: process.platform === "win32" ? launchers.wrapper : launchers.host,
+    hostPath: launchers.wrapper,
+    targetDir: dir,
   });
   const skills = installSkills({});
   return { root: resolvedRoot, dir, manifest, launchers, nativeHost, skills };

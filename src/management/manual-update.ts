@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { npmMetadata } from "../control/npm-client.ts";
-import { createRuntimeUpdater,installGlobalRelease,newerRelease,releaseVersion } from "../control/update.ts";
+import { createRuntimeUpdater,installGlobalRelease,newerRelease,refreshPublishedSetup,releaseVersion } from "../control/update.ts";
 import { record } from "../shared/values.ts";
 import { nativeCodexMcpEnabled } from "./configuration.ts";
 import { detectHarnesses } from "./harnesses.ts";
@@ -20,9 +20,9 @@ export async function publishedVersion(metadata: () => Promise<unknown> = npmMet
   return data.version;
 }
 export async function installPublishedUpdate(dir: string, {
-  latest = publishedVersion, updater = createRuntimeUpdater({ dir }), approvedMajor = false,
-  globalInstall = installGlobalRelease, refreshSkills = refreshInstalledSkills, refreshMarketplace = refreshBrowserMarketplace,
-}: { latest?: typeof publishedVersion; updater?: ReturnType<typeof createRuntimeUpdater>; approvedMajor?: boolean; globalInstall?: typeof installGlobalRelease; refreshSkills?: typeof refreshInstalledSkills; refreshMarketplace?: typeof refreshBrowserMarketplace } = {}) {
+  latest = () => publishedVersion(() => npmMetadata({ dir })), updater = createRuntimeUpdater({ dir }), approvedMajor = false,
+  globalInstall = installGlobalRelease, refreshSkills = refreshInstalledSkills, refreshSetup = refreshPublishedSetup, refreshMarketplace = refreshBrowserMarketplace,
+}: { latest?: typeof publishedVersion; updater?: ReturnType<typeof createRuntimeUpdater>; approvedMajor?: boolean; globalInstall?: typeof installGlobalRelease; refreshSkills?: typeof refreshInstalledSkills; refreshSetup?: typeof refreshPublishedSetup; refreshMarketplace?: typeof refreshBrowserMarketplace } = {}) {
   const before = updater.status({ includeParticipants: false });
   if (!before.supported || !releaseVersion(before.installedVersion)) return { ok: false, code: "unmanaged_runtime" };
   const version = await latest();
@@ -32,10 +32,13 @@ export async function installPublishedUpdate(dir: string, {
   if (status.state === "approval_required" || status.state === "retry" || status.state === "reconnect_required") return { ok: false, code: status.state, version };
   const waiting = status.stagedVersion === version;
   if (status.installedVersion !== version && !waiting) return { ok: false, code: "release_unavailable", version };
-  await globalInstall(version);
+  await globalInstall(version, dir);
   const activation = record(JSON.parse(fs.readFileSync(path.join(dir, "runtime.json"), "utf8")) as unknown), staged = record(activation.stagedRelease);
   const root = staged.version === version ? staged.root : activation.root;
-  if (typeof root === "string") refreshSkills(root);
+  if (typeof root === "string") {
+    if (waiting) refreshSkills(root);
+    else await refreshSetup(dir, root);
+  }
   const marketplace = await refreshMarketplace({ version, dir });
   return { ok: true, code: waiting ? "update_waiting" : "updated", version, marketplace };
 }

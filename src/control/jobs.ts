@@ -12,10 +12,9 @@ import { rollbackRelease } from "./activation.ts";
 import { harnessControls,refreshHarnessControl } from "./harness-control.ts";
 import { atomicJson,processAlive } from "./leases.ts";
 import { npmMetadata } from "./npm-client.ts";
-import { runProcess } from "./process.ts";
 import { reconcileRuntimeState } from "./reconcile.ts";
 import { parseRuntimeActivation,withRuntimeLock } from "./state.ts";
-import { createRuntimeUpdater,garbageCollectReleases,installGlobalRelease,releaseVersion } from "./update.ts";
+import { createRuntimeUpdater,garbageCollectReleases,installGlobalRelease,newerRelease,refreshPublishedSetup,releaseVersion } from "./update.ts";
 
 interface Job extends LocalAction { pid: number; approvedMajor?: boolean }
 const validId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9-]{36}$/.test(value);
@@ -83,18 +82,21 @@ async function execute(job: Job, dir: string): Promise<{ state: Job["state"]; co
     const result = await refreshHarnessControl(link);
     return { state: result.ok ? "succeeded" : result.code === "busy" ? "waiting" : "failed",code: result.code };
   }
-  const metadata = record(await npmMetadata());
+  const metadata = record(await npmMetadata({ dir }));
   if (metadata.name !== PRODUCT.packageName || !releaseVersion(metadata.version)) return { state: "failed",code: "invalid_release" };
   const updater = createRuntimeUpdater({ dir });
+  const before = updater.status({ includeParticipants: false });
+  if (!before.supported) return { state: "failed",code: "unmanaged_runtime" };
+  if (newerRelease(before.installedVersion, metadata.version)) return { state: "succeeded",code: "already_current" };
   await updater.tick(metadata.version, { manual: true, approvedMajor: job.approvedMajor === true });
   const status = updater.status({ includeParticipants: false });
   if (status.state === "approval_required") return { state: "blocked",code: "major_approval_required",details: { targetVersion: metadata.version } };
-  if (["retry", "failed"].includes(status.state ?? "")) return { state: "failed",code: "update_failed",details: { targetVersion: metadata.version } };
-  await installGlobalRelease(metadata.version);
+  if (status.installedVersion !== metadata.version) return { state: status.stagedVersion === metadata.version ? "waiting" : "failed",
+    code: status.stagedVersion === metadata.version ? "update_waiting" : "update_failed",details: { targetVersion: metadata.version } };
+  await installGlobalRelease(metadata.version, dir);
   const activation = parseRuntimeActivation(JSON.parse(fs.readFileSync(path.join(dir, "runtime.json"), "utf8")) as unknown);
   const desired = desiredRuntime(activation);
-  const cli = path.join(desired.root, "dist", "cli", "index.js");
-  if (fs.existsSync(cli)) await runProcess(process.execPath, [cli, "setup", "--all", "--production", "--json"], { cwd: desired.root, timeoutMs: 180000 });
+  await refreshPublishedSetup(dir, desired.root);
   garbageCollectReleases(dir);
   return { state: "succeeded",code: "updated",details: { targetVersion: metadata.version } };
 }

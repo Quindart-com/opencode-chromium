@@ -32,11 +32,13 @@ function fixture() {
   });
   const hostPath = path.join(dir, "native-host-launcher"), registration = path.join(dir, "native-manifest.json");
   let registrations = 0, restarts = 0;
+  const interpreter = path.join(dir, "node", process.platform === "win32" ? "node.exe" : "node");
   const environment = { home, root, dir, rows,
+    nodeRuntime: () => interpreter,
     planHosts: () => ({ hostPath, registry: [], changes: [hostPath, registration].map(filePath => ({ filePath,
       before: fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : null, after: "local native host fixture\n" })) }),
     registerHosts: () => { registrations++; }, restart: async () => { restarts++; return []; } };
-  return { home, root, dir, rows, registration, environment, counters: () => ({ registrations, restarts }) };
+  return { home, root, dir, rows, registration, interpreter, environment, counters: () => ({ registrations, restarts }) };
 }
 
 test("targeted setup previews all changes, registers a host, preserves unrelated config, and stays idempotent", async () => {
@@ -56,6 +58,7 @@ test("targeted setup previews all changes, registers a host, preserves unrelated
     const installed = parseToml(fs.readFileSync(f.rows[0]!.configPath, "utf8"));
     expect(installed.model).toBe("chosen");
     expect((installed.mcp_servers as Record<string, Record<string, unknown>>).other?.command).toBe("keep");
+    expect((installed.mcp_servers as Record<string, Record<string, unknown>>)["opencode-browser-plugin"]?.command).toBe(f.interpreter);
     expect(fs.existsSync(path.join(f.home, ".codex/skills/opencode-browser-plugin/SKILL.md"))).toBe(true);
     expect(fs.existsSync(path.join(f.home, ".claude"))).toBe(false);
     const second = await manageSetup(["--targets", " codex,codex ", "--json"], false, f.environment);
@@ -68,6 +71,22 @@ test("targeted setup previews all changes, registers a host, preserves unrelated
     expect(health.skills).toHaveLength(1);
     expect(health.skills.every(skill => skill.installed && skill.parity)).toBe(true);
     expect(health.codexEnabled).toBe(true);
+  } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("setup refreshes a previously managed MCP command even when the client is off PATH", async () => {
+  const f = fixture();
+  try {
+    await manageSetup(["--all", "--json"], false, f.environment);
+    const row = f.rows[0]!;
+    const old = JSON.stringify(path.join(f.home, ".build", "node24-npm-cache", "node.exe"));
+    const stale = fs.readFileSync(row.configPath, "utf8").replace(/command = .+node(?:\.exe)?"/, "command = " + old);
+    fs.writeFileSync(row.configPath, stale);
+    row.installed = false; row.managed = true;
+    const repaired = await manageSetup(["--all", "--json"], false, f.environment);
+    expect(repaired.targets).toContain(row.id);
+    expect(fs.readFileSync(row.configPath, "utf8")).toContain(JSON.stringify(f.interpreter));
+    expect(fs.readFileSync(row.configPath, "utf8")).not.toContain("node24-npm-cache");
   } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
 });
 

@@ -10,7 +10,7 @@ import { isMajorUpgrade,isNewerVersion,validVersion } from "../shared/semver.ts"
 import { record } from "../shared/values.ts";
 import { activateRelease } from "./activation.ts";
 import { atomicJson,participantActive,participantBusy,participants } from "./leases.ts";
-import { npmCliFile,npmMetadata,npmNode } from "./npm-client.ts";
+import { globalInstallCommand,npmCliFile,npmMetadata,npmNode } from "./npm-client.ts";
 import { runProcess } from "./process.ts";
 import { activeRuntimeLeases,parseRuntimeActivation,withRuntimeLock } from "./state.ts";
 
@@ -86,19 +86,25 @@ export function validateRelease(root: string, version: string) {
   }
 }
 
-async function run(args: readonly string[], cwd: string, timeout = 180000): Promise<void> {
-  await runProcess(npmNode(), args, { cwd, timeoutMs: timeout });
-}
-export async function installRelease(stage: string, version: string) {
+export async function installRelease(stage: string, version: string, dir?: string) {
+  const node = npmNode(dir);
   fs.writeFileSync(path.join(stage, "package.json"), '{"private":true}\n');
-  await run([npmCliFile(), "install", "--prefix", stage, "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false", `${PRODUCT.packageName}@${version}`], stage);
+  await runProcess(node, [npmCliFile(dir), "install", "--prefix", stage, "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false", `${PRODUCT.packageName}@${version}`], { cwd: stage, timeoutMs: 180000 });
   const root = path.join(stage, `node_modules/${PRODUCT.packageName}`);
   validateRelease(root, version);
-  await run([path.join(root, "dist/cli/index.js"), "version"], root, 15000);
+  await runProcess(node, [path.join(root, "dist/cli/index.js"), "version"], { cwd: root, timeoutMs: 15000 });
 }
-export async function installGlobalRelease(version: string) {
+export async function installGlobalRelease(version: string, dir: string) {
   if (!releaseVersion(version)) throw new Error("Invalid production release");
-  await run([npmCliFile(), "install", "--global", "--ignore-scripts", "--no-audit", "--no-fund", PRODUCT.packageName + "@" + version], process.cwd());
+  const command = globalInstallCommand(dir, PRODUCT.packageName + "@" + version);
+  await runProcess(command.executable, command.args, { cwd: dir, env: command.env, timeoutMs: 180000 });
+}
+
+export async function refreshPublishedSetup(dir: string, root: string) {
+  const cli = path.join(root, "dist", "cli", "index.js");
+  await runProcess(npmNode(dir), [cli, "setup", "--all", "--production", "--json"], {
+    cwd: root, env: { ...process.env, [PRODUCT.runtimeEnvironment]: dir }, timeoutMs: 180000,
+  });
 }
 
 export function garbageCollectReleases(dir: string, now = Date.now(), graceMs = 7 * 24 * 60 * 60 * 1000) {
@@ -121,7 +127,7 @@ export function garbageCollectReleases(dir: string, now = Date.now(), graceMs = 
   return removed;
 }
 
-export function createRuntimeUpdater({ dir, install = installRelease, metadata = npmMetadata, now = Date.now, busy = async () => false, verifiedProfiles = () => [], activate = activateRelease }: { dir: string; install?: typeof installRelease; metadata?: () => Promise<unknown>; now?: () => number; busy?: () => Promise<boolean>; verifiedProfiles?: () => readonly string[]; activate?: typeof activateRelease }) {
+export function createRuntimeUpdater({ dir, install = installRelease, metadata = () => npmMetadata({ dir }), now = Date.now, busy = async () => false, verifiedProfiles = () => [], activate = activateRelease }: { dir: string; install?: typeof installRelease; metadata?: () => Promise<unknown>; now?: () => number; busy?: () => Promise<boolean>; verifiedProfiles?: () => readonly string[]; activate?: typeof activateRelease }) {
   const manifestFile = path.join(dir, "runtime.json"), statusFile = path.join(dir, "update-status.json");
   const discoveryFile = path.join(dir, "update-check.json");
   let running: Promise<void>|null = null;
@@ -217,7 +223,7 @@ export function createRuntimeUpdater({ dir, install = installRelease, metadata =
           failurePhase = "install";
           save({ state: "downloading", targetVersion: target });
           fs.mkdirSync(stage, { recursive: true, mode: 0o700 });
-          await install(stage, target);
+          await install(stage, target, dir);
           failurePhase = "validation";
           validateRelease(path.join(stage, `node_modules/${PRODUCT.packageName}`), target);
           fs.mkdirSync(path.dirname(destination), { recursive: true }); fs.renameSync(stage, destination);

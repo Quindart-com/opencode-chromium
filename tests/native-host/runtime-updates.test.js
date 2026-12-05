@@ -146,7 +146,7 @@ test("the shell update waits for major approval before changing the global CLI o
     updater: f.updater,
     latest: async () => "2.0.0",
     globalInstall: async version => { changes.push(`global:${version}`); },
-    refreshSkills: () => { changes.push("skills"); return 0; },
+    refreshSetup: async () => { changes.push("setup"); },
     refreshMarketplace: async () => { changes.push("marketplace"); return null; },
   };
   try {
@@ -159,7 +159,7 @@ test("the shell update waits for major approval before changing the global CLI o
       { ok: true, code: "updated", version: "2.0.0", marketplace: null });
     assert.equal(f.installs(), 1);
     assert.equal(f.updater.status().installedVersion, "2.0.0");
-    assert.deepEqual(changes, ["global:2.0.0", "skills", "marketplace"]);
+    assert.deepEqual(changes, ["global:2.0.0", "setup", "marketplace"]);
   } finally { f.cleanup(); }
 });
 

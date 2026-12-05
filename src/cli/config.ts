@@ -5,6 +5,8 @@ import type { ConfigOptions,HarnessId } from "../management/configuration.ts";
 import { planConfiguration } from "../management/configuration.ts";
 import { harnessConfigPath } from "../management/harness-paths.ts";
 import { applyTransaction } from "../management/transaction.ts";
+import { runtimeDir } from "./native-host.ts";
+import { chooseNodeRuntime } from "./node-runtime.ts";
 
 export function packageRoot() {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -30,7 +32,9 @@ export function updateClientConfig({ client, filePath, action = "install", serve
   const target = configPath(client, filePath);
   const existed = fs.existsSync(target);
   const before = existed ? fs.readFileSync(target, "utf8") : "";
-  const after = planConfiguration(before, { client, serverPath, action, version, interpreter });
+  const dir = path.basename(serverPath) === "mcp.mjs" ? path.dirname(serverPath) : runtimeDir();
+  const node = interpreter ?? (action === "install" && client !== "opencode" ? chooseNodeRuntime(dir, dryRun) : undefined);
+  const after = planConfiguration(before, { client, serverPath, action, version, interpreter: node });
   const result = applyTransaction([{ filePath: target, before: existed ? before : null, after }], dryRun);
   return { client, action, filePath: target, changed: before !== after, dryRun, backup: result.backups[0] ?? null, before, after };
 }

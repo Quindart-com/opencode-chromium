@@ -27,7 +27,7 @@ export async function ensureManagedRelease(dir: string, version: string) {
     const stage = path.join(dir, `bootstrap-${randomUUID()}`);
     fs.mkdirSync(stage, { recursive: true, mode: 0o700 });
     try {
-      await installRelease(stage, version);
+      await installRelease(stage, version, dir);
       fs.mkdirSync(path.dirname(destination), { recursive: true }); fs.renameSync(stage, destination);
       return root;
     } finally { if (fs.existsSync(stage)) fs.rmSync(stage, { recursive: true, force: true }); }
