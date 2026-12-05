@@ -151,7 +151,7 @@ export function linkClientSurfaces({ dir = runtimeDir(), clients = ["codex", "op
       continue;
     }
     if (client === "dsh") {
-      results.push(patchDshConfig(configPath("dsh"), mcp, dryRun));
+      results.push(patchDshConfig(configPath("dsh"), mcp, dryRun, chooseNodeRuntime(dir, dryRun)));
       continue;
     }
     results.push({ client, skipped: true, reason: "unsupported surface" });
@@ -160,9 +160,9 @@ export function linkClientSurfaces({ dir = runtimeDir(), clients = ["codex", "op
 }
 
 // Legacy link shares the validated YAML planner used by setup/update.
-export function patchDshConfig(filePath: string, target: string, dryRun = false) {
+export function patchDshConfig(filePath: string, target: string, dryRun = false, interpreter?: string) {
   if (!fs.existsSync(filePath)) return { client: "dsh", path: filePath, changed: false, reason: "not installed" };
-  const result = updateClientConfig({ client: "dsh", filePath, serverPath: target, dryRun });
+  const result = updateClientConfig({ client: "dsh", filePath, serverPath: target, dryRun, interpreter });
   return { client: "dsh", path: filePath, changed: result.changed, next: target, backup: result.backup };
 }
 
