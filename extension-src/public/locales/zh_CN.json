@@ -1,4 +1,12 @@
 {
+  "generateApisTitle": "生成 API",
+  "generateApisHelp": "网站 API 可以帮助代理更快地完成任务。",
+  "generateApi": "生成 API",
+  "generateApiFor": "为 $1 生成 API",
+  "generateApiSending": "正在请求…",
+  "generateApiRequested": "已请求",
+  "generateApiReady": "已就绪",
+  "generateApiUnavailable": "无法请求 API。请重试。",
   "localCaptureOnly": "已关闭 · 本地截图可用",
   "installedComponents": "已安装的组件",
   "unsavedPreference": "保存以应用更改。",

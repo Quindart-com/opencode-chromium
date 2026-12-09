@@ -1,4 +1,12 @@
 {
+  "generateApisTitle": "Создать API",
+  "generateApisHelp": "API сайтов помогают агентам работать быстрее.",
+  "generateApi": "Создать API",
+  "generateApiFor": "Создать API для $1",
+  "generateApiSending": "Отправка запроса…",
+  "generateApiRequested": "Запрошен",
+  "generateApiReady": "Готов",
+  "generateApiUnavailable": "Не удалось запросить API. Повторите попытку.",
   "localCaptureOnly": "Выкл. · Локальные снимки доступны",
   "installedComponents": "Установленные компоненты",
   "unsavedPreference": "Сохраните изменения, чтобы применить их.",

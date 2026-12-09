@@ -1,0 +1,57 @@
+import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { createSiteGeneration } from "../../native-host/src/site-generation.ts";
+import { SCHEMA_DDL } from "../../native-host/src/memory/schema.ts";
+import type { publisherDemandIndex } from "../../src/site-registry/demand-policy.ts";
+
+test("generation uses local profile rankings and sends only the requested eligible hostname", async () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec(SCHEMA_DDL);
+    let profile = "primary", destination = "fixture";
+    const index: typeof publisherDemandIndex = async () => new Map([
+      ["popular.example", []], ["second.example", []], ["other-profile.example", []],
+    ]);
+    const calls: [string, string, unknown][] = [];
+    let lookups = 0;
+    const generation = createSiteGeneration(db, () => profile, {
+      origin: () => destination,
+      index: async origin => { lookups++; return index(origin); },
+      send: async (origin, route, input) => {
+        calls.push([origin, route, input]);
+        return { state: "requested" };
+      },
+    });
+    expect(await generation.list()).toEqual({ sites: [] });
+    expect(lookups).toBe(0);
+
+    function visit(hostname: string, profileId: string, success = true) {
+      const action = db.prepare(`INSERT OR IGNORE INTO memory_actions_v2
+        (fingerprint, action, hostname, recipe_json, first_seen, last_seen)
+        VALUES (?, 'navigate', ?, '{}', 'fixture', 'fixture') RETURNING id`).get(hostname, hostname)
+        ?? db.prepare("SELECT id FROM memory_actions_v2 WHERE fingerprint=?").get(hostname);
+      const event = db.prepare(`INSERT INTO memory_usage_events (occurred_at, event_type, action_id, success)
+        VALUES ('fixture', 'action_recorded', ?, ?)`).run((action as { id: number }).id, Number(success));
+      db.prepare("INSERT INTO memory_event_profiles VALUES (?, ?)").run(event.lastInsertRowid, profileId);
+    }
+    visit("second.example", profile);
+    visit("popular.example", profile);
+    visit("popular.example", profile);
+    visit("unlisted.example", profile);
+    visit("other-profile.example", profile, false);
+    visit("other-profile.example", "secondary");
+    const { sites, scope } = await generation.list();
+    expect(sites).toEqual(["popular.example", "second.example"]);
+    expect(calls).toEqual([]);
+    expect(await generation.request({ site: "unlisted.example", scope })).toEqual({ state: "unavailable" });
+    profile = "secondary";
+    expect(await generation.request({ site: "other-profile.example", scope })).toEqual({ state: "unavailable" });
+    profile = "primary";
+    destination = "different-fixture";
+    expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "unavailable" });
+    expect(calls).toEqual([]);
+    destination = "fixture";
+    expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "requested" });
+    expect(calls).toEqual([["fixture", "catalog-request", { v: 1, site: "second.example" }]]);
+  } finally { db.close(); }
+});

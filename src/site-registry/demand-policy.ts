@@ -10,7 +10,7 @@ async function* demandIndexBytes(url: string, signal: AbortSignal): AsyncGenerat
   yield* response;
 }
 
-export function createDemandPolicy(request = demandIndexBytes, now = Date.now) {
+function createDemandIndex(request = demandIndexBytes, now = Date.now) {
   let cached: { origin: string; until: number; result: Promise<ReadonlyMap<string, ReturnType<typeof catalogDemandIndex.parse>["sites"][number]["routes"]>> } | undefined;
   async function load(origin: string) {
     const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -22,14 +22,28 @@ export function createDemandPolicy(request = demandIndexBytes, now = Date.now) {
     }
     return new Map(catalogDemandIndex.parse(JSON.parse(text + decoder.decode())).sites.map(entry => [entry.site, entry.routes]));
   }
-  return async (origin: string, page: string) => {
-    const url = publicCatalogTab(page);
-    if (!url) return null;
+  return (origin: string) => {
     if (cached?.origin !== origin || cached.until <= now()) {
       const result = load(origin).catch(() => new Map());
       cached = { origin, until: now() + 60_000, result };
     }
-    const routes = (await cached.result).get(url.hostname);
+    return cached.result;
+  };
+}
+
+export const publisherDemandIndex = createDemandIndex();
+
+function matchDemandPage(index: typeof publisherDemandIndex) {
+  return async (origin: string, page: string) => {
+    const url = publicCatalogTab(page);
+    if (!url) return null;
+    const routes = (await index(origin)).get(url.hostname);
     return routes?.some(route => publicCatalogResource(url, route)) ? url.hostname : null;
   };
+}
+
+export const publisherDemandSite = matchDemandPage(publisherDemandIndex);
+
+export function createDemandPolicy(request = demandIndexBytes, now = Date.now) {
+  return matchDemandPage(createDemandIndex(request, now));
 }

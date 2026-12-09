@@ -122,7 +122,7 @@ export function openRegistryResponse(url: string, options: RequestOptions, body?
   });
 }
 
-export async function signedRegistryRequest(registryOrigin: string, route: ReadRoute | "patterns" | "forget-patterns", input: unknown, key: Buffer | string, signal?: AbortSignal) {
+export async function signedRegistryRequest(registryOrigin: string, route: ReadRoute | "patterns" | "forget-patterns" | "catalog-request", input: unknown, key: Buffer | string, signal?: AbortSignal) {
   // Only a category-free deletion may use the signer's original destination after opt-out.
   if (!validOrigin(registryOrigin)) throw Error("SITE_DESTINATION_CHANGED");
   if (route === "forget-patterns") {

@@ -20,11 +20,10 @@ import { decisionSearch } from "./decisions/search.ts";
 import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
 import { createFirefoxHost } from "./firefox/backend.ts";
-import { memoryCommandSchema } from "./memory/commands.ts";
 import { inTransaction } from "./memory/config.ts";
 import { EmbedQueue,MemoryStore,embeddingEnabled } from "./memory/index.ts";
 import { PatternSharing } from "./memory/pattern-sharing.ts";
-import { sessionMemoryCommand } from "./memory/session-commands.ts";
+import { memoryCommandSchema, sessionMemoryCommand } from "./memory/session-commands.ts";
 import { configureNetworkFamilyFallback } from "./network-policy.ts";
 import type { RelayState } from "./rpc-relay.ts";
 import { RpcRelay } from "./rpc-relay.ts";
@@ -32,6 +31,7 @@ import { configureEmbeddingDiagnostics } from "./semantic-runtime.ts";
 import { embedMemoryTexts,getSemanticSettings,handleSemanticHostMethod,rankPageUnits } from "./semantic-search.ts";
 import { DISABLE_MODEL_ENV } from "./semantic-settings.ts";
 import { rankInputSchema } from "./semantic-types.ts";
+import { createSiteGeneration } from "./site-generation.ts";
 import { createUploadFiles } from "./uploads.ts";
 import { createTelemetry,runtimeSample } from "./telemetry/index.ts";
 import { decisionSample,embeddingModel } from "./telemetry/usage.ts";
@@ -153,6 +153,7 @@ try {
     },
   });
 } catch { log("Task pattern storage unavailable"); }
+const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId);
 const uploadFiles = createUploadFiles();
 const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent: (tabId, method, params) => {
   void relay.requestExtension("firefox.event", { tabId, method, params }).catch(() => {});
@@ -169,6 +170,8 @@ const relay: RpcRelay = new RpcRelay({
       const { createRepositoryStar } = await import("./repository-star.ts");
       return createRepositoryStar().confirm();
     }
+    if (method === "siteSettings.generationSites") return siteGeneration?.list() ?? { sites: [] };
+    if (method === "siteSettings.requestGeneration") return siteGeneration?.request(params) ?? { state: "unavailable" };
     if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
       if (profile === null) throw Error("No active browser profile");
@@ -313,16 +316,11 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
     if (!memoryQueue.embed) throw new Error("Memory embeddings are disabled by configuration");
     return memoryStore.reindex({ embed: memoryQueue.embed });
   }
-  return sessionMemoryCommand(memoryStore, activeProfileId, method, input);
+  return sessionMemoryCommand(memoryStore, activeProfileId, method, input, params);
 }
 
 function log(message: string) {
   process.stderr.write(`[${PLUGIN_NAME}] ${message}\n`);
-}
-
-function prepareSocketPath() {
-  if (!isUnixSocketPath(ipcPath)) return;
-  if (fs.existsSync(ipcPath)) fs.unlinkSync(ipcPath);
 }
 
 function cleanupSocketPath() {
@@ -336,7 +334,7 @@ function cleanupProfileRegistration() {
 }
 
 function createIpcServer() {
-  prepareSocketPath();
+  cleanupSocketPath();
 
   const server = net.createServer((socket) => {
     relay.addClient(socket);

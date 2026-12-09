@@ -1,4 +1,12 @@
 {
+  "generateApisTitle": "Generate APIs",
+  "generateApisHelp": "Site APIs help agents work faster.",
+  "generateApi": "Generate API",
+  "generateApiFor": "Generate API for $1",
+  "generateApiSending": "Requesting…",
+  "generateApiRequested": "Requested",
+  "generateApiReady": "Ready",
+  "generateApiUnavailable": "Could not request an API. Try again.",
   "localCaptureOnly": "Off · Local capture available",
   "installedComponents": "Installed components",
   "unsavedPreference": "Save to apply your changes.",

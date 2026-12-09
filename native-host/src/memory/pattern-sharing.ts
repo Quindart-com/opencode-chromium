@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { configuredRegistryOrigin, signedRegistryRequest } from "../../../src/site-registry/client.ts";
 import { catalogSite } from "../../../src/site-registry/catalog.ts";
-import { createDemandPolicy } from "../../../src/site-registry/demand-policy.ts";
+import { publisherDemandSite } from "../../../src/site-registry/demand-policy.ts";
 import { demandThresholds, patternForPage, patternSites, patternWindow, validPattern, type PatternSite } from "../../../src/site-registry/patterns.ts";
 import { inTransaction } from "./config.ts";
 import type { Database } from "./database.ts";
@@ -26,7 +26,7 @@ export class PatternSharing {
   private readonly tickets = new Map<string, Ticket>();
   private sending: { profile: string; controller: AbortController } | null = null;
   constructor(private db: Database, options: Options) {
-    this.deps = { now: Date.now, send: signedRegistryRequest, origin: configuredRegistryOrigin, demandSite: createDemandPolicy(), ...options };
+    this.deps = { now: Date.now, send: signedRegistryRequest, origin: configuredRegistryOrigin, demandSite: publisherDemandSite, ...options };
     inTransaction(db, () => db.exec(`
       CREATE TABLE IF NOT EXISTS pattern_consent_v1 (
         profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL, PRIMARY KEY(profile, origin));

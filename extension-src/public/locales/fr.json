@@ -1,4 +1,12 @@
 {
+  "generateApisTitle": "Générer des API",
+  "generateApisHelp": "Les API des sites aident les agents à travailler plus vite.",
+  "generateApi": "Générer une API",
+  "generateApiFor": "Générer une API pour $1",
+  "generateApiSending": "Demande en cours…",
+  "generateApiRequested": "Demandée",
+  "generateApiReady": "Prête",
+  "generateApiUnavailable": "Impossible de demander une API. Réessayez.",
   "localCaptureOnly": "Désactivé · Capture locale disponible",
   "installedComponents": "Composants installés",
   "unsavedPreference": "Enregistrez pour appliquer vos modifications.",

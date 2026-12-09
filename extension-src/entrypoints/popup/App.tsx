@@ -6,6 +6,7 @@ import ConnectionView from "./ConnectionView";
 import DecisionOverview from "./DecisionOverview";
 import HarnessConnections from "./HarnessConnections";
 import HomeStatus, { CapabilityDetail } from "./HomeStatus";
+import GenerateApis from "./GenerateApis";
 import { routeTitles, type PopupRoute } from "./navigation";
 import RuntimeSetup from "./RuntimeSetup";
 import Icon from "./Icon";
@@ -133,6 +134,7 @@ export default function App(): React.JSX.Element {
         <HarnessConnections status={status} home onNavigate={navigate} />
         <HomeStatus status={status} onNavigate={navigate} />
         <MemoryView view="summary" available={connected} onView={() => navigate("activity")} />
+        <GenerateApis available={connected} />
       </div>}
       {route === "profiles" && <ProfileMenu profile={profile} connected={connected} onRename={() => navigate("profile")} />}
       {(route === "profile" || route === "profileDetails") && <ConnectionView status={status} view="profiles" route={route} onNavigate={navigate} onProfileSaved={value => { profileRevision.current++; setProfile(value); }} />}
