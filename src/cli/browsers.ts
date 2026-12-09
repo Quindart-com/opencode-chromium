@@ -103,6 +103,41 @@ export function browserUserDataRoot(browser: string) {
   return process.platform === "win32" ? path.join(BROWSERS[browser]?.engine === "gecko" ? process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming") : localAppData(), ...parts) : process.platform === "linux" && parts[0] === ".config" ? path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), ...parts.slice(1)) : path.join(os.homedir(), ...parts);
 }
 
+export function scriptUserDataRoot(browser: string) {
+  const override = process.env.OPENCODE_BROWSER_USER_DATA_DIR;
+  return override ? path.resolve(override) : browserUserDataRoot(browser);
+}
+
+export function matchesExtensionIdentity(name: string, extensionPath: string) {
+  return /opencode-browser-plugin/i.test(name) || /opencode-browser-plugin|Opencode-Plugins/i.test(extensionPath);
+}
+
+/** The browser scripts accept repeated flags and let the last occurrence win. */
+export function parseBrowserFlags(
+  argv: string[], usage: () => void,
+  flags: Record<string, string | readonly [key: string, convert?: (value: string | undefined) => unknown]>,
+  defaults: Record<string, unknown> = {},
+) {
+  const parsed = { browser: "chrome", json: false, ...defaults } as Record<string, unknown> & { browser: string; json: boolean };
+  const options = { "--browser": ["browser"], "--json": "json", ...flags } as typeof flags;
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i]!;
+    if (flag === "-h" || flag === "--help") {
+      usage();
+      process.exit(0);
+    }
+    if (!Object.hasOwn(options, flag)) throw new Error(`Unknown argument: ${flag}`);
+    const option = options[flag]!;
+    if (typeof option === "string") parsed[option] = true;
+    else {
+      const [key, convert] = option;
+      const value = argv[++i];
+      parsed[key] = convert ? convert(value) : value;
+    }
+  }
+  return parsed;
+}
+
 /** Stored Chromium profiles in browser preference order, with other profiles as a fallback. */
 export function chromiumProfileDirectories(root: string, compareProfiles?: (first: string, second: string) => number) {
   const state = readJsonIfPresent<{ profile?: { last_used?: string; last_active_profiles?: string[] } }>(path.join(root, "Local State"));

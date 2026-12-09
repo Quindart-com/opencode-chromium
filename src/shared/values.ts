@@ -11,6 +11,11 @@ export function requiredRecord(value: unknown): Record<string, unknown> {
   return value;
 }
 
+export function valueAfter(argv: string[], flag: string) {
+  const index = argv.indexOf(flag);
+  return index < 0 ? undefined : argv[index + 1];
+}
+
 export function formatBytes(bytes: number): string {
   const units = ["B", "KiB", "MiB", "GiB"];
   let value = Number(bytes) || 0;

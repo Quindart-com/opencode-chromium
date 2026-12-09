@@ -2,44 +2,28 @@ import { localModelCatalog,mergeModelCatalog } from "./model-catalog.ts";
 import type { SemanticModel } from "./semantic-types.ts";
 export const DEFAULT_MODEL_ID = "snowflake-arctic-embed-xs";
 export const DEEP_MODEL_ID = "qwen3-0.6b-retrieval";
+function snowflakeModel(size: "xs" | "m", description: string, parameters: string, dimensions: number): SemanticModel {
+  const id = `snowflake-arctic-embed-${size}`;
+  const baseModel = `Snowflake/${id}`;
+  return {
+    id,
+    label: `Snowflake Arctic Embed ${size.toUpperCase()}`,
+    ...(id === DEFAULT_MODEL_ID ? { default: true } : {}),
+    description, parameters, contextLength: "512", dimensions,
+    role: "adaptive",
+    embedding: {
+      id: baseModel, baseModel,
+      dtype: "q8",
+      pooling: "cls",
+      dimensions, parameters,
+      queryPrefix: "Represent this sentence for searching relevant passages: ",
+    },
+  };
+}
+
 export const SEMANTIC_MODELS: SemanticModel[] = [
-  {
-    id: DEFAULT_MODEL_ID,
-    label: "Snowflake Arctic Embed XS",
-    default: true,
-    description: "Default English page retrieval with a compact 22.6M parameter Snowflake embedding model. Use lexical or auto explicitly when lower latency is preferred.",
-    parameters: "22.6M",
-    contextLength: "512",
-    dimensions: 384,
-    role: "adaptive",
-    embedding: {
-      id: "Snowflake/snowflake-arctic-embed-xs",
-      baseModel: "Snowflake/snowflake-arctic-embed-xs",
-      dtype: "q8",
-      pooling: "cls",
-      dimensions: 384,
-      parameters: "22.6M",
-      queryPrefix: "Represent this sentence for searching relevant passages: ",
-    },
-  },
-  {
-    id: "snowflake-arctic-embed-m",
-    label: "Snowflake Arctic Embed M",
-    description: "Larger Snowflake retrieval model with stronger relevance at 768 dimensions. Choose it when quality matters more than local disk and memory footprint.",
-    parameters: "108.9M",
-    contextLength: "512",
-    dimensions: 768,
-    role: "adaptive",
-    embedding: {
-      id: "Snowflake/snowflake-arctic-embed-m",
-      baseModel: "Snowflake/snowflake-arctic-embed-m",
-      dtype: "q8",
-      pooling: "cls",
-      dimensions: 768,
-      parameters: "108.9M",
-      queryPrefix: "Represent this sentence for searching relevant passages: ",
-    },
-  },
+  snowflakeModel("xs", "Default English page retrieval with a compact 22.6M parameter Snowflake embedding model. Use lexical or auto explicitly when lower latency is preferred.", "22.6M", 384),
+  snowflakeModel("m", "Larger Snowflake retrieval model with stronger relevance at 768 dimensions. Choose it when quality matters more than local disk and memory footprint.", "108.9M", 768),
   {
     id: "embeddinggemma-300m",
     label: "Google EmbeddingGemma 300M",

@@ -47,6 +47,8 @@ The live registry distinguishes a stable profile fingerprint, optional human lab
 
 Use `browser_session` to open, create, claim, release, and name tabs. Claiming an existing page requires the user's explicit request or permission. Reconnects invalidate stale tab handles, and one session cannot claim another profile's tabs. Call `browser_finalize` when finished. Deliverable tabs remain open in a blue review group; only an explicit handoff retains ownership in the active group.
 
+In Chromium, claiming a tab moves it into the session's green group. `release-tab` returns it to its original group or leaves it ungrouped if it started there. Moving a tab out of the green group ends agent control, including for handoffs. Reordering tabs within the group keeps them controlled. While the extension worker that finalized the tab is still running, use `browser_session` action `reclaim-tab` with the original session and profile to resume in an unchanged tab in its blue review group. Use the normal approved claim after a tab change or an extension worker restart.
+
 Agents should still call `browser_finalize`; automatic reconciliation is a crash/disconnect safety net, not a substitute for choosing deliverable versus handoff state. `control.reconcile` and the broker's periodic maintenance use the same idempotent checks, so repeated or concurrent recovery attempts do not take ownership from a live connection.
 
 ## Connection recovery
@@ -65,6 +67,7 @@ opencode-chromium harness reconnect opencode
 opencode-chromium harness reconnect dsh
 opencode-chromium harness reconnect claude-code
 opencode-chromium harness reconnect claude-desktop
+opencode-chromium harness reconnect antigravity
 ```
 
 Controls are restricted to trusted extension pages. Websites and browser-agent IPC callers cannot start local controller jobs.

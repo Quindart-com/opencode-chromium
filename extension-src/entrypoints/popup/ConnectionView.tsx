@@ -182,40 +182,17 @@ export default function ConnectionView({ status, view = "profiles", route, onNav
     }
   }
 
-  function toggleSemantic(next: boolean) {
-    void updateSemantic(
-      { type: "SET_SEMANTIC_SETTINGS", enabled: next, modelId: activeModelId, preload: next },
-      next ? t("enableSemanticBusy") : t("disableSemanticBusy"),
-    );
-  }
+  const configureSearch = (patch: object, message: string) =>
+    void updateSemantic({ type: "SET_SEMANTIC_SETTINGS", enabled, modelId: activeModelId, ...patch }, message);
 
-  function setStrategyPreference(strategy: string) {
-    void updateSemantic(
-      { type: "SET_SEMANTIC_SETTINGS", enabled: true, modelId: activeModelId, strategyPreference: strategy },
-      t("strategySet", translateStrategy(strategy)),
-    );
-  }
-
-  function setAgentResultCount(count: number) {
-    void updateSemantic(
-      { type: "SET_SEMANTIC_SETTINGS", enabled, modelId: activeModelId, agentResultCount: count },
-      t("resultCountSet", String(count)),
-    );
-  }
-
-  function setAgentResultDetail(detail: string) {
-    void updateSemantic(
-      { type: "SET_SEMANTIC_SETTINGS", enabled, modelId: activeModelId, agentResultDetail: detail },
-      t("resultDetailSet", translateStrategy(detail)),
-    );
-  }
-
-  function setEmbeddingDims(model: SemanticModel, dims: number) {
-    void updateSemantic(
-      { type: "SET_SEMANTIC_SETTINGS", enabled: true, modelId: model.id, embeddingDims: dims, preload: true },
-      t("dimensionSet", String(dims)),
-    );
-  }
+  const toggleSemantic = (next: boolean) => configureSearch({ enabled: next, preload: next },
+    t(next ? "enableSemanticBusy" : "disableSemanticBusy"));
+  const setStrategyPreference = (strategy: string) => configureSearch({ enabled: true, strategyPreference: strategy },
+    t("strategySet", translateStrategy(strategy)));
+  const setAgentResultCount = (count: number) => configureSearch({ agentResultCount: count }, t("resultCountSet", String(count)));
+  const setAgentResultDetail = (detail: string) => configureSearch({ agentResultDetail: detail }, t("resultDetailSet", translateStrategy(detail)));
+  const setEmbeddingDims = (model: SemanticModel, dims: number) =>
+    configureSearch({ enabled: true, modelId: model.id, embeddingDims: dims, preload: true }, t("dimensionSet", String(dims)));
 
   function useModel(model: SemanticModel) {
     void updateSemantic(
