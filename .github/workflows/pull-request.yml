@@ -181,7 +181,8 @@ jobs:
           echo '6374d476059ddd21c97a60adb629127999adc511d43cbff918a42275fef46070  ladybird.deb' | sha256sum --check
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ./ladybird.deb
-          driver=$(dpkg -L ladybird | grep -E "/WebDriver$" | head -n 1)
+          dpkg -L ladybird | grep -i -E "webdriver|/bin/" || true
+          driver=$(dpkg -L ladybird | grep -i -E "/(ladybird-)?webdriver$" | head -n 1 || true)
           echo "Ladybird WebDriver: $driver"
           echo "LADYBIRD_TEST_DRIVER=$driver" >> "$GITHUB_ENV"
       - run: node scripts/verify-ladybird.js
