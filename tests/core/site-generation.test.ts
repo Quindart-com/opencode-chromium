@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { PatternSharing } from "../../native-host/src/memory/pattern-sharing.ts";
 import { createSiteGeneration } from "../../native-host/src/site-generation.ts";
 import { SCHEMA_DDL } from "../../native-host/src/memory/schema.ts";
 import type { publisherDemandIndex } from "../../src/site-registry/demand-policy.ts";
@@ -9,12 +10,15 @@ test("generation uses local profile rankings and sends only the requested eligib
   try {
     db.exec(SCHEMA_DDL);
     let profile = "primary", destination = "fixture";
+    const patterns = new PatternSharing(db, {
+      activeProfile: () => profile, origin: () => destination, tab: async () => ({}), recording: () => true,
+    });
     const index: typeof publisherDemandIndex = async () => new Map([
       ["popular.example", []], ["second.example", []], ["other-profile.example", []],
     ]);
     const calls: [string, string, unknown][] = [];
     let lookups = 0;
-    const generation = createSiteGeneration(db, () => profile, {
+    const generation = createSiteGeneration(db, () => profile, id => patterns.grant(id), {
       origin: () => destination,
       index: async origin => { lookups++; return index(origin); },
       send: async (origin, route, input) => {
@@ -40,6 +44,10 @@ test("generation uses local profile rankings and sends only the requested eligib
     visit("unlisted.example", profile);
     visit("other-profile.example", profile, false);
     visit("other-profile.example", "secondary");
+    expect(await generation.list()).toEqual({ sites: [] });
+    expect(lookups).toBe(0);
+    patterns.configure(profile, true);
+    patterns.configure("secondary", true);
     const { sites, scope } = await generation.list();
     expect(sites).toEqual(["popular.example", "second.example"]);
     expect(calls).toEqual([]);
@@ -53,5 +61,13 @@ test("generation uses local profile rankings and sends only the requested eligib
     destination = "fixture";
     expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "requested" });
     expect(calls).toEqual([["fixture", "catalog-request", { v: 1, site: "second.example" }]]);
+    const previousLookups = lookups;
+    const pending = generation.list();
+    patterns.configure(profile, false);
+    expect(await pending).toEqual({ sites: [] });
+    expect(await generation.list()).toEqual({ sites: [] });
+    expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "unavailable" });
+    expect(lookups).toBe(previousLookups + 1);
+    expect(calls).toHaveLength(1);
   } finally { db.close(); }
 });

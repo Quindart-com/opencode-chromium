@@ -153,7 +153,7 @@ try {
     },
   });
 } catch { log("Task pattern storage unavailable"); }
-const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId);
+const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId, profile => patterns?.grant(profile));
 const uploadFiles = createUploadFiles();
 const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent: (tabId, method, params) => {
   void relay.requestExtension("firefox.event", { tabId, method, params }).catch(() => {});

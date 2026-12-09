@@ -10,10 +10,10 @@ const inputSchema = z.strictObject({ site: catalogSite, scope: z.string().regex(
 const resultSchema = z.strictObject({ state: z.enum(["requested", "ready", "unavailable"] satisfies SiteGenerationState[]) });
 const hostnameRow = z.object({ hostname: catalogSite });
 
-export function createSiteGeneration(db: Database, activeProfile: () => string | null, {
+export function createSiteGeneration(db: Database, activeProfile: () => string | null, patternGrant: (profile: string) => string | null | undefined, {
   origin = configuredRegistryOrigin, index = publisherDemandIndex, send = signedRegistryRequest,
 } = {}) {
-  async function candidates(profile: string, destination: string): Promise<SiteGenerationCandidates> {
+  async function candidates(profile: string, destination: string, grant: string): Promise<SiteGenerationCandidates> {
     // Use already-recorded successful actions from this browser profile. The
     // publisher index request is the same anonymous request for every profile.
     const rows = db.prepare(`SELECT a.hostname FROM (
@@ -28,7 +28,7 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
     });
     if (!hostnames.length) return { sites: [] };
     const supported = await index(destination);
-    if (activeProfile() !== profile || origin() !== destination) return { sites: [] };
+    if (activeProfile() !== profile || patternGrant(profile) !== grant || origin() !== destination) return { sites: [] };
     const sites = hostnames.filter(hostname => supported.has(hostname)).slice(0, 3);
     return { sites, scope: createHash("sha256").update(JSON.stringify([profile, destination])).digest("hex") };
   }
@@ -36,14 +36,16 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
   return {
     list() {
       const profile = activeProfile();
-      return profile ? candidates(profile, origin()) : { sites: [] };
+      const grant = profile && patternGrant(profile);
+      return profile && grant ? candidates(profile, origin(), grant) : { sites: [] };
     },
     async request(input: unknown) {
       const { site, scope } = inputSchema.parse(input);
       const profile = activeProfile();
-      if (!profile) return { state: "unavailable" };
+      const grant = profile && patternGrant(profile);
+      if (!profile || !grant) return { state: "unavailable" };
       const destination = origin();
-      const eligible = await candidates(profile, destination);
+      const eligible = await candidates(profile, destination, grant);
       if (eligible.scope !== scope || !eligible.sites.includes(site)) return { state: "unavailable" };
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
       const result = await send(destination, "catalog-request", { v: 1, site },
