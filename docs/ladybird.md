@@ -4,7 +4,7 @@ Ladybird adds an independent rendering engine for inspecting pages and trying co
 
 ## Setup
 
-1. Install [Ladybird](https://ladybird.org/download/). The plugin looks for the Ubuntu package's WebDriver at `/opt/ladybird/bin/WebDriver` on Linux and for `/Applications/Ladybird.app/Contents/MacOS/WebDriver` on Apple silicon macOS.
+1. Install [Ladybird](https://ladybird.org/download/). The plugin looks for the Ubuntu package's WebDriver at `/opt/ladybird/bin/ladybird-driver` on Linux (`/opt/ladybird/bin/WebDriver` in packages before 2026.50) and for `/Applications/Ladybird.app/Contents/MacOS/WebDriver` on Apple silicon macOS.
 2. Connect your agent app using the normal plugin setup. For example, use `npx -y opencode-chromium@latest setup --targets codex` for Codex. Ladybird's built-in WebDriver supplies the browser connection.
 3. Check that the plugin can find the driver, then choose **Ladybird (Experimental)** in your agent.
 
@@ -47,6 +47,6 @@ Keep the driver on loopback. The plugin starts its own local process, and a Lady
 ## Verify on a pinned build
 
     bun run build
-    LADYBIRD_TEST_DRIVER=/opt/ladybird/bin/WebDriver node scripts/verify-ladybird.js
+    LADYBIRD_TEST_DRIVER=/opt/ladybird/bin/ladybird-driver node scripts/verify-ladybird.js
 
 The integration check previews and persists CLI settings, opens the named profile and runs the four public tools against a local form fixture. It removes the temporary configuration and browser session after the run. The PR workflow installs the candidate npm tarball and runs the check on Ladybird 2026.50.0 for Ubuntu 24.04 amd64 and 2026.47.7 for Apple silicon macOS.
