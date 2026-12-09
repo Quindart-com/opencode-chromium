@@ -195,8 +195,8 @@ export class RuntimeInteraction extends RuntimeFoundation {
   }
 
   // One cheap listing of the session's tabs; failures only disable the callers' checks.
-  async sessionTabs(session: RuntimeSession) {
-    try { return snapshotTabs(await this.invoke("browser_list_tabs", { scope: "session" }, session.sessionId)); } catch { return null; }
+  async sessionTabs(session: RuntimeSession, watchedTabId?: number) {
+    try { return snapshotTabs(await this.invoke("browser_list_tabs", { scope: "session" }, session.sessionId), watchedTabId); } catch { return null; }
   }
 
   async diagnostic(args: Pick<ObserveInput, "diagnostic">, tabId: number, session: RuntimeSession) {

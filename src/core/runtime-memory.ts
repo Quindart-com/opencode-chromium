@@ -388,7 +388,7 @@ export class RuntimeMemory extends RuntimeInteraction {
   async detectTabTransition(step: Step, tabId: number, before: TabSnapshot[] | null, session: RuntimeSession) {
     const warnings: StepWarning[] = [];
     if (!before) return { tabTransition: undefined, warnings };
-    const classified = classifyTabTransition(step.action, tabId, before, await this.sessionTabs(session));
+    const classified = classifyTabTransition(step.action, tabId, before, await this.sessionTabs(session, tabId));
     if (!classified) return { tabTransition: undefined, warnings };
     if (classified.suspected) {
       warnings.push({ ...PAGE_PROTECTION_WARNING });

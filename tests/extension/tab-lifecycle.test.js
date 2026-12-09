@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
 import { createAuditBrowser } from "./fixtures/tab-runtime.mjs";
 
 const owner = "owner";
@@ -398,6 +399,36 @@ test("Firefox keeps ownership without tab groups and finalizes without a review 
   assert.equal((await b.ok("getTabs")).tabs[0].id, tabId);
   assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "released");
   assert.equal((await b.call("reclaimTab", { tabId })).error.data.code, "TAB_RECLAIM_APPROVAL_REQUIRED");
+});
+
+test("Firefox frame search returns results after a post-click tab check overlaps turn cleanup", async () => {
+  const b = await fixture("firefox");
+  const tabId = await b.create();
+  b.update(tabId, { url: "https://audit.invalid/" });
+  await b.ok("attach", { tabId });
+  const runtime = new AgentBrowserRuntime({ artifactStore: { close() {} }, hostRequest: async () => ({}) });
+  const session = runtime.getSession(owner);
+  session.activeTabId = tabId;
+  runtime.selectProfile = async () => ({ profileId: "audit-profile" });
+  const match = { selector: "#frame-choice", frameId: "child" };
+  runtime.invoke = async name => {
+    if (name === "browser_list_tabs") return b.ok("getTabs");
+    if (name === "browser_read_view") return { view: "Frame choose" };
+    assert.equal(name, "browser_page_search");
+    assert.equal(runtime.operationScope.getStore()?.frameId, "child");
+    return { results: [match] };
+  };
+  const before = await runtime.sessionTabs(session);
+  const detach = b.pauseOperation("detach");
+  const cleanup = b.ok("turnEnded");
+  try {
+    try {
+      await detach.entered;
+      await runtime.detectTabTransition({ action: "click" }, tabId, before, session);
+    } finally { detach.resume(); await cleanup; }
+    const observation = await runtime.observe({ sessionId: owner, mode: "search", target: { frameId: "child" }, query: "Frame choose", searchStrategy: "lexical", detail: "compact" });
+    assert.deepEqual(observation.result?.results, [match]);
+  } finally { runtime.close(); }
 });
 
 test("handoff preserves and saves a whole green group move during reserved detach", async () => {

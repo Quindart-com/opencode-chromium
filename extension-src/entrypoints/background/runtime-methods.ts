@@ -212,6 +212,7 @@ rpc.register("getTabs", async (params) => {
     const session = sessionState(id);
     updateTurn(session, params);
     const tabs = [];
+    const busyTabIds: number[] = [];
     for (const tabId of [...session.tabIds]) {
         try {
             const tab = await getTab(tabId);
@@ -229,9 +230,12 @@ rpc.register("getTabs", async (params) => {
                 origin: session.tabOrigins.get(tabId) ?? "agent",
             }));
         }
-        catch { /* Omit tabs that are unavailable or no longer controlled. */ }
+        catch (error) {
+            if (record(error).code === "TAB_OWNERSHIP_BUSY") busyTabIds.push(tabId);
+        }
     }
-    const result = { tabs: tabs.filter(tab => session.tabIds.has(tab.id)), health: commandHealth.snapshot(session.tabIds) };
+    const result = { tabs: tabs.filter(tab => session.tabIds.has(tab.id)), health: commandHealth.snapshot(session.tabIds),
+        ...(busyTabIds.length ? { busyTabIds } : {}) };
     return params.includeReclaimable ? withReclaimable(params, result) : result;
 });
 rpc.register("getSelectedTab", async (params) => {

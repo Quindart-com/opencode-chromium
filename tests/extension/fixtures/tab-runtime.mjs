@@ -99,7 +99,9 @@ export function createAuditBrowser(engine = "chrome") {
             onMessage, onDisconnect: event(),
             postMessage(message) {
               if (message.method && message.id !== undefined) {
-                queueMicrotask(() => onMessage.emit({ id: message.id, result: {} }));
+                const reply = () => onMessage.emit({ id: message.id, result: {} });
+                if (message.method === "firefox.detach") void pauseIfRequested("detach").then(reply);
+                else queueMicrotask(reply);
               } else if (responses.has(message.id)) {
                 responses.get(message.id)(message);
                 responses.delete(message.id);
@@ -220,6 +222,7 @@ export function createAuditBrowser(engine = "chrome") {
       },
     };
     if (engine === "firefox") {
+      auditBrowser.scripting = { executeScript: async () => [] };
       delete auditBrowser.tabGroups;
       delete auditBrowser.tabs.group;
       delete auditBrowser.tabs.ungroup;
