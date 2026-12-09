@@ -36,15 +36,15 @@ try {
   const call = async (name, args = {}) => { const result = await raw(name, args); assert.equal(result.ok, true, JSON.stringify(result)); return result; };
   const tabInfo = tabId => worker.evaluate(id => chrome.tabs.get(id), tabId);
   const groupInfo = groupId => worker.evaluate(id => chrome.tabGroups.get(id), groupId);
-  const userTab = page => worker.evaluate(async url => {
-    const tab = await chrome.tabs.create({ url, active: false });
+  const userTab = (page, windowId) => worker.evaluate(async ({ url, windowId }) => {
+    const tab = await chrome.tabs.create({ url, windowId, active: false });
     for (let attempt = 0; attempt < 80; attempt++) {
       const current = await chrome.tabs.get(tab.id);
       if (current.url === url && current.status === "complete") return tab.id;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     throw new Error("Fixture tab did not load");
-  }, `${origin}/?page=${page}`);
+  }, { url: `${origin}/?page=${page}`, windowId });
   const makeGroup = tabIds => worker.evaluate(ids => chrome.tabs.group({ tabIds: ids }), tabIds);
   const candidates = async () => (await call("browser_session", { action: "open", scope: "user" })).result.tabs.map(tab => tab.id);
   const rejectClaim = async (tabId, message) => {
@@ -250,12 +250,13 @@ try {
   const secondWindow = await worker.evaluate(url => chrome.windows.create({ url, focused: false }), `${origin}/?page=personal-window`);
   const secondPersonalId = secondWindow.tabs[0].id;
   const secondGroup = await worker.evaluate(({ id, windowId }) => chrome.tabs.group({ tabIds: [id], createProperties: { windowId } }), { id: secondPersonalId, windowId: secondWindow.id });
-  // Create the tab in the second window so it remains in its own active group.
-  await worker.evaluate(id => chrome.windows.update(id, { focused: true }), secondWindow.id);
-  const numericKeep = (await call("browser_session", { action: "new-tab" })).activeTabId;
-  await worker.evaluate(id => chrome.windows.update(id, { focused: true }), (await tabInfo(handoff)).windowId);
+  // Claim in place because headless focus can fall back to the first window,
+  // and moving a single owned tab out of its green group releases ownership.
+  const numericKeep = await userTab("numeric-keep", secondWindow.id);
+  await claim(numericKeep);
   await worker.evaluate(async id => { await chrome.tabs.update(id, { active: true }); }, secondPersonalId);
   const secondBefore = identity(await tabInfo(secondPersonalId));
+  const secondGroupBefore = await groupInfo(secondGroup);
   await call("browser_finalize", { keep: [{ tabId: handoff, status: "handoff" }, { tabId: defaultKeep }, numericKeep] });
   assert.equal((await groupInfo(activeGroup)).color, "green");
   assert.equal((await tabInfo(handoff)).groupId, activeGroup);
@@ -264,7 +265,8 @@ try {
   assert.equal((await tabInfo(numericKeep)).windowId, secondWindow.id);
   assert.equal((await groupInfo((await tabInfo(numericKeep)).groupId)).color, "blue");
   assert.deepEqual(identity(await tabInfo(secondPersonalId)), secondBefore);
-  assert.equal((await tabInfo(secondPersonalId)).groupId, secondGroup);
+  assert.equal((await tabInfo(secondPersonalId)).active, true);
+  assert.deepEqual(await groupInfo(secondGroup), secondGroupBefore);
   assert.equal((await groupInfo(keepGroup)).color, "blue");
   const retained = (await call("browser_session", { action: "open" })).result.tabs;
   assert.deepEqual(retained.map(tab => tab.id), [handoff]);
