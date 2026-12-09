@@ -228,7 +228,7 @@ export class RuntimeFoundation {
     }
     const checkTab = async (after = false) => {
       if (this.urlPolicy.allowedOrigins?.length === 0 && this.urlPolicy.blockedOrigins?.length === 0) return;
-      if (!parsed.tabId || !tools.browser_get_tab || ["browser_claim_tab", "browser_close_tab", "browser_configure"].includes(name)) return;
+      if (!parsed.tabId || !tools.browser_get_tab || ["browser_claim_tab", "browser_reclaim_tab", "browser_close_tab", "browser_configure"].includes(name)) return;
       if (!after && name === "browser_navigate") { assertNavigationAllowed(z.string().parse(parsed.url), this.urlPolicy); return; }
       const tab = parseLegacyResult(await tools.browser_get_tab.execute({ tabId: parsed.tabId }, context));
       assertNavigationAllowed(z.string().parse(record(tab).url), this.urlPolicy);
@@ -266,10 +266,8 @@ export class RuntimeFoundation {
     for (const step of steps) {
       if (step.action !== "capability") continue;
       if (!step.capability) throw new Error("capability action requires capability");
-      if (!capabilityRegistry.has(step.capability)) {
-        const error = new BrowserRuntimeError(`Unknown browser capability: ${step.capability}`, { code: "CAPABILITY_NOT_FOUND" });
-        throw error;
-      }
+      if (!capabilityRegistry.has(step.capability))
+        throw new BrowserRuntimeError(`Unknown browser capability: ${step.capability}`, { code: "CAPABILITY_NOT_FOUND" });
     }
   }
 
@@ -309,10 +307,8 @@ export class RuntimeFoundation {
 
   private async resolveProfile(session: RuntimeSession, requested: string | null | undefined) {
     const profiles = await this.connectedProfiles();
-    if (profiles.length === 0) {
-      const error = new BrowserRuntimeError("No browser profiles are available. Connect a browser extension or configure Ladybird WebDriver and retry.", { code: "NO_BROWSER_PROFILE" });
-      throw error;
-    }
+    if (profiles.length === 0)
+      throw new BrowserRuntimeError("No browser profiles are available. Connect a browser extension or configure Ladybird WebDriver and retry.", { code: "NO_BROWSER_PROFILE" });
     const selector = requested ?? session.profileId;
     let profile;
     try {
@@ -351,22 +347,40 @@ export class RuntimeFoundation {
   }
 
   async ensureTab(session: RuntimeSession, tab: NonNullable<RunInput["tab"]> = {}) {
-    const mode = tab.mode ?? "current";
-    if (mode === "new") {
-      const created = await this.invoke("browser_new_tab", {}, session.sessionId);
-      session.activeTabId = created.id ?? created.tabId;
-      return session.activeTabId;
+    if (tab.mode !== "new") {
+      if (tab.tabId) return this.selectExplicitTab(session, tab.tabId);
+      if (!session.activeTabId) {
+        const selected = await this.invoke("browser_selected_tab", {}, session.sessionId);
+        session.activeTabId = selected?.id ?? selected?.tabId ?? null;
+      }
+      if (session.activeTabId) return session.activeTabId;
     }
-    if (tab.tabId) return this.selectExplicitTab(session, tab.tabId);
-    if (!session.activeTabId) {
-      const selected = await this.invoke("browser_selected_tab", {}, session.sessionId);
-      session.activeTabId = selected?.id ?? selected?.tabId ?? null;
+    const created = await this.createTab(session);
+    return created.id ?? created.tabId;
+  }
+
+  async createTab(session: RuntimeSession, params: { reuseUrl?: string; activeTabId?: number; includeReclaimable?: boolean } = {}) {
+    const tab = await this.invoke("browser_new_tab", params, session.sessionId);
+    session.activeTabId = tab.id ?? tab.tabId;
+    return tab;
+  }
+
+  /**
+   * Instead of opening a duplicate, reuse this session's tab at the exact URL, or pick up one another agent finalized
+   * unchanged. Tabs other agents still control are only reported. Nothing is reused while another run in this session
+   * is active, so parallel sub-agents never share a tab.
+   */
+  async reuseTabFor(session: RuntimeSession, url: unknown): Promise<{ tabId?: number; reused?: "session" | "settled"; inUse?: unknown[] }> {
+    if ((session.activeRuns ?? 0) > 1) return {};
+    const wanted = URL.parse(String(url))?.href;
+    if (!wanted) return {};
+    if (session.profileId && session.profileId !== LADYBIRD_PROFILE) {
+      const tab = await this.createTab(session, { reuseUrl: wanted, activeTabId: session.activeTabId ?? undefined });
+      return { tabId: tab.id, reused: tab.reusedTab, inUse: tab.inUse };
     }
-    if (!session.activeTabId) {
-      const created = await this.invoke("browser_new_tab", {}, session.sessionId);
-      session.activeTabId = created.id ?? created.tabId;
-    }
-    return session.activeTabId;
+    const listing = await this.invoke("browser_list_tabs", { scope: "session" }, session.sessionId).catch(() => null);
+    const own = listing?.tabs.find(tab => typeof tab.id === "number" && typeof tab.url === "string" && URL.parse(tab.url)?.href === wanted);
+    return own ? { tabId: await this.selectExplicitTab(session, own.id), reused: "session" } : {};
   }
 
   pruneApprovals(now = Date.now()) {
@@ -379,8 +393,7 @@ export class RuntimeFoundation {
     const approval = this.approvals.get(token);
     if (!approval) {
       noteTelemetryApproval("invalid_or_expired");
-      const error = new BrowserRuntimeError("Approval token is invalid or expired. Submit the action chain again for review.", { code: "APPROVAL_TOKEN_INVALID" });
-      throw error;
+      throw new BrowserRuntimeError("Approval token is invalid or expired. Submit the action chain again for review.", { code: "APPROVAL_TOKEN_INVALID" });
     }
     if (approval.claim && ((requestedSessionId && requestedSessionId !== approval.sessionId) || (approval.callerSessionId && approval.callerSessionId !== caller))) {
       throw new BrowserRuntimeError("This approval belongs to another browser session or client session.", { code: "APPROVAL_SESSION_MISMATCH" });

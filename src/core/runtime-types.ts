@@ -22,6 +22,8 @@ export interface RuntimeSession {
   cursor?: boolean;
   /** Hostnames that closed, blanked, or redirected the tab after an action; they get low-footprint input. */
   guardedHosts: Set<string>;
+  /** browser_run calls in flight for this session; tab reuse is skipped while another one runs. */
+  activeRuns?: number;
 }
 export interface PendingApproval { sessionId: string; callerSessionId?: string; request: RunInput | null; claim?: TabClaimApproval; expiresAt: number }
 export interface SearchPreferences { maxResults: number; detail: string; mode: string }

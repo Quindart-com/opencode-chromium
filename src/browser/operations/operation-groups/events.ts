@@ -2,27 +2,23 @@ import { z } from "zod";
 import { SourceMapResolver } from "../../../shared/source-maps.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
-import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
+import { defineBrowserOperation,defineTabOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 
 export function createEventOperations(dependencies: Dependencies) {
-  const { sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionRequest, clearSessionCache, ensureAttached, executeCdpRequest, cdp, activate, enableInspection, ensureConsoleCapture, stringify, compactDialogEvents, compactConsoleEvents, cdpParamsFromArgs, sleep, waitForPageReady, fetchConsoleSourceMaps } = dependencies;
+  const { sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionRequest, clearSessionCache, clearTabCache, ensureAttached, executeCdpRequest, cdp, activate, enableInspection, ensureConsoleCapture, compactDialogEvents, compactConsoleEvents, cdpParamsFromArgs, sleep, waitForPageReady, fetchConsoleSourceMaps } = dependencies;
   return {
-      browser_enable_inspection: defineBrowserOperation({
+      browser_enable_inspection: defineTabOperation({
         description: "Enable CDP Runtime, Log, Network, Page, DOM, and Accessibility inspection domains for a tab.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
         async execute(args, context) {
           await activate(context, args.tabId);
           await enableInspection(context, args.tabId);
-          return stringify({ enabled: true, tabId: args.tabId });
+          return { enabled: true, tabId: args.tabId };
         },
       }),
 
-browser_console_logs: defineBrowserOperation({
+browser_console_logs: defineTabOperation({
         description: "Read compact captured console and log events from a Chromium tab.",
         args: {
-          tabId: z.number().int().positive(),
           limit: z.number().int().positive().default(50),
           raw: z.boolean().default(false).describe("Return raw CDP payloads instead of compact grouped diagnostics."),
           includeStack: z.boolean().default(false).describe("Include full stack traces in compact output."),
@@ -38,16 +34,15 @@ browser_console_logs: defineBrowserOperation({
             limit: args.limit,
             methods: ["Runtime.consoleAPICalled", "Log.entryAdded"],
           });
-          if (!args.sourceMap) return stringify({ ...compactConsoleEvents(response, { raw: args.raw, includeStack: args.includeStack }), ...note });
+          if (!args.sourceMap) return { ...compactConsoleEvents(response, { raw: args.raw, includeStack: args.includeStack }), ...note };
           const resolver = new SourceMapResolver();
           await fetchConsoleSourceMaps(context, args.tabId, response?.events ?? [], resolver);
-          return stringify({ ...compactConsoleEvents(response, { raw: args.raw, includeStack: args.includeStack, sourceMapped: true, resolver }), ...note });
+          return { ...compactConsoleEvents(response, { raw: args.raw, includeStack: args.includeStack, sourceMapped: true, resolver }), ...note };
         },
       }),
-      browser_dialog_events: defineBrowserOperation({
+      browser_dialog_events: defineTabOperation({
         description: "Read captured JavaScript dialog lifecycle events from a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           limit: z.number().int().positive().default(50),
         },
         async execute(args, context) {
@@ -56,31 +51,25 @@ browser_console_logs: defineBrowserOperation({
             limit: args.limit,
             methods: ["Page.javascriptDialogOpening", "Page.javascriptDialogClosed"],
           });
-          return stringify(compactDialogEvents(response));
+          return compactDialogEvents(response);
         },
       }),
-      browser_network_events: defineBrowserOperation({
+      browser_network_events: defineTabOperation({
         description: "Read captured Network.* CDP events from a Chromium tab.",
         args: {
-          tabId: z.number().int().positive(),
           limit: z.number().int().positive().default(100),
         },
         async execute(args, context) {
-          return stringify(await extensionRequest(context, "getCdpEvents", {
+          return await extensionRequest(context, "getCdpEvents", {
             tabId: args.tabId,
             limit: args.limit,
             methodPrefix: "Network.",
-          }));
+          });
         },
       }),
-      browser_clear_events: defineBrowserOperation({
+      browser_clear_events: defineTabOperation({
         description: "Clear captured CDP events for a Chromium tab.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
-        async execute(args, context) {
-          return stringify(await extensionRequest(context, "clearCdpEvents", { tabId: args.tabId }));
-        },
+        execute: (args, context) => extensionRequest(context, "clearCdpEvents", { tabId: args.tabId }),
       }),
       browser_download_events: defineBrowserOperation({
         description: "Read download lifecycle events attributed to this browser session, optionally limited to one controlled tab.",
@@ -88,23 +77,18 @@ browser_console_logs: defineBrowserOperation({
           tabId: z.number().int().positive().optional(),
           limit: z.number().int().positive().default(100),
         },
-        async execute(args, context) {
-          return stringify(await extensionRequest(context, "getDownloadEvents", { tabId: args.tabId, limit: args.limit }));
-        },
+        execute: (args, context) => extensionRequest(context, "getDownloadEvents", { tabId: args.tabId, limit: args.limit }),
       }),
       browser_clear_download_events: defineBrowserOperation({
         description: "Clear only this browser session's attributed download events, optionally limited to one controlled tab.",
         args: {
           tabId: z.number().int().positive().optional(),
         },
-        async execute(args, context) {
-          return stringify(await extensionRequest(context, "clearDownloadEvents", { tabId: args.tabId }));
-        },
+        execute: (args, context) => extensionRequest(context, "clearDownloadEvents", { tabId: args.tabId }),
       }),
-      browser_cdp: defineBrowserOperation({
+      browser_cdp: defineTabOperation({
         description: "Run a raw Chrome DevTools Protocol command against a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           method: z.string().describe("CDP method, for example Runtime.evaluate"),
           params: z.record(z.string(), z.unknown()).optional().describe("CDP command parameters as an object."),
           paramsJson: z.string().optional().describe("CDP command parameters as a JSON object string. Use this if arbitrary object params are not exposed by the client."),
@@ -113,7 +97,7 @@ browser_console_logs: defineBrowserOperation({
         async execute(args, context) {
           if ((await extensionRequest(context, "getInfo")).engine === "gecko") throw new Error("unsupported_capability: raw CDP is Chromium-only");
           await ensureAttached(context, args.tabId, await resolveSessionProfileId(context));
-          return stringify(await executeCdpRequest(context, args.tabId, args.method, cdpParamsFromArgs(args), args.timeoutMs));
+          return await executeCdpRequest(context, args.tabId, args.method, cdpParamsFromArgs(args), args.timeoutMs);
         },
       }),
       browser_turn_end: defineBrowserOperation({
@@ -123,15 +107,21 @@ browser_console_logs: defineBrowserOperation({
           const results: Record<string, unknown> = {};
           for (const profileId of await targetProfileIdsForSession(context)) {
             results[profileId] = await browserRequest("turnEnded", sessionParams(context, { profile_id: profileId }), { profileId });
-            if (!record(results[profileId]).partial) clearSessionCache(context, profileId);
+            const result = record(results[profileId]);
+            if (!result.partial) clearSessionCache(context, profileId);
+            else if (Array.isArray(result.tabs)) {
+              for (const item of result.tabs) {
+                const tab = record(item);
+                if (tab.debuggerAttached === false && typeof tab.tabId === "number") clearTabCache(context, tab.tabId, profileId);
+              }
+            }
           }
-          return stringify({ profiles: results });
+          return { profiles: results };
         },
       }),
-      browser_trace_record: defineBrowserOperation({
+      browser_trace_record: defineTabOperation({
         description: "Record a CDP performance trace for a controlled tab and return computed insights.",
         args: {
-          tabId: z.number().int().positive(),
           reload: z.boolean().default(true).describe("Reload the tab so the trace covers a cold navigation."),
           waitUntil: z.enum(["none", "domcontentloaded", "load"]).default("load"),
           durationMs: z.number().int().positive().max(30000).optional().describe("Capture duration in milliseconds when reload is false."),
@@ -174,7 +164,7 @@ browser_console_logs: defineBrowserOperation({
               { trace: traceJson },
               { profileId, timeoutMs: Math.max(args.timeoutMs, 30000) },
             );
-            return stringify({
+            return {
               recorded: true,
               tabId,
               trace: traceJson,
@@ -182,7 +172,7 @@ browser_console_logs: defineBrowserOperation({
               chunkCount: collected.chunkCount,
               overflowed: collected.overflowed === true,
               ...record(analysis),
-            });
+            };
           } finally {
             await extensionRequest(context, "trace.clear", { tabId }).catch(() => {});
           }
@@ -204,7 +194,7 @@ browser_console_logs: defineBrowserOperation({
             { trace: args.trace, url: args.url, insight: args.insight },
             { profileId, timeoutMs: args.timeoutMs },
           );
-          return stringify(analysis);
+          return analysis;
         },
       }),
   };

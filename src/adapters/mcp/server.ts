@@ -35,7 +35,7 @@ export const SERVER_INSTRUCTIONS = [
   "Search is lexical first. Discover advanced options with browser_observe mode capabilities, pack schema, query set to a core tool name.",
   "For a specific tab's deeper network debugging, request browser_observe mode capabilities with pack network, then execute network.inspect inside browser_run; bodies are opt-in and approval-gated.",
   "Discover eligible existing tabs with browser_session action open and scope user. Claim only the existing tab the user authorized. Approve the returned claimTarget with its approvalToken.",
-  "Call browser_run with only approvalToken after approval. After a decline, send approvalToken and approvalDecision=decline. Finalize when finished to release tabs for review. Existing groups are preserved. Explicit handoffs retain ownership.",
+  "Call browser_run with only approvalToken after approval. After a decline, send approvalToken and approvalDecision=decline. release-tab restores the original group. Finalize when finished. Use reclaim-tab to resume in your unchanged finalized tab. Explicit handoffs retain ownership. A new tab for a page an agent tab already shows reuses it without navigating; use reload for a fresh load. Finalize tabs you are done with so another agent can pick them up.",
   "When enabled, local memory automatically reuses matching steps and verifies their targets during browser_run.",
 ].join(" ");
 

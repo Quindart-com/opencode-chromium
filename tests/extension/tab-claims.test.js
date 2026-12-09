@@ -56,6 +56,8 @@ function extension(profileId = profile, rows = [
     requiredSessionId: params => params.session_id, tabIdFromParams: params => params.tabId,
     updateTurn: session => { session.lastActivityAt = now; }, commandHealth: health, uploadConsent: { idle: () => true },
     detachTab: async () => {}, hideCursor: async () => {}, ungroupTab: async () => {}, persistSessions: async () => {},
+    verifyControlledTab: (sessionId, tabId) => assert.equal(findTabOwner(tabId)?.sessionId, sessionId),
+    withSessionGrouping: (_id, action) => action(),
     ensureControlledTab: ({ session_id }, tabId) => {
       transitions.assertIdle(tabId);
       const owner = findTabOwner(tabId);
@@ -181,6 +183,26 @@ test("approval is bound to the caller session, browser session, profile and sele
     await assert.rejects(other.rpc("claimUserTab", { session_id: "borrower", tabId: 2 }), { code: "TAB_CLAIM_APPROVAL_REQUIRED" });
     assert.equal(browser.findTabOwner(2), null);
     assert.equal(other.findTabOwner(3), null);
+  } finally { await agent.close(); }
+});
+
+test("reclaim-tab forwards the exact session and selected profile without requesting claim approval", async () => {
+  const browser = extension(), methods = [];
+  const agent = agentFor({ ...browser, async rpc(method, params) {
+    if (method === "telemetry.record") return {};
+    methods.push(method);
+    if (method !== "reclaimTab") return browser.rpc(method, params);
+    assert.equal(params.session_id, "borrower");
+    assert.equal(params.profile_id, profile);
+    assert.equal(params.tabId, 3);
+    return { id: 3, url: origin + "3", controlled: true };
+  } });
+  try {
+    const result = await session(agent, { action: "reclaim-tab", profile, tabId: 3 });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.activeTabId, 3);
+    assert.equal(result.result.profileId, profile);
+    assert.deepEqual(methods, ["reclaimTab"]);
   } finally { await agent.close(); }
 });
 

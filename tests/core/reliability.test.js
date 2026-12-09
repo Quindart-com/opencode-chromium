@@ -12,7 +12,7 @@ const test = (name, run) => bunTest(name, async () => {
   try { return await run({ after: callback => cleanup.push(callback) }); }
   finally { for (const callback of cleanup.reverse()) await callback(); }
 });
-import { memoryCommandSchema } from "../../native-host/src/memory/commands.ts";
+import { memoryCommandSchema } from "../../native-host/src/memory/session-commands.ts";
 
 function fixture(t, steps) {
   const runtime = new AgentBrowserRuntime({

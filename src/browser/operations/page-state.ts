@@ -86,6 +86,30 @@ export function normalizeObservationClip(clip?: Clip) {
     : null;
 }
 
+export function observationSelectorSource(depth: number, classLimit: number, includeRole: boolean) {
+  return `
+    const selectorFor = (element) => {
+      if (element.id) return '#' + CSS.escape(element.id);
+      const parts = [];
+      for (let node = element; node && node.nodeType === Node.ELEMENT_NODE && node !== document.documentElement; node = node.parentElement) {
+        let part = node.localName;
+        if (!part) break;
+        ${includeRole ? `const role = node.getAttribute('role');
+        if (role && parts.length === 0) part += '[role="' + CSS.escape(role) + '"]';` : ""}
+        if (node.classList.length) part += '.' + [...node.classList].slice(0, ${classLimit}).map((name) => CSS.escape(name)).join('.');
+        const parent = node.parentElement;
+        if (parent) {
+          const siblings = [...parent.children].filter((sibling) => sibling.localName === node.localName);
+          if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
+        }
+        parts.unshift(part);
+        if (parts.length >= ${depth}) break;
+      }
+      return parts.join(' > ');
+    };
+  `;
+}
+
 // Visual maps skip tiny rectangles. Inspection also keeps one more level of selector ancestry.
 export function observationElementsSource({ compactLimit, textLimit, minRectSize, selectorDepth }: { compactLimit: number; textLimit: number | "maxText"; minRectSize: number; selectorDepth: number }) {
   return `
@@ -109,25 +133,7 @@ export function observationElementsSource({ compactLimit, textLimit, minRectSize
       const rect = element.getBoundingClientRect();
       return rect.bottom >= 0 && rect.right >= 0 && rect.top <= innerHeight && rect.left <= innerWidth;
     };
-    const selectorFor = (element) => {
-      if (element.id) return '#' + CSS.escape(element.id);
-      const parts = [];
-      for (let node = element; node && node.nodeType === Node.ELEMENT_NODE && node !== document.documentElement; node = node.parentElement) {
-        let part = node.localName;
-        if (!part) break;
-        const role = node.getAttribute('role');
-        if (role && parts.length === 0) part += '[role="' + CSS.escape(role) + '"]';
-        if (node.classList.length) part += '.' + [...node.classList].slice(0, 2).map((name) => CSS.escape(name)).join('.');
-        const parent = node.parentElement;
-        if (parent) {
-          const siblings = [...parent.children].filter((sibling) => sibling.localName === node.localName);
-          if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
-        }
-        parts.unshift(part);
-        if (parts.length >= ${selectorDepth}) break;
-      }
-      return parts.join(' > ');
-    };
+    ${observationSelectorSource(selectorDepth, 2, true)}
     const nameFor = (element) => {
       const labelledBy = compact(String(element.getAttribute('aria-labelledby') || '').split(/\\s+/).map(textById).filter(Boolean).join(' '), 180);
       return compact(element.getAttribute('aria-label') || labelledBy || element.getAttribute('placeholder') || element.getAttribute('alt') || element.getAttribute('title') || element.labels?.[0]?.innerText || '', 180);
@@ -154,8 +160,15 @@ export function searchElementKindSource() {
   `;
 }
 
-export function observationScopeSource() {
+export function observationScopeSource(options: { scope?: string; selector?: string; nodeId?: string; clip?: Clip }) {
+  const scope = ["auto", "page", "viewport", "focused"].includes(options.scope ?? "") ? options.scope : "auto";
+  const selector = typeof options.selector === "string" && options.selector.length > 0 ? options.selector : null;
+  const nodeId = typeof options.nodeId === "string" && options.nodeId.length > 0 ? options.nodeId : null;
   return `
+    const requestedScope = ${JSON.stringify(scope)};
+    const requestedSelector = ${JSON.stringify(selector)};
+    const requestedNodeId = ${JSON.stringify(nodeId)};
+    const requestedClip = ${JSON.stringify(normalizeObservationClip(options.clip))};
     const intersectsClip = (element) => {
       if (!requestedClip) return true;
       const rect = element.getBoundingClientRect();
@@ -179,6 +192,16 @@ export function observationScopeSource() {
       }
       return { root: document, mode: requestedScope === 'viewport' ? 'viewport' : 'page' };
     };
+    const observedScopeBox = (scopeInfo) => scopeInfo.root && scopeInfo.root !== document
+      ? boxFor(scopeInfo.root) : { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const observedScope = (scopeInfo, boundingBox) => ({
+      requested: requestedScope,
+      mode: scopeInfo.mode,
+      ...(requestedSelector ? { selector: requestedSelector } : {}),
+      ...(scopeInfo.root && scopeInfo.root !== document ? { node_id: agentNodeId(scopeInfo.root) } : {}),
+      boundingBox,
+      ...(requestedClip ? { clip: requestedClip } : {}),
+    });
   `;
 }
 

@@ -122,15 +122,18 @@ export class RuntimeInteraction extends RuntimeFoundation {
       const { data, ...metadata } = artifact;
       return { ...metadata, ...(args.delivery === "inline" ? { base64: data.toString("base64") } : { preview: data.toString("utf8").slice(0, 4096) }) };
     }
-    if (args.mode === "search") {
+    if (args.mode === "search" || args.mode === "extract") {
       const prefs = await this.searchPreferences(session);
+      if (args.mode === "extract" && target.selector)
+        return this.invoke("browser_locator_text", { tabId, selector: target.selector }, session.sessionId);
+      const mode = args.searchStrategy ?? prefs.mode;
       return this.invoke("browser_page_search", {
         tabId,
-        query: args.query ?? target.query ?? "",
+        query: args.query ?? target.query ?? (args.mode === "extract" ? "main content" : ""),
         maxResults: limit,
         detail: args.detail ?? prefs.detail,
-        mode: args.searchStrategy ?? prefs.mode,
-        timeoutMs: usesLongSearchTimeout(args.searchStrategy ?? prefs.mode) ? 120000 : 10000,
+        mode,
+        timeoutMs: usesLongSearchTimeout(mode) ? 120000 : 10000,
       }, session.sessionId);
     }
     if (args.mode === "inspect") {
@@ -160,12 +163,6 @@ export class RuntimeInteraction extends RuntimeFoundation {
       maxResults: limit,
       detail: args.detail === "debug" ? "debug" : "lean",
     }, session.sessionId);
-    if (args.mode === "extract") {
-      const prefs = await this.searchPreferences(session);
-      return target.selector
-        ? this.invoke("browser_locator_text", { tabId, selector: target.selector }, session.sessionId)
-        : this.invoke("browser_page_search", { tabId, query: args.query ?? target.query ?? "main content", maxResults: limit, detail: args.detail ?? prefs.detail, mode: args.searchStrategy ?? prefs.mode, timeoutMs: usesLongSearchTimeout(args.searchStrategy ?? prefs.mode) ? 120000 : 10000 }, session.sessionId);
-    }
     if (args.mode === "events") return {
       console: await this.invoke("browser_console_logs", { tabId, limit: clamp(args.limit, 50, 1, 200), raw: false, includeStack: false }, session.sessionId),
       network: summarizeNetworkEvents(await this.invoke("browser_network_events", { tabId, limit: clamp(args.limit, 50, 1, 200) }, session.sessionId), clamp(args.limit, 30, 1, 200)),

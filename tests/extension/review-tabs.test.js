@@ -26,7 +26,8 @@ function fixture(tabs) {
       update: async (id, changes) => groups.set(id, { ...groups.get(id), ...changes }),
     },
   };
-  return { chrome, groups, session: { groupId: 10, name: "Research", tabIds: new Set(tabs.map(tab => tab.id)), tabGroups: new Map() } };
+  const tabGroups = new Map(tabs.filter(tab => tab.groupId === 10).map(tab => [tab.id, { id: 10, windowId: 1, origin: "session" }]));
+  return { chrome, groups, session: { groupId: 10, name: "Research", tabIds: new Set(tabs.map(tab => tab.id)), tabGroups } };
 }
 
 test("human review retains the original group, name, and every tab", async () => {
@@ -52,6 +53,7 @@ test("handoff, blocked, and unrelated group members stay in their active group",
 test("review groups stay in each tab's window and do not combine sessions by title", async () => {
   const tabs = [{ id: 1, windowId: 1, groupId: 10 }, { id: 2, windowId: 2, groupId: -1 }];
   const { chrome, groups, session } = fixture(tabs);
+  await assignSessionGroup(chrome, session, tabs[1], "green");
   await groupReviewTabs(session, [1, 2], chrome);
   assert.notEqual(tabs[0].groupId, tabs[1].groupId);
   assert.deepEqual(tabs.map(tab => tab.windowId), [1, 2]);
@@ -67,7 +69,7 @@ test("cleanup preserves borrowed groups and user group changes", async () => {
   session.tabGroups.set(2, { id: 10, windowId: 1, origin: "session" });
   await releaseSessionGroup(chrome, session, 1);
   await releaseSessionGroup(chrome, session, 2);
-  assert.deepEqual([...await groupReviewTabs(session, [1, 2, 3], chrome)], []);
+  assert.deepEqual([...await groupReviewTabs(session, [1, 2, 3], chrome)].map(([id]) => id), [1, 2]);
   assert.deepEqual(tabs.map(tab => tab.groupId), [20, 20, 10]);
   assert.equal(groups.get(20).color, "purple");
   assert.equal(groups.get(10).color, "blue");
@@ -84,8 +86,10 @@ test("session grouping and release keep a claimed tab in its own window", async 
 });
 
 test("a review API failure in one window leaves other windows independently reviewable", async () => {
-  const tabs = [{ id: 1, windowId: 1, groupId: 10 }, { id: 2, windowId: 2, groupId: -1 }];
+  const tabs = [{ id: 1, windowId: 1, groupId: 10 }, { id: 2, windowId: 2, groupId: -1 }, { id: 3, windowId: 2, groupId: -1 }];
   const { chrome, groups, session } = fixture(tabs);
+  await assignSessionGroup(chrome, session, tabs[1], "green");
+  await assignSessionGroup(chrome, session, tabs[2], "green");
   const group = chrome.tabs.group;
   chrome.tabs.group = async args => {
     if (args.createProperties?.windowId === 2) throw new Error("Grouping unavailable");
@@ -94,7 +98,7 @@ test("a review API failure in one window leaves other windows independently revi
   const failures = await groupReviewTabs(session, [1, 2], chrome);
   assert.deepEqual([...failures.keys()], [2]);
   assert.equal(groups.get(10).color, "blue");
-  assert.equal(tabs[1].groupId, -1);
+  assert.equal(groups.get(tabs[1].groupId).color, "green");
 });
 
 test("borrowed group provenance survives reload and queued writes preserve release order", async () => {

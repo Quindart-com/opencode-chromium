@@ -14,18 +14,31 @@ export interface BrowserOperation {
   execute(input: unknown, context: BrowserContext): Promise<string>;
 }
 
-export function defineBrowserOperation<S extends z.ZodRawShape>(definition: {
+type OperationDefinition<S extends z.ZodRawShape> = {
   description: string;
   args: S;
-  execute(input: z.output<z.ZodObject<S>>, context: BrowserContext): string | Promise<string>;
-}): BrowserOperation {
-  const args = { frameId: z.string().min(1).max(300).optional(), ...definition.args };
+  execute(input: z.output<z.ZodObject<S>>, context: BrowserContext): unknown;
+};
+
+const frameId = z.string().min(1).max(300).optional();
+const location = z.object({ frameId, nodeId: z.unknown().optional() });
+const tabFields = { tabId: z.number().int().positive() };
+
+export function defineBrowserOperation<S extends z.ZodRawShape>(definition: OperationDefinition<S>): BrowserOperation {
+  const args = { frameId, ...definition.args };
   const schema = z.object(definition.args);
-  const location = z.object({ frameId: z.string().min(1).max(300).optional(), nodeId: z.unknown().optional() });
   return { ...definition, args, async execute(input, context) {
-    const selected = location.parse(input);
-    return definition.execute(schema.parse(input), { ...context, frameId: selected.frameId ?? nodeFrameId(selected.nodeId) ?? context.frameId });
+    const raw = input as { frameId?: unknown; nodeId?: unknown } | null | undefined;
+    const selected = raw?.frameId === undefined && raw?.nodeId === undefined ? undefined : location.parse(input);
+    const value = await definition.execute(schema.parse(input), { ...context, frameId: selected?.frameId ?? nodeFrameId(selected?.nodeId) ?? context.frameId });
+    return JSON.stringify(value);
   } };
+}
+
+export function defineTabOperation<S extends z.ZodRawShape = Record<never, never>>(
+  definition: Omit<OperationDefinition<typeof tabFields & S>, "args"> & { args?: S },
+) {
+  return defineBrowserOperation({ ...definition, args: { ...tabFields, ...definition.args } as typeof tabFields & S });
 }
 
 export function defineObjectOperation<S extends z.ZodRawShape>(definition: {

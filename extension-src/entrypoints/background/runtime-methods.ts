@@ -3,18 +3,24 @@ import { z } from "zod/mini";
 import { beforeDeadline } from "../../../src/shared/deadline.ts";
 import { record } from "../../../src/shared/values.ts";
 import { recordStoreReviewSession } from "../../store-review.ts";
+import type { CommandParams } from "./command-schema.ts";
 import { registerDownloadHandlers } from "./download-events.ts";
 import { finalizeOwnedTabs } from "./finalize-session.ts";
 import { registerDecisionImageCapture } from "./firefox-bridge.ts";
 import { NativeRpc } from "./native-rpc.ts";
 import { reconcileAbandonedSessions } from "./reconcile-sessions.ts";
-import { groupReviewTabs } from "./tab-groups.ts";
+import { groupReviewTabs, readGreenSessionTab } from "./tab-groups.ts";
 import { isBrowserInternalUrl } from "./tab-ownership.ts";
-import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
+import type { BackgroundRuntimeDependencies as Dependencies, ExtensionSession } from "./types.ts";
+
+type ReleaseTabResult = { released: true; tabId: number; origin: string } & (
+    // Ownership was saved as released, but the original group identity was lost.
+    { groupRestored: false; partial: true } | { groupRestored?: never; partial?: never }
+);
 
 export function registerRuntimeMethods(dependencies: Dependencies) {
   const rpc = dependencies.rpc as NativeRpc;
-  const { profileMetadata, setProfileLabel, attachTab, detachTab, executeCdp, executeInputGesture, resolveTabActivation, moveMouse, framePoint, tabIdFromParams, cursorIdFromParams, cursorArrivalWaiters, cursorWaiterKey, cdpEventsByTabId, traceBuffers, requiredSessionId, sessionState, updateTurn, focusedNormalWindowId, creationRequestIds, trackTab, getTab, normalizeTab, tabClaims, reserveCleanup, assertSessionUrl, untrackTab, ensureControlledTab, hideCursor, ungroupTab, persistSessions, normalizeKeepItem, commandHealth, sessions, SESSION_GROUP_COLOR, downloadEvents, IS_FIREFOX, attachedTabs, recordCdpEvent, sendCdpCommand, HOST_NAME, focusTab, nowIso, uploadConsent, reconciliationToken } = dependencies;
+  const { profileMetadata, setProfileLabel, attachTab, detachTab, executeCdp, executeInputGesture, resolveTabActivation, moveMouse, framePoint, tabIdFromParams, cursorIdFromParams, cursorArrivalWaiters, cursorWaiterKey, cdpEventsByTabId, traceBuffers, requiredSessionId, sessionState, updateTurn, focusedNormalWindowId, trackCreatedTab, findTabOwner, verifyControlledTab, verifyReservedTab, recordReview, tabChangeEpoch, withSessionGrouping, getTab, normalizeTab, tabClaims, reserveCleanup, assertSessionUrl, untrackTab, ensureControlledTab, hideCursor, ungroupTab, persistSessions, normalizeKeepItem, commandHealth, sessions, downloadEvents, IS_FIREFOX, attachedTabs, recordCdpEvent, sendCdpCommand, HOST_NAME, focusTab, nowIso, uploadConsent, reconciliationToken } = dependencies;
 rpc.register("ping", async () => "pong");
 rpc.register("getInfo", async () => {
     const profile = await profileMetadata();
@@ -51,30 +57,34 @@ rpc.register("getInfo", async () => {
 });
 rpc.register("getProfile", async () => profileMetadata());
 rpc.register("setProfileLabel", async (params) => setProfileLabel(params.label));
-rpc.register("attach", async (params) => {
-    const tabId = tabIdFromParams(params);
-    const { sessionId } = ensureControlledTab(params, tabId);
-    return attachTab(tabId, sessionId, params.deadlineAt);
-});
-rpc.register("detach", async (params) => {
-    const tabId = tabIdFromParams(params);
-    ensureControlledTab(params, tabId);
-    return detachTab(tabId);
-});
+function registerControlled(method: string, handler: (params: CommandParams, tabId: number, sessionId: string) => unknown) {
+    rpc.register(method, async params => {
+        const tabId = tabIdFromParams(params);
+        const { sessionId } = await ensureControlledTab(params, tabId);
+        return handler(params, tabId, sessionId);
+    });
+}
+registerControlled("attach", (params, tabId, sessionId) => attachTab(tabId, sessionId, params.deadlineAt));
+registerControlled("detach", (_params, tabId) => detachTab(tabId));
 rpc.register("executeCdp", executeCdp);
 rpc.register("uploadPolicy", async () => ({ version: 1 }));
 rpc.register("inputGesture", executeInputGesture);
 rpc.register("activateTab", async (params) => {
     const tabId = tabIdFromParams(params);
+    const sessionId = requiredSessionId(params);
+    await verifyControlledTab(sessionId, tabId);
     return commandHealth.run(tabId, async () => {
-        ensureControlledTab(params, tabId);
-        return normalizeTab(await focusTab(tabId, resolveTabActivation(params)));
+        await ensureControlledTab(params, tabId);
+        const { tab, activationError } = await focusTab(tabId, resolveTabActivation(params), async () => {
+            const live = IS_FIREFOX ? await getTab(tabId) : undefined;
+            return (await verifyControlledTab(sessionId, tabId, live)).tab ?? await getTab(tabId);
+        });
+        return activationError ? normalizeTab(tab, { activationError }) : normalizeTab(tab);
     }, params.deadlineAt, "activateTab");
 });
 rpc.register("moveMouse", moveMouse);
 rpc.register("framePoint", framePoint);
-rpc.register("notifyCursorArrived", async (params) => {
-    const tabId = tabIdFromParams(params);
+registerControlled("notifyCursorArrived", (params, tabId) => {
     const cursorId = cursorIdFromParams(params);
     const moveSequence = params.moveSequence ?? params.move_sequence;
     if (moveSequence === undefined)
@@ -84,9 +94,7 @@ rpc.register("notifyCursorArrived", async (params) => {
         waiter();
     return {};
 });
-rpc.register("getCdpEvents", async (params) => {
-    const tabId = tabIdFromParams(params);
-    ensureControlledTab(params, tabId);
+registerControlled("getCdpEvents", (params, tabId) => {
     const methods = Array.isArray(params.methods) ? new Set(params.methods) : null;
     const prefix = typeof params.methodPrefix === "string" ? params.methodPrefix : null;
     const limit = params.limit !== undefined && Number.isInteger(params.limit) ? params.limit : 100;
@@ -97,21 +105,15 @@ rpc.register("getCdpEvents", async (params) => {
         events = events.filter((event: { method: string }) => event.method.startsWith(prefix));
     return { events: events.slice(-limit), dialogs: { open: commandHealth.dialog(tabId) ? [{ tabId, ...commandHealth.dialog(tabId) }] : [] }, health: commandHealth.snapshot([tabId])[0] };
 });
-rpc.register("clearCdpEvents", async (params) => {
-    const tabId = tabIdFromParams(params);
-    ensureControlledTab(params, tabId);
+registerControlled("clearCdpEvents", (_params, tabId) => {
     cdpEventsByTabId.delete(tabId);
     return {};
 });
-rpc.register("trace.begin", async (params) => {
-    const tabId = tabIdFromParams(params);
-    ensureControlledTab(params, tabId);
+registerControlled("trace.begin", (_params, tabId) => {
     traceBuffers.set(tabId, { chunks: [], complete: false, overflowed: false, eventCount: 0, startedAt: nowIso(), endTime: null });
     return { started: true, tabId };
 });
-rpc.register("trace.collect", async (params) => {
-    const tabId = tabIdFromParams(params);
-    ensureControlledTab(params, tabId);
+registerControlled("trace.collect", (params, tabId) => {
     const buffer = traceBuffers.get(tabId);
     if (!buffer)
         return { collecting: false, chunkCount: 0, eventCount: 0, chunks: [] };
@@ -130,12 +132,12 @@ rpc.register("trace.collect", async (params) => {
         traceBuffers.delete(tabId);
     return result;
 });
-rpc.register("trace.clear", async (params) => {
-    const tabId = tabIdFromParams(params);
+registerControlled("trace.clear", (_params, tabId) => {
     traceBuffers.delete(tabId);
     return {};
 });
-rpc.register("createTab", async (params) => {
+function createTab(params: CommandParams) {
+  return withSessionGrouping(requiredSessionId(params), async () => {
     const id = requiredSessionId(params);
     const session = sessionState(id);
     updateTurn(session, params);
@@ -152,10 +154,56 @@ rpc.register("createTab", async (params) => {
     }
     if (tab.id === undefined)
         throw new Error("Could not identify browser tab");
-    if (params.creationRequestId) creationRequestIds.set(tab.id, params.creationRequestId);
-    await trackTab(id, tab, "agent");
-    return normalizeTab(tab);
+    try {
+        return normalizeTab(await trackCreatedTab(params, { ...tab, id: tab.id }));
+    } catch (error) {
+        // Close only the untouched blank tab this call created; a tab the user
+        // took over (navigated, typed into, or moved to their own group) stays open.
+        const live = await getTab(tab.id).catch(() => null);
+        const liveGroup = live && typeof live.groupId === "number" && live.groupId >= 0 ? live.groupId : null;
+        const untouched = live && (!live.url || live.url === "about:blank") && (!live.pendingUrl || live.pendingUrl === "about:blank") &&
+            !live.pinned && live.windowId === tab.windowId && !findTabOwner(tab.id) && (liveGroup === null || liveGroup === session.groupId);
+        if (live && !untouched) {
+            throw Object.assign(new Error(`Could not acquire newly created tab ${tab.id}; it was left open because it changed.`, { cause: error }), {
+                code: record(error).code ?? "TAB_CREATION_CLEANUP_SKIPPED", executionState: "unknown", uncertain: true, details: { tabId: tab.id, leftOpen: true },
+            });
+        }
+        try { if (live) await chrome.tabs.remove(tab.id); }
+        catch {
+            throw Object.assign(new Error(`Could not acquire or close newly created tab ${tab.id}.`, { cause: error }), {
+                code: record(error).code ?? "TAB_CREATION_CLEANUP_FAILED", executionState: "unknown", uncertain: true, details: { tabId: tab.id },
+            });
+        }
+        if (error instanceof Error) Object.assign(error, { executionState: "not_started", uncertain: false });
+        throw error;
+    }
+  }, params.deadlineAt);
+}
+async function withReclaimable(params: CommandParams, result: object) {
+    const offer = await beforeDeadline(() => tabClaims.reclaimable(params), params.deadlineAt ?? Date.now() + 20000,
+        { phase: "list reclaimable tabs", executionState: "not_started" }).catch(() => null);
+    return offer?.tabs.length ? { ...result, reclaimableTabs: offer.tabs } : result;
+}
+rpc.register("createTab", async params => {
+    if (!params.reuseUrl) {
+        return params.includeReclaimable ? withReclaimable(params, await createTab(params)) : createTab(params);
+    }
+    const lookup = { ...params, url: params.reuseUrl };
+    const { tabs } = await tabClaims.openAt(lookup).catch(() => ({ tabs: [] }));
+    const inUse = [];
+    for (const { status, id, title } of tabs) {
+        if (status === "in-use") inUse.push({ tabId: id, title });
+        else {
+            const picked = await tabClaims.reclaim({ ...lookup, tabId: id }).catch(() => null);
+            if (picked) return { ...picked, reusedTab: "settled" };
+        }
+    }
+    const tab = await createTab(params);
+    return inUse.length ? { ...tab, inUse } : tab;
 });
+rpc.register("reclaimTab", params => tabClaims.reclaim(params));
+rpc.register("getReclaimableTabs", params => tabClaims.reclaimable(params));
+rpc.register("getTabsAt", params => tabClaims.openAt(params));
 rpc.register("prepareTabClaim", params => tabClaims.prepare(params));
 rpc.register("claimUserTab", params => tabClaims.claim(params));
 rpc.register("declineTabClaim", params => tabClaims.decline(params));
@@ -167,6 +215,7 @@ rpc.register("getTabs", async (params) => {
     for (const tabId of [...session.tabIds]) {
         try {
             const tab = await getTab(tabId);
+            await verifyControlledTab(id, tabId, tab);
             if (isBrowserInternalUrl(tab.url))
                 continue;
             try {
@@ -180,9 +229,10 @@ rpc.register("getTabs", async (params) => {
                 origin: session.tabOrigins.get(tabId) ?? "agent",
             }));
         }
-        catch { /* The tab removal event owns cleanup. */ }
+        catch { /* Omit tabs that are unavailable or no longer controlled. */ }
     }
-    return { tabs, health: commandHealth.snapshot(session.tabIds) };
+    const result = { tabs: tabs.filter(tab => session.tabIds.has(tab.id)), health: commandHealth.snapshot(session.tabIds) };
+    return params.includeReclaimable ? withReclaimable(params, result) : result;
 });
 rpc.register("getSelectedTab", async (params) => {
     const id = requiredSessionId(params);
@@ -192,17 +242,19 @@ rpc.register("getSelectedTab", async (params) => {
     if (tabId === null || !Number.isInteger(tabId) || !session.tabIds.has(tabId))
         return null;
     try {
-        return normalizeTab(await getTab(tabId), { selected: true });
+        const tab = await getTab(tabId);
+        await verifyControlledTab(id, tabId, tab);
+        return normalizeTab(tab, { selected: true });
     }
     catch { return null; }
 });
 rpc.register("getTab", async (params) => {
     const tabId = tabIdFromParams(params);
-    ensureControlledTab(params, tabId);
     const tab = await getTab(tabId);
-    assertSessionUrl(sessionState(requiredSessionId(params)), tab.url ?? "about:blank");
+    const { session, sessionId } = await ensureControlledTab(params, tabId, true, tab);
+    assertSessionUrl(session, tab.url ?? "about:blank");
     if (params.patternContext === true) return {
-      id: tab.id, sessionId: requiredSessionId(params), controlled: true,
+      id: tab.id, sessionId, controlled: true,
       url: tab.url, incognito: tab.incognito, pendingUrl: tab.pendingUrl ?? null,
     };
     return normalizeTab(tab);
@@ -228,40 +280,43 @@ rpc.register("getUserHistory", async (params) => {
 });
 rpc.register("closeTab", async (params) => {
     const tabId = tabIdFromParams(params);
-    const { sessionId } = ensureControlledTab(params, tabId);
+    const { sessionId } = await ensureControlledTab(params, tabId, false);
     const finish = reserveCleanup(tabId);
     try {
         await detachTab(tabId);
+        if (!IS_FIREFOX) await verifyReservedTab(sessionId, tabId);
         await chrome.tabs.remove(tabId);
         await untrackTab(sessionId, tabId);
     } finally { finish(); }
     return {};
 });
-rpc.register("releaseTab", async (params) => {
+rpc.register("releaseTab", params => withSessionGrouping(requiredSessionId(params), async (): Promise<ReleaseTabResult> => {
     const tabId = tabIdFromParams(params);
-    const { sessionId, session } = ensureControlledTab(params, tabId);
+    const { sessionId, session } = await ensureControlledTab(params, tabId, false);
     const origin = session.tabOrigins.get(tabId) ?? "agent";
     const finish = reserveCleanup(tabId);
     try {
         await detachTab(tabId);
         await hideCursor(tabId).catch(() => { });
-        await ungroupTab(sessionId, tabId);
+        const groupRestored = await ungroupTab(sessionId, tabId);
         await untrackTab(sessionId, tabId);
+        if (groupRestored === false) return { released: true, tabId, origin, groupRestored: false, partial: true };
     } finally { finish(); }
     return { released: true, tabId, origin };
-});
+}, params.deadlineAt));
 rpc.register("reloadTab", async (params) => {
     const tabId = tabIdFromParams(params);
     return commandHealth.run(tabId, async () => {
-        ensureControlledTab(params, tabId);
+        await ensureControlledTab(params, tabId);
         await chrome.tabs.reload(tabId, { bypassCache: Boolean(params.bypassCache) });
         return {};
     }, params.deadlineAt, "reloadTab");
 });
-rpc.register("finalizeTabs", async (params) => {
+rpc.register("finalizeTabs", params => withSessionGrouping(requiredSessionId(params), async () => {
     const id = requiredSessionId(params);
     const session = sessionState(id);
     updateTurn(session, params);
+    const profileId = IS_FIREFOX ? null : (await profileMetadata()).profileId;
     const keep = new Map((params.keep ?? []).map((item) => {
         const normalized = normalizeKeepItem(item);
         if (!session.tabIds.has(normalized.tabId))
@@ -269,13 +324,30 @@ rpc.register("finalizeTabs", async (params) => {
         return [normalized.tabId, normalized.status];
     }));
     tabClaims.invalidateSession(id);
+    const epochs = new Map(IS_FIREFOX ? [] : [...session.tabIds].map(tabId => [tabId, tabChangeEpoch(tabId)]));
     const result = await finalizeOwnedTabs(session, keep, { blocked: tabId => params.blockedTabs?.find(tab => tab.tabId === tabId)?.reason, dialog: tabId => commandHealth.dialog(tabId), reserve: reserveCleanup, detach: detachTab, hide: hideCursor,
-      deliver: async tabIds => IS_FIREFOX ? undefined : groupReviewTabs(session, tabIds, chrome), untrack: tabId => untrackTab(id, tabId) });
-    if (!session.tabIds.size) sessions.delete(id);
-    await persistSessions().catch(() => {});
+      check: IS_FIREFOX ? undefined : tabId => verifyControlledTab(id, tabId),
+      checkReserved: IS_FIREFOX ? undefined : tabId => verifyReservedTab(id, tabId),
+      deliver: async tabIds => IS_FIREFOX ? undefined : groupReviewTabs(session, tabIds, chrome, tabId => verifyReservedTab(id, tabId)),
+      untrack: async tabId => {
+        if (profileId && epochs.has(tabId)) await recordReview(id, session, tabId, profileId, epochs.get(tabId)!);
+        await untrackTab(id, tabId);
+      } });
+    if (!IS_FIREFOX) {
+        for (const tab of result.tabs) {
+            if (!session.tabIds.has(tab.tabId)) continue;
+            try { await verifyControlledTab(id, tab.tabId); }
+            catch (error) {
+                if (record(error).code !== "TAB_OWNERSHIP_REVOKED") continue;
+                Object.assign(tab, { status: "revoked", reason: "The tab left the session's green group during finalization." });
+                result.partial = true;
+            }
+        }
+    }
+    if (!session.tabIds.size && sessions.get(id) === session) sessions.delete(id);
     if (!result.partial && result.tabs.some(tab => tab.status === "released")) void recordStoreReviewSession();
     return result;
-});
+}, params.deadlineAt));
 rpc.register("runtime.reconcileSessions", async (params) => {
     const sessionIds = params.sessionIds ?? [];
     const inactiveBefore = params.inactiveBefore;
@@ -284,47 +356,61 @@ rpc.register("runtime.reconcileSessions", async (params) => {
     if (!Number.isFinite(inactiveBefore) || sessionIds.some(id => !id || id.length > 240)) throw new Error("Invalid abandoned-session reconciliation request");
     const result = await reconcileAbandonedSessions(sessions, sessionIds, Number(inactiveBefore), {
       idle: () => commandHealth.idle() && uploadConsent.idle(), dialog: tabId => commandHealth.dialog(tabId), reserve: reserveCleanup,
-      detach: detachTab, hide: hideCursor, ungroup: ungroupTab, untrack: untrackTab,
+      detach: detachTab, hide: hideCursor, ungroup: (id, tabId) => withSessionGrouping(id, () => ungroupTab(id, tabId), params.deadlineAt), untrack: untrackTab,
     });
     await persistSessions().catch(() => {});
     return result;
 });
 rpc.register("turnEnded", async (params) => {
     const id = requiredSessionId(params);
-    const session = sessionState(id);
+    const session: ExtensionSession = sessionState(id);
+    const cleanupReasons = new Map<number, string[]>();
     for (const tabId of [...session.tabIds]) {
         if (!session.tabIds.has(tabId)) continue;
-        let finish: (() => void) | undefined;
+        const reasons: string[] = [];
+        cleanupReasons.set(tabId, reasons);
+        let finish: () => void;
         try {
             finish = reserveCleanup(tabId);
-            await detachTab(tabId).catch(() => {});
-            await beforeDeadline(() => hideCursor(tabId), Date.now() + 500, { tabId, phase: "cursor cleanup" }).catch(() => {});
-        } catch { /* Leave busy tabs and native dialogs attached. */ }
-        finally { finish?.(); }
+        } catch (error) {
+            reasons.push(String(record(error).code ?? "TAB_CLEANUP_UNAVAILABLE"));
+            continue;
+        }
+        try {
+            await Promise.resolve().then(() => detachTab(tabId)).catch(() => { reasons.push("DETACH_FAILED"); });
+            await beforeDeadline(() => hideCursor(tabId), Date.now() + 500, { tabId, phase: "cursor cleanup" })
+                .catch(() => { reasons.push("CURSOR_CLEANUP_FAILED"); });
+        } finally { finish(); }
     }
     session.currentTurnId = null;
-    await persistSessions().catch(() => { });
-    return {};
+    const saved = await persistSessions().then(() => true, () => false);
+    const tabs = [...session.tabIds].map(tabId => {
+        const debuggerAttached = attachedTabs.has(tabId);
+        const reasons = cleanupReasons.get(tabId) ?? [];
+        if (debuggerAttached) reasons.push("DEBUGGER_STILL_ATTACHED");
+        return { tabId, debuggerAttached, reasons };
+    });
+    if (!saved) return { tabs, partial: true, reason: "STATE_NOT_SAVED" };
+    return { tabs, ...(tabs.some(tab => tab.reasons.length) ? { partial: true } : {}) };
 });
-rpc.register("nameSession", async (params) => {
+rpc.register("nameSession", params => withSessionGrouping(requiredSessionId(params), async () => {
     const session = sessionState(requiredSessionId(params));
     updateTurn(session, params);
     if (typeof params.name !== "string" || !params.name.trim() || params.name.length > 120)
         throw new Error("Session name must contain 1 to 120 characters.");
     session.name = params.name.trim();
-    const groupIds = new Set<number>([...(session.tabGroups?.values() ?? [])].filter(group => group.origin === "session").map(group => group.id));
-    if (session.groupId !== null && Number.isInteger(session.groupId)) groupIds.add(session.groupId);
     if (!IS_FIREFOX && chrome.tabGroups) {
-        for (const groupId of groupIds) {
-            const members = await chrome.tabs.query({ groupId });
-            if (members.some(tab => tab.id !== undefined && session.tabIds.has(tab.id))) {
-                await chrome.tabGroups.update(groupId, { title: session.name ?? "OpenCode", color: SESSION_GROUP_COLOR });
-            }
+        const renamed = new Set<number>();
+        for (const tabId of session.tabIds) {
+            const groupId = session.tabGroups?.get(tabId)?.id;
+            if (groupId === undefined || renamed.has(groupId) || !await readGreenSessionTab(chrome, session, tabId)) continue;
+            await chrome.tabGroups.update(groupId, { title: session.name });
+            renamed.add(groupId);
         }
     }
-    await persistSessions().catch(() => { });
-    return {};
-});
+    const saved = await persistSessions().then(() => true, () => false);
+    return saved ? {} : { partial: true, reason: "STATE_NOT_SAVED" };
+}, params.deadlineAt));
 registerDownloadHandlers({ rpc, downloads: downloadEvents, requiredSessionId, capabilities: IS_FIREFOX ? async () => z.object({ started: z.boolean(), completed: z.boolean() }).parse(await rpc.request("firefox.downloadCapabilities", {})) : null });
 rpc.register("executeUnhandledCommand", async (params) => ({ handled: false, command: params.command ?? null }));
 rpc.register("firefox.event", async ({ tabId, method, params }) => {

@@ -15,7 +15,7 @@ export type BrowserEvent = z.infer<typeof eventSchema>;
 export type BrowserEvents = z.infer<typeof eventResponseSchema>;
 export const browserTabSchema = z.looseObject({ id: z.number().int().positive(), tabId: z.number().int().positive().optional(), url: z.string().optional(), title: z.string().nullable().optional() });
 export const extensionResultSchemas = {
-  getTab: browserTabSchema, createTab: browserTabSchema, claimUserTab: browserTabSchema, getSelectedTab: browserTabSchema.nullable(),
+  getTab: browserTabSchema, createTab: browserTabSchema, claimUserTab: browserTabSchema, reclaimTab: browserTabSchema, getSelectedTab: browserTabSchema.nullable(),
   getTabs: z.looseObject({ tabs: z.array(browserTabSchema) }), getUserTabs: z.looseObject({ tabs: z.array(browserTabSchema) }),
   getEvents: eventResponseSchema, getCdpEvents: eventResponseSchema,
   "trace.collect": z.looseObject({ complete: z.boolean(), chunks: z.array(z.string()), eventCount: z.number(), chunkCount: z.number(), overflowed: z.boolean().optional() }), uploadPolicy: z.looseObject({ version: z.number() }),

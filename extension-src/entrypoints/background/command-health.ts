@@ -36,20 +36,24 @@ export class CommandHealth {
     return [...tabIds].map(tabId => ({ tabId, actionable: this.dialogs.has(tabId) || this.failures.has(tabId) || this.lifecycle.has(tabId) || this.quarantined.has(tabId) ? false : this.pending.has(tabId) || !this.successes.has(tabId) ? null : true, lastSuccessfulCommandAt: this.successes.get(tabId) ?? null,
       pending: this.pending.get(tabId) ?? null, dialog: this.dialogs.get(tabId) ?? null, error: this.failures.get(tabId) ?? null }));
   }
-  async run<T>(tabId: number, operation: () => Promise<T>, deadlineAt = Date.now() + 10000, method = "browser command"): Promise<T> {
+  async run<T>(tabId: number, operation: () => Promise<T>, deadlineAt = Date.now() + 10000, method = "browser command", cleanupGraceMs = 0): Promise<T> {
     const previous = this.queues.get(tabId) ?? Promise.resolve();
     let release: () => void = () => {};
     const gate = new Promise<void>(resolve => { release = resolve; });
     const stored = previous.catch(() => {}).then(() => gate);
     this.queues.set(tabId, stored);
+    // An expired waiter releases its gate, but its tail still includes the predecessor.
+    void stored.then(() => { if (this.queues.get(tabId) === stored) this.queues.delete(tabId); });
+    let dequeued = false;
     try {
       await beforeDeadline(() => previous.catch(() => {}), deadlineAt, { tabId, method, phase: "queue", executionState: "not_started" });
+      dequeued = true;
       if (this.lifecycle.get(tabId)?.size || this.quarantined.has(tabId)) throw Object.assign(new Error("Previous browser command is still completing. Inspect tab health before retrying."), { code: "TAB_UNHEALTHY", uncertain: false, executionState: "not_started", details: { tabId, method, phase: "queue" } });
       const pending = { method, phase: "command", startedAt: new Date().toISOString() };
       this.pending.set(tabId, pending);
       const task = Promise.resolve().then(operation);
       try {
-        const result = await beforeDeadline(() => task, deadlineAt, { tabId, method, phase: "command", dialogType: this.dialog(tabId)?.type });
+        const result = await beforeDeadline(() => task, deadlineAt + cleanupGraceMs, { tabId, method, phase: "command", dialogType: this.dialog(tabId)?.type });
         this.failures.delete(tabId);
         this.successes.set(tabId, new Date().toISOString());
         return result;
@@ -64,6 +68,9 @@ export class CommandHealth {
         this.failures.set(tabId, error instanceof Error ? error.message : String(error));
         throw error;
       } finally { if (this.pending.get(tabId) === pending) this.pending.delete(tabId); }
-    } finally { release(); if (this.queues.get(tabId) === stored) this.queues.delete(tabId); }
+    } finally {
+      release();
+      if (dequeued) await stored;
+    }
   }
 }

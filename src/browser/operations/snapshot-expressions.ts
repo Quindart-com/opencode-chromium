@@ -1,24 +1,8 @@
-import { normalizeObservationClip,observationElementsSource,observationScopeSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
+import { observationElementsSource,observationScopeSource,observationSelectorSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
 export function domSnapshotExpression() {
   return `(() => {
     ${pageStateSource()}
-    const selectorFor = (element) => {
-      if (element.id) return '#' + CSS.escape(element.id);
-      const parts = [];
-      for (let node = element; node && node.nodeType === Node.ELEMENT_NODE && node !== document.documentElement; node = node.parentElement) {
-        let part = node.localName;
-        if (!part) break;
-        if (node.classList.length) part += '.' + [...node.classList].slice(0, 3).map((name) => CSS.escape(name)).join('.');
-        const parent = node.parentElement;
-        if (parent) {
-          const siblings = [...parent.children].filter((sibling) => sibling.localName === node.localName);
-          if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
-        }
-        parts.unshift(part);
-        if (parts.length >= 5) break;
-      }
-      return parts.join(' > ');
-    };
+    ${observationSelectorSource(5, 3, false)}
     const visible = (element) => {
       const style = getComputedStyle(element);
       const rect = element.getBoundingClientRect();
@@ -59,20 +43,12 @@ export interface PageSearchOptions {
 }
 export function pageSearchUnitsExpression(options: PageSearchOptions = {}) {
   const maxUnits = options.maxUnits !== undefined && Number.isInteger(options.maxUnits) && options.maxUnits > 0 ? Math.min(options.maxUnits, 1500) : 700;
-  const scope = options.scope !== undefined && ["auto", "page", "viewport", "focused"].includes(options.scope) ? options.scope : "auto";
-  const rootSelector = typeof options.selector === "string" && options.selector.length > 0 ? options.selector : null;
-  const containerNodeId = typeof options.containerNodeId === "string" && options.containerNodeId.length > 0 ? options.containerNodeId : null;
-  const clip = normalizeObservationClip(options.clip);
   return `(() => {
     ${pageStateSource()}
     const maxUnits = ${JSON.stringify(maxUnits)};
-    const requestedScope = ${JSON.stringify(scope)};
-    const requestedSelector = ${JSON.stringify(rootSelector)};
-    const requestedNodeId = ${JSON.stringify(containerNodeId)};
-    const requestedClip = ${JSON.stringify(clip)};
     ${observationElementsSource({ compactLimit: 500, textLimit: 500, minRectSize: 0, selectorDepth: 4 })}
     ${searchElementKindSource()}
-    ${observationScopeSource()}
+    ${observationScopeSource({ ...options, nodeId: options.containerNodeId })}
     const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')]
       .filter(visible)
       .map((element) => ({ element, level: Number(element.localName.slice(1)), text: textOf(element, 120) }))
@@ -133,7 +109,7 @@ return first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING 
       if (Boolean(element.disabled) || element.getAttribute('aria-disabled') === 'true') unit.disabled = true;
       return unit;
     });
-    const scopeBox = scopeInfo.root && scopeInfo.root !== document ? boxFor(scopeInfo.root) : { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const scopeBox = observedScopeBox(scopeInfo);
     let stateHash = 2166136261;
     for (const character of (document.body?.innerText ?? '').slice(0, 32000)) stateHash = Math.imul(stateHash ^ character.charCodeAt(0), 16777619);
     return {
@@ -141,14 +117,7 @@ return first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING 
       url: location.href,
       title: document.title,
       decisionState: JSON.stringify([performance.timeOrigin, location.href, innerWidth, innerHeight, scrollX, scrollY, stateHash]),
-      scope: {
-        requested: requestedScope,
-        mode: scopeInfo.mode,
-        ...(requestedSelector ? { selector: requestedSelector } : {}),
-        ...(scopeInfo.root && scopeInfo.root !== document ? { node_id: idFor(scopeInfo.root) } : {}),
-        boundingBox: scopeBox,
-        ...(requestedClip ? { clip: requestedClip } : {}),
-      },
+      scope: observedScope(scopeInfo, scopeBox),
       totalCandidates: candidates.length,
       truncated: candidates.length > units.length,
       units,

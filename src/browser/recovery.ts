@@ -34,9 +34,11 @@ export function sessionTabs(value: unknown): Record<string, unknown>[] | null {
   const tabs = record(value).tabs;
   return Array.isArray(tabs) && tabs.every(tab => Number.isSafeInteger(record(tab).id)) ? tabs.map(record) : null;
 }
-export function reconciledTab(before: Record<string, unknown>[], after: Record<string, unknown>[], creationRequestId: string) {
+export function reconciledTab(before: Record<string, unknown>[], after: Record<string, unknown>[], creationRequestId: string, reuseUrl?: string) {
   const ids = new Set(before.map(tab => tab.id));
   const added = after.filter(tab => !ids.has(tab.id));
-  const matching = added.filter(tab => tab.creationRequestId === creationRequestId && tab.origin === "agent" && tab.url === "about:blank");
+  const matching = added.filter(tab => tab.creationRequestId === creationRequestId && (
+    (tab.origin === "agent" && tab.url === "about:blank") ||
+    (reuseUrl && tab.origin === "user" && typeof tab.url === "string" && URL.parse(tab.url)?.href === reuseUrl)));
   return matching.length === 1 ? matching[0] : null;
 }

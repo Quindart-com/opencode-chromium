@@ -2,7 +2,7 @@ import type { Browser } from "wxt/browser";
 import { browser as chrome } from "wxt/browser";
 import { z } from "zod/mini";
 import type { CdpMethod,CdpParams,CdpResult } from "../../../src/shared/cdp.ts";
-import { beforeDeadline } from "../../../src/shared/deadline.ts";
+import { beforeDeadline, deadlineError } from "../../../src/shared/deadline.ts";
 import { partialDispatchError } from "../../../src/shared/execution-state.ts";
 import { record } from "../../../src/shared/values.ts";
 import type { VersionStatus } from "../../version-status.ts";
@@ -14,20 +14,22 @@ import { createDebuggerAttacher,installChromiumEvents } from "./debugger-attach.
 import { createDownloadEvents } from "./download-events.ts";
 import { createFirefoxAttacher } from "./firefox-bridge.ts";
 import { FirefoxFrameRouting } from "./firefox-frame-routing.ts";
-import { resolveTabActivation } from "./focus-policy.ts";
-import { FrameRouting } from "./frame-routing.ts";
+import { focusTab,resolveTabActivation } from "./focus-policy.ts";
+import { FrameRouting, type CdpDispatch } from "./frame-routing.ts";
 import { createInlineResponseRecorder } from "./inline-response-recorder.ts";
 import { NativeRpc } from "./native-rpc.ts";
 import { assertSessionUrl,installNavigationPolicy,updateSessionPolicy } from "./navigation-policy.ts";
 import { openInstallGuide } from "./onboarding.ts";
-import { createCdpRuntime } from "./runtime-cdp.ts";
+import { uploadInfoSchema } from "./popup-schema.ts";
+import { createCdpRuntime,dispatchCdpCommand } from "./runtime-cdp.ts";
 import { createCursorRuntime } from "./runtime-cursor.ts";
 import { registerRuntimeMethods } from "./runtime-methods.ts";
 import { createPopupRuntime } from "./runtime-popup.ts";
 import { createProfileRuntime } from "./runtime-profile.ts";
-import { assignSessionGroup,releaseSessionGroup } from "./tab-groups.ts";
-import { createSessionStorage } from "./session-storage.ts";
-import { browserGroupId,createTabClaims } from "./tab-claims.ts";
+import { createTabLifecycle } from "./tab-lifecycle.ts";
+import { createSessionStorage,type FinalizedTab } from "./session-storage.ts";
+import { createTabClaims } from "./tab-claims.ts";
+import { matchesSessionGroup } from "./tab-groups.ts";
 import { assertTabAccess,isBrowserInternalUrl,ownershipError,TabOwnershipTransitions } from "./tab-ownership.ts";
 import type { ExtensionSession,TabOwner,TraceBuffer } from "./types.ts";
 import { createUploadConsent } from "./upload-consent.ts";
@@ -45,7 +47,6 @@ type HostStatus = VersionStatus & {
     reconnectAttempt: number;
     nextRetryMs: number | null;
 };
-const uploadInfoSchema = z.object({ token: z.string(), files: z.array(z.object({ name: z.string(), size: z.number(), preview: z.optional(z.string()), path: z.string() })) });
 const HOST_NAME = import.meta.env.WXT_SITE_REGISTRY_DEV === "1"
   ? "com.opencode.browser.site_registry_dev" : "com.opencode.browser.plugin";
 const IS_FIREFOX = import.meta.env.BROWSER === "firefox";
@@ -69,7 +70,8 @@ const sessions = new Map<string, ExtensionSession>();
 const attachedTabs = new Map<number, string>();
 const commandHealth = new CommandHealth();
 const tabTransitions = new TabOwnershipTransitions();
-const creationRequestIds = new Map<number, string>();
+const finalizedTabs = new Map<number, FinalizedTab>();
+const movingTabs = new Set<number>();
 const firefoxFrameRouting = new FirefoxFrameRouting((tabId, method, params, timeoutMs) => sendCdpCommand(tabId, method, params, timeoutMs));
 const frameRouting = new FrameRouting((tabId, method, params, timeoutMs, sessionId) => sendCdpCommand(tabId, method, params, timeoutMs, sessionId));
 const cdpEventsByTabId = new Map<number, CdpEvent[]>();
@@ -170,18 +172,35 @@ function findTabOwner(tabId: number): TabOwner | null {
     }
     return null;
 }
-function verifyControlledTab(sessionId: string, tabId: number) {
+function assertRecordedTabOwner(sessionId: string, tabId: number) {
     tabTransitions.assertIdle(tabId);
+    if (movingTabs.has(tabId)) throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab is moving between browser windows.");
     return assertTabAccess({ owner: findTabOwner(tabId), sessionId, tabId })!;
 }
-function ensureControlledTab(params: CommandParams, tabId: number): TabOwner {
+async function verifyControlledTab(sessionId: string, tabId: number, tab?: Browser.tabs.Tab) {
+    const owner = assertRecordedTabOwner(sessionId, tabId);
+    if (IS_FIREFOX) return { ...owner, tab };
+    const group = owner.session.tabGroups?.get(tabId);
+    const changeEpoch = tabPlacementEpoch(tabId);
+    const green = group && await groupHasColor(group.id, "green");
+    const live = await getTab(tabId);
+    const matches = matchesSessionGroup(group, live);
+    const current = assertRecordedTabOwner(sessionId, tabId);
+    if (tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session || current.session.tabGroups?.get(tabId) !== group)
+        throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
+    if (!green || !matches) {
+        await revokeIfUngrouped(tabId, live, matches ? group?.id : undefined);
+        throw ownershipError("TAB_OWNERSHIP_REVOKED", "The tab left its session's green group. Request approval to claim it again.");
+    }
+    return { ...current, tab: live };
+}
+async function ensureControlledTab(params: CommandParams, tabId: number, persistActivity = true, tab?: Browser.tabs.Tab, authorization: "live" | "dispatch" = "live") {
     const sessionId = requiredSessionId(params);
-    verifyControlledTab(sessionId, tabId);
-    const session = sessionState(sessionId);
-    updateTurn(session, params);
-    session.activeTabId = tabId;
-    void persistSessions().catch(() => { });
-    return { sessionId, session, origin: session.tabOrigins.get(tabId) ?? "agent" };
+    const owner = authorization === "dispatch" ? assertRecordedTabOwner(sessionId, tabId) : await verifyControlledTab(sessionId, tabId, tab);
+    updateTurn(owner.session, params);
+    owner.session.activeTabId = tabId;
+    if (persistActivity) void persistSessions().catch(() => {});
+    return owner;
 }
 function tabIdFromParams(params: CommandParams): number {
     const tabId = params.tabId ?? params.tab_id ?? params.target?.tabId;
@@ -215,7 +234,7 @@ function normalizeKeepItem(item: KeepItem): {
 function normalizeTab<T extends object>(tab: Browser.tabs.Tab, extra: T = {} as T) {
     const owner = tab.id !== undefined && Number.isInteger(tab.id) ? findTabOwner(tab.id) : null;
     return {
-        ...(tab.id !== undefined && creationRequestIds.has(tab.id) ? { creationRequestId: creationRequestIds.get(tab.id) } : {}),
+        ...(tab.id !== undefined && owner?.session.creationRequestIds?.has(tab.id) ? { creationRequestId: owner.session.creationRequestIds.get(tab.id) } : {}),
         id: tab.id,
         title: tab.title ?? null,
         url: tab.url ?? null,
@@ -275,7 +294,12 @@ function storageGet(key: string): Promise<Record<string, unknown>> {
 function storageSet(value: Record<string, unknown>) {
     return chrome.storage.local.set(value);
 }
-const sessionStorage = createSessionStorage({ sessions, get: storageGet, set: storageSet, getTab, sessionState });
+const groupHasColor = async (id: number, color: "green" | "blue") => (await chrome.tabGroups?.get(id).catch(() => null))?.color === color;
+const sessionStorage = createSessionStorage({ sessions, get: storageGet, set: storageSet, getTab, sessionState,
+    groupIsGreen: IS_FIREFOX ? undefined : async (id, windowId) => {
+        const group = await chrome.tabGroups?.get(id).catch(() => null);
+        return group?.id === id && group.color === "green" && group.windowId === windowId;
+    } });
 const persistSessions = () => ready ? sessionStorage.persistSessions() : Promise.resolve();
 async function getTab(tabId: number) {
     return chrome.tabs.get(tabId);
@@ -283,71 +307,31 @@ async function getTab(tabId: number) {
 async function queryTabs(queryInfo: Browser.tabs.QueryInfo) {
     return chrome.tabs.query(queryInfo);
 }
-async function focusTab(tabId: number, options: {
-    active?: boolean;
-    foreground?: boolean;
-} = {}) {
-    const tab = await getTab(tabId);
-    if (options.active === true) {
-        await chrome.tabs.update(tabId, { active: true }).catch(() => { });
-    }
-    if (options.foreground && Number.isInteger(tab.windowId)) {
-        await chrome.windows.update(tab.windowId, { focused: true }).catch(() => { });
-    }
-    return getTab(tabId);
-}
 async function focusedNormalWindowId() {
     const windows = await chrome.windows.getAll({ windowTypes: ["normal"] }).catch(() => []);
     return (windows.find((window) => window.focused) ?? windows[0])?.id ?? null;
 }
-async function ungroupTab(id: string, tabId: number) {
-    const session = sessions.get(id);
-    if (!IS_FIREFOX && session) await releaseSessionGroup(chrome, session, tabId);
-}
-async function trackTab(sessionId: string, tab: Browser.tabs.Tab & { id: number }, origin: string) {
-    const tabId = tab.id;
-    const existing = findTabOwner(tabId);
-    assertTabAccess({ owner: existing, sessionId, tabId, allowUnowned: true });
-    const session = sessionState(sessionId);
-    session.tabIds.add(tabId);
-    session.tabOrigins.set(tabId, existing?.origin ?? origin);
-    session.activeTabId = tabId;
-    const groupId = browserGroupId(tab);
-    if (groupId !== null) (session.tabGroups ??= new Map()).set(tabId, { id: groupId, windowId: tab.windowId, origin: "existing" });
-    if (origin === "user") {
-        try { await persistSessions(); }
-        catch {
-            await untrackTab(sessionId, tabId);
-            throw ownershipError("TAB_CLAIM_STORAGE_UNAVAILABLE", "The browser could not save this tab's ownership. Request approval again after it reconnects.");
-        }
-    }
-    if (groupId === null && !IS_FIREFOX) await assignSessionGroup(chrome, session, tab, SESSION_GROUP_COLOR).catch(() => { });
-    await persistSessions().catch(() => { });
-}
-async function untrackTab(sessionId: string, tabId: number) {
-    const session = sessions.get(sessionId);
-    if (!session?.tabIds.has(tabId))
-        return;
-    creationRequestIds.delete(tabId);
-    session.tabIds.delete(tabId);
-    session.tabOrigins.delete(tabId);
-    session.tabGroups?.delete(tabId);
-    if (session.activeTabId === tabId)
-        session.activeTabId = [...session.tabIds].at(-1) ?? null;
-    if (!session.tabIds.size)
-        sessions.delete(sessionId);
+function clearTabState(tabId: number) {
     cdpEventsByTabId.delete(tabId);
     traceBuffers.delete(tabId);
     cursorStateByTabId.delete(tabId);
     cursorInjectedTabs.delete(tabId);
-    await persistSessions().catch(() => { });
+    for (const [key, waiter] of cursorArrivalWaiters) {
+        if (key.startsWith(`${tabId}:`)) { waiter(); cursorArrivalWaiters.delete(key); }
+    }
 }
+const { trackTab, trackCreatedTab, untrackTab, ungroupTab, revokeIfUngrouped, verifyReservedTab, tabAttached, invalidateReview, recordReview, withSessionGrouping, noteTabChange, tabChangeEpoch, tabPlacementEpoch, watchGroupColours } = createTabLifecycle({
+    chrome, IS_FIREFOX, SESSION_GROUP_COLOR, sessions, sessionState, finalizedTabs, sessionStorage, getTab, findTabOwner,
+    requiredSessionId, updateTurn, persistSessions, clearTabState, hideCursor: id => hideCursor(id), detachTab, commandHealth, tabTransitions, movingTabs, queryTabs,
+});
 const tabClaims = createTabClaims({
     getTab, queryTabs: () => queryTabs({}), findTabOwner, profileId: async () => (await profileMetadata()).profileId,
     sessionId: requiredSessionId, tabId: tabIdFromParams, normalizeTab, transitions: tabTransitions,
     policy: params => params.url_policy ?? sessions.get(params.session_id ?? params.sessionId ?? "")?.urlPolicy ?? {},
     idle: tabId => commandHealth.idle(tabId),
-    track: (params, tab) => { const id = requiredSessionId(params); updateTurn(sessionState(id), params); return trackTab(id, tab, "user"); },
+    hasOtherOwnedTabs: id => [...sessions].some(([owner, session]) => owner !== id && session.tabIds.size > 0),
+    finalizedTabs, isReviewGroup: id => groupHasColor(id, "blue"), checkOwnership: revokeIfUngrouped,
+    track: trackTab,
 });
 function reserveCleanup(tabId: number) {
     if (!commandHealth.idle(tabId)) throw ownershipError("TAB_OWNERSHIP_BUSY", "Browser work on this tab is still pending.");
@@ -356,8 +340,8 @@ function reserveCleanup(tabId: number) {
 }
 const { cursorWaiterKey, publishCursorState, framePoint, moveMouse, hideCursor: hideTabCursor } = createCursorRuntime({ chrome, cursorInjectedTabs, cursorArrivalWaiters, cursorStatesForTab, tabIdFromParams, ensureControlledTab, IS_FIREFOX, firefoxFrameRouting, frameRouting, assertSessionUrl, cursorStateByTabId, finiteNumber });
 const hideCursor = (tabId: number) => { const task = hideTabCursor(tabId); commandHealth.track(tabId, task); return task; };
-const withTabLock = <T>(tabId: number, operation: () => Promise<T>, deadlineAt?: number, method?: string) => commandHealth.run(tabId, operation, deadlineAt, method);
-const attachChromiumTab = createDebuggerAttacher({ withTabLock, attachedTabs, isBrowserInternalUrl, getTab, chromeCall, chrome, DEBUGGER_VERSION, errorMessage, sendCdpCommand, DEFAULT_CDP_TIMEOUT_MS, onAttached: (tabId, deadlineAt) => frameRouting.enable(tabId, undefined, deadlineAt).catch(() => {}), generation: tabId => commandHealth.generation(tabId), trackPending: (tabId, task) => commandHealth.track(tabId, task), keepAttached: tabId => Boolean(commandHealth.dialog(tabId)) });
+const withTabLock = <T>(tabId: number, operation: () => Promise<T>, deadlineAt?: number, method?: string, cleanupGraceMs?: number) => commandHealth.run(tabId, operation, deadlineAt, method, cleanupGraceMs);
+const attachChromiumTab = createDebuggerAttacher({ verifyControlledTab, withTabLock, attachedTabs, isBrowserInternalUrl, getTab, chromeCall, chrome, DEBUGGER_VERSION, errorMessage, sendCdpCommand, DEFAULT_CDP_TIMEOUT_MS, onAttached: (tabId, deadlineAt) => frameRouting.enable(tabId, undefined, deadlineAt).catch(() => {}), generation: tabId => commandHealth.generation(tabId), trackPending: (tabId, task) => commandHealth.track(tabId, task), keepAttached: tabId => Boolean(commandHealth.dialog(tabId)) });
 const attachTab = IS_FIREFOX ? createFirefoxAttacher({ withTabLock, getTab, isBrowserInternalUrl, attachedTabs, chromeCall, chrome, rpc, generation: tabId => commandHealth.generation(tabId), trackPending: (tabId, task) => commandHealth.track(tabId, task) }) : attachChromiumTab;
 async function detachTab(tabId: number) {
     commandHealth.invalidate(tabId);
@@ -383,55 +367,87 @@ async function detachTab(tabId: number) {
     return beforeDeadline(() => task, Date.now() + 2500, { tabId, phase: "detach", method: "detach" });
 }
 const { executeCdp, executeInputGesture } = createCdpRuntime({ DEFAULT_CDP_TIMEOUT_MS, IS_FIREFOX, rpc, errorMessage, attachedTabs, chrome, record, beforeDeadline, commandHealth, queryTabs, tabIdFromParams, ensureControlledTab, verifyControlledTab, assertSessionUrl, getTab, firefoxFrameRouting, frameRouting, withTabLock, guardedCdp, uploadConsent, uploadTargetUrl, sendCdpCommand, cursorIdFromParams, finiteNumber, gestureAction, moveMouse, publishCursorState, partialDispatchError, attachTab, cursorStateByTabId, framePoint, cursorStatesForTab });
-function sendCdpCommand<K extends CdpMethod>(tabId: number, method: K, commandParams: CdpParams<K>, timeoutMs?: number, sessionId?: string): Promise<CdpResult<K>>;
-function sendCdpCommand(tabId: number, method: string, commandParams: object, timeoutMs?: number, sessionId?: string): Promise<unknown>;
-async function sendCdpCommand(tabId: number, method: string, commandParams: object, timeoutMs = DEFAULT_CDP_TIMEOUT_MS, sessionId?: string): Promise<unknown> {
-    if (IS_FIREFOX)
-        return rpc.request("firefox.command", { tabId, method, commandParams, timeoutMs }, { timeoutMs: timeoutMs + 5000 }).catch(error => {
-            if (/bridge required|connection closed|remote connection/i.test(errorMessage(error)))
-                attachedTabs.delete(tabId);
+function sendCdpCommand<K extends CdpMethod>(tabId: number, method: K, commandParams: CdpParams<K>, timing?: number | CdpDispatch, sessionId?: string): Promise<CdpResult<K>>;
+function sendCdpCommand(tabId: number, method: string, commandParams: object, timing?: number | CdpDispatch, sessionId?: string): Promise<unknown>;
+async function sendCdpCommand(tabId: number, method: string, commandParams: object, timing: number | CdpDispatch = DEFAULT_CDP_TIMEOUT_MS, sessionId?: string): Promise<unknown> {
+    const options = typeof timing === "number" ? { deadlineAt: Date.now() + timing } : timing;
+    const { deadlineAt } = options;
+    const preflight = { tabId, method, phase: "authorization", executionState: "not_started" } as const;
+    const ownerId = attachedTabs.get(tabId);
+    if (!ownerId || options.ownerId && options.ownerId !== ownerId) throw ownershipError("DEBUGGER_DETACHED", "Debugger unattached for this session");
+    const epoch = commandHealth.generation(tabId);
+    const expectedGroup = assertRecordedTabOwner(ownerId, tabId).session.tabGroups?.get(tabId);
+    const changeEpoch = tabPlacementEpoch(tabId);
+    const owner = await beforeDeadline(() => verifyControlledTab(ownerId, tabId), deadlineAt, preflight);
+    if (deadlineAt <= Date.now()) throw deadlineError(preflight);
+    const current = assertRecordedTabOwner(ownerId, tabId);
+    if (attachedTabs.get(tabId) !== ownerId || commandHealth.generation(tabId) !== epoch || tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session ||
+        current.session.tabGroups?.get(tabId) !== expectedGroup)
+        throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
+    return dispatchCdpCommand(chrome, commandHealth, tabId, method, commandParams, options, sessionId, IS_FIREFOX ? timeoutMs =>
+        rpc.request("firefox.command", { tabId, method, commandParams, timeoutMs }, { timeoutMs: timeoutMs + 5000 }).catch(error => {
+            if (/bridge required|connection closed|remote connection/i.test(errorMessage(error))) attachedTabs.delete(tabId);
             throw error;
-        });
-    const task = new Promise<unknown>((resolve, reject) => {
-        chrome.debugger.sendCommand({ tabId, ...(sessionId ? { sessionId } : {}) }, method, record(commandParams), (result) => {
-            const error = chrome.runtime.lastError;
-            if (error)
-                reject(Object.assign(new Error(error.message), /could not find (object|node)|no node with given id|cannot find context|no frame for given id|cannot find frame/i.test(error.message ?? "") ? { code: "STALE_TARGET", uncertain: false, executionState: "not_started" } : {}));
-            else
-                resolve(result ?? {});
-        });
-    });
-    return beforeDeadline(() => task, Date.now() + timeoutMs, { tabId, phase: "command", method, dialogType: commandHealth.dialog(tabId)?.type }).catch(error => {
-        if (record(error).code === "TIMEOUT") commandHealth.track(tabId, task);
-        throw error;
-    });
+        }) : undefined);
 }
 const recordInlineBrowserResponse = createInlineResponseRecorder({ downloadEvents, inlineResponseEventKeys, maxInlineResponseKeys: MAX_INLINE_RESPONSE_KEYS });
-registerRuntimeMethods({ rpc, profileMetadata, setProfileLabel, attachTab, detachTab, executeCdp, executeInputGesture, resolveTabActivation, moveMouse, framePoint, tabIdFromParams, cursorIdFromParams, cursorArrivalWaiters, cursorWaiterKey, cdpEventsByTabId, traceBuffers, MAX_TRACE_CHUNKS, requiredSessionId, sessionState, updateTurn, focusedNormalWindowId, creationRequestIds, trackTab, getTab, normalizeTab, tabClaims, reserveCleanup, assertSessionUrl, untrackTab, ensureControlledTab, hideCursor, ungroupTab, persistSessions, normalizeKeepItem, commandHealth, sessions, SESSION_GROUP_COLOR, downloadEvents, IS_FIREFOX, attachedTabs, recordCdpEvent, sendCdpCommand, HOST_NAME, focusTab, nowIso, uploadConsent, reconciliationToken: () => reconciliationToken });
+registerRuntimeMethods({ rpc, profileMetadata, setProfileLabel, attachTab, detachTab, executeCdp, executeInputGesture, resolveTabActivation, moveMouse, framePoint, tabIdFromParams, cursorIdFromParams, cursorArrivalWaiters, cursorWaiterKey, cdpEventsByTabId, traceBuffers, MAX_TRACE_CHUNKS, requiredSessionId, sessionState, updateTurn, focusedNormalWindowId, trackCreatedTab, findTabOwner, verifyControlledTab, verifyReservedTab, recordReview, tabChangeEpoch, withSessionGrouping, getTab, normalizeTab, tabClaims, reserveCleanup, assertSessionUrl, untrackTab, ensureControlledTab, hideCursor, ungroupTab, persistSessions, normalizeKeepItem, commandHealth, sessions, downloadEvents, IS_FIREFOX, attachedTabs, recordCdpEvent, sendCdpCommand, HOST_NAME, focusTab: focusTab.bind(null, chrome), nowIso, uploadConsent, reconciliationToken: () => reconciliationToken });
 if (!IS_FIREFOX) chrome.debugger.onDetach.addListener(source => { if (source.tabId !== undefined) { commandHealth.invalidate(source.tabId); frameRouting.forget(source.tabId); } });
 if (!IS_FIREFOX) chrome.debugger.onEvent.addListener((source, method, params) => { if (source.tabId !== undefined && attachedTabs.has(source.tabId)) frameRouting.event(source, method, params); });
 if (!IS_FIREFOX)
     installChromiumEvents({ chrome, cdpEventTabId, traceBuffers, MAX_TRACE_CHUNKS, recordCdpEvent, attachedTabs });
 installNavigationPolicy({ chrome, findOwner: findTabOwner, stopLoading: tabId => sendCdpCommand(tabId, "Page.stopLoading", {}, 2000) });
+function afterRestore(task: () => Promise<unknown> | void) {
+    void (ready ? Promise.resolve() : restoredSessions ?? Promise.resolve()).then(task).catch(() => {});
+}
 chrome.tabs.onRemoved.addListener((tabId) => {
     tabClaims.invalidate(tabId);
-    creationRequestIds.delete(tabId);
+    movingTabs.delete(tabId);
     attachedTabs.delete(tabId);
     commandHealth.removed(tabId);
     frameRouting.forget(tabId);
-    cdpEventsByTabId.delete(tabId);
-    traceBuffers.delete(tabId);
-    cursorStateByTabId.delete(tabId);
-    cursorInjectedTabs.delete(tabId);
-    const owner = findTabOwner(tabId);
-    if (owner)
-        void untrackTab(owner.sessionId, tabId);
+    firefoxFrameRouting.forget(tabId);
+    clearTabState(tabId);
+    noteTabChange(tabId);
+    afterRestore(async () => {
+        invalidateReview(tabId);
+        const owner = findTabOwner(tabId);
+        if (owner) await untrackTab(owner.sessionId, tabId);
+    });
 });
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (typeof changeInfo.url === "string") tabClaims.invalidate(tabId);
-    if (changeInfo.status === "loading" || typeof changeInfo.url === "string")
+    if (changeInfo.status === "loading" || typeof changeInfo.url === "string") {
         cursorInjectedTabs.delete(tabId);
+        noteTabChange(tabId, false);
+        afterRestore(() => invalidateReview(tabId));
+    }
+    if (typeof changeInfo.pinned === "boolean") noteTabChange(tabId);
+    if (!IS_FIREFOX && typeof changeInfo.groupId === "number") {
+        // Ignore notifications generated by an ownership transition. Its
+        // caller verifies the result before handing the tab back to the agent.
+        const check = tabTransitions.idle(tabId) && !movingTabs.has(tabId);
+        if (check) afterRestore(async () => {
+            const receipt = finalizedTabs.get(tabId);
+            if (receipt && changeInfo.groupId !== receipt.groupId) invalidateReview(tabId);
+            await revokeIfUngrouped(tabId, tab);
+        });
+    }
 });
+if (!IS_FIREFOX) {
+    chrome.tabs.onDetached?.addListener(tabId => {
+        movingTabs.add(tabId);
+        noteTabChange(tabId);
+        tabClaims.invalidate(tabId);
+        afterRestore(() => invalidateReview(tabId));
+    });
+    chrome.tabs.onAttached?.addListener(tabId => {
+        movingTabs.delete(tabId);
+        noteTabChange(tabId);
+        afterRestore(() => tabAttached(tabId));
+    });
+    watchGroupColours(afterRestore);
+}
 popupRuntime = createPopupRuntime({ rpc, IS_FIREFOX, hostStatus, updateVersionBadge, connectionIdle, errorMessage, storageSet, VERSION_REMINDER_KEY, profileMetadata, publicProfile, setProfileLabel, sanitizeSemanticForPopup, uploadConsent, cursorArrivalWaiters, cursorWaiterKey, currentCursorStates });
 function createAlarms() {
     chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });

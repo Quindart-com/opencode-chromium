@@ -7,7 +7,9 @@ export const candidateSchema = z.looseObject({ frameId: z.string().optional(), n
   x: z.number().optional(), y: z.number().optional(), score: z.number().nullable().optional(), interactive: z.boolean().optional() });
 export const screenshotResultSchema = z.looseObject({ base64: z.string(), mimeType: z.string() });
 export const operationResultSchemas = {
-  browser_get_tab: tabSchema, browser_new_tab: tabSchema, browser_claim_tab: tabSchema,
+  browser_get_tab: tabSchema, browser_claim_tab: tabSchema, browser_reclaim_tab: tabSchema,
+  browser_new_tab: tabSchema.and(z.object({
+    reusedTab: z.enum(["session", "settled"]).optional(), inUse: z.array(z.object({ tabId: z.number(), title: z.string() })).optional() })),
   browser_selected_tab: z.preprocess(value => value == null || (!record(value).id && !record(value).tabId) ? null : value, tabSchema.nullable()),
   browser_list_tabs: z.looseObject({ tabs: z.array(tabSchema) }),
   browser_dom_snapshot: z.looseObject({ url: z.string().optional(), nodes: z.array(candidateSchema).optional(), viewport: z.object({ width: z.number(), height: z.number() }).optional() }),

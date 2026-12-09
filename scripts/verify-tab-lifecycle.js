@@ -101,10 +101,13 @@ try {
   assert.ok(available.includes(userId));
   assert.ok(available.includes(changedId));
   assert.ok(available.includes(groupedId));
-  for (const id of [restrictedId, otherId, ownedUngroupedId]) assert.ok(!available.includes(id));
+  assert.ok(available.includes(ownedUngroupedId));
+  for (const id of [restrictedId, otherId]) assert.ok(!available.includes(id));
   await rejectClaim(restrictedId, /internal/);
   await rejectClaim(otherId, /controlled/);
-  await rejectClaim(ownedUngroupedId, /controlled/);
+  assert.ok(!(await call("browser_session", { sessionId: otherSessionId, action: "open" })).result.tabs.some(tab => tab.id === ownedUngroupedId));
+  await claim(ownedUngroupedId);
+  await call("browser_session", { action: "release-tab", tabId: ownedUngroupedId });
   const stale = await raw("browser_run", { tab: { mode: "claim", tabId: changedId }, steps: [{ action: "reload" }] });
   await makeGroup([changedId]);
   assert.equal((await approve(stale)).error.code, "TAB_CLAIM_CHANGED");
@@ -112,6 +115,9 @@ try {
   const groupedBefore = identity(await tabInfo(groupedId));
   const runClaim = await approve(await raw("browser_run", { tab: { mode: "claim", tabId: groupedId }, memoryMode: "off", steps: [{ action: "hover", target: { selector: "#ready" } }] }));
   assert.equal(runClaim.ok, true, JSON.stringify(runClaim));
+  const claimGroup = (await tabInfo(groupedId)).groupId;
+  assert.notEqual(claimGroup, protectedGroup);
+  assert.equal((await groupInfo(claimGroup)).color, "green");
   await call("browser_session", { action: "release-tab", tabId: groupedId });
   assert.equal((await tabInfo(groupedId)).groupId, protectedGroup);
   assert.deepEqual(identity(await tabInfo(groupedId)), groupedBefore);
@@ -219,6 +225,10 @@ try {
   assert.equal((await groupInfo((await tabInfo(otherId)).groupId)).color, "green");
   const afterReview = await candidates();
   for (const id of reviewIds) assert.ok(afterReview.includes(id));
+  await call("browser_session", { action: "reclaim-tab", tabId: reviewIds[1] });
+  assert.equal((await groupInfo((await tabInfo(reviewIds[1])).groupId)).color, "green");
+  await call("browser_session", { action: "release-tab", tabId: reviewIds[1] });
+  assert.equal((await tabInfo(reviewIds[1])).groupId, reviewGroup);
   const reclaimSession = "review-reclaim";
   await claim(userId, { sessionId: reclaimSession });
   await rejectClaim(userId, /controlled/);
@@ -236,16 +246,14 @@ try {
 
   const handoff = (await call("browser_session", { action: "new-tab" })).activeTabId;
   const defaultKeep = (await call("browser_session", { action: "new-tab" })).activeTabId;
-  const numericKeep = (await call("browser_session", { action: "new-tab" })).activeTabId;
   const activeGroup = (await tabInfo(handoff)).groupId;
   const secondWindow = await worker.evaluate(url => chrome.windows.create({ url, focused: false }), `${origin}/?page=personal-window`);
   const secondPersonalId = secondWindow.tabs[0].id;
   const secondGroup = await worker.evaluate(({ id, windowId }) => chrome.tabs.group({ tabIds: [id], createProperties: { windowId } }), { id: secondPersonalId, windowId: secondWindow.id });
-  // Move one owned tab to a second window; review must stay there even when
-  // another window is current. Keep a personal user group active in that window.
-  await worker.evaluate(async ({ tabId, windowId }) => {
-    await chrome.tabs.move(tabId, { windowId, index: -1 });
-  }, { tabId: numericKeep, windowId: secondWindow.id });
+  // Create the tab in the second window so it remains in its own active group.
+  await worker.evaluate(id => chrome.windows.update(id, { focused: true }), secondWindow.id);
+  const numericKeep = (await call("browser_session", { action: "new-tab" })).activeTabId;
+  await worker.evaluate(id => chrome.windows.update(id, { focused: true }), (await tabInfo(handoff)).windowId);
   await worker.evaluate(async id => { await chrome.tabs.update(id, { active: true }); }, secondPersonalId);
   const secondBefore = identity(await tabInfo(secondPersonalId));
   await call("browser_finalize", { keep: [{ tabId: handoff, status: "handoff" }, { tabId: defaultKeep }, numericKeep] });

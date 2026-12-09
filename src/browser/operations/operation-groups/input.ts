@@ -1,18 +1,17 @@
 import { z } from "zod";
 import { cursorActionForTool } from "../../cursor.ts";
 import { VIEW_STYLES,layoutScale,projectSnapshot,renderDelta,renderView,type NativeView,type Snapshot } from "../../native-view.ts";
-import { defineBrowserOperation,defineObjectOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
+import { defineTabOperation,defineObjectOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 import { pageStateExpression } from '../page-state.ts';
 import { domSnapshotExpression } from '../snapshot-expressions.ts';
 
 export function createInputOperations(dependencies: Dependencies) {
   const views = new Map<string, NativeView>();
-  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, stringify, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
+  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
   return {
-      browser_move: defineBrowserOperation({
+      browser_move: defineTabOperation({
         description: "Move the visible OpenCode cursor overlay in a Chromium tab.",
         args: {
-          tabId: z.number().int().positive(),
           x: z.number(),
           y: z.number(),
           waitForArrival: z.boolean().default(false),
@@ -21,13 +20,12 @@ export function createInputOperations(dependencies: Dependencies) {
           finiteNumber(args.x, "x");
           finiteNumber(args.y, "y");
           const result = await moveCursor(context, args.tabId, args.x, args.y, { waitForArrival: args.waitForArrival, action: cursorActionForTool("browser_move") ?? undefined });
-          return stringify({ moved: true, visibleCursor: result !== null, tabId: args.tabId, x: args.x, y: args.y, result });
+          return { moved: true, visibleCursor: result !== null, tabId: args.tabId, x: args.x, y: args.y, result };
         },
       }),
-      browser_click: defineBrowserOperation({
+      browser_click: defineTabOperation({
         description: "Click Chromium tab viewport coordinates.",
         args: {
-          tabId: z.number().int().positive(),
           x: z.number(),
           y: z.number(),
           button: z.enum(["left", "middle", "right"]).default("left"),
@@ -35,13 +33,12 @@ export function createInputOperations(dependencies: Dependencies) {
         async execute(args, context) {
           await pointCursor(context, args.tabId, args, "click");
           const { inputRoute } = await clickPoint(context, args.tabId, args.x, args.y, { button: args.button });
-          return stringify({ clicked: true, tabId: args.tabId, x: args.x, y: args.y, inputRoute });
+          return { clicked: true, tabId: args.tabId, x: args.x, y: args.y, inputRoute };
         },
       }),
-      browser_double_click: defineBrowserOperation({
+      browser_double_click: defineTabOperation({
         description: "Double-click Chromium tab viewport coordinates.",
         args: {
-          tabId: z.number().int().positive(),
           x: z.number(),
           y: z.number(),
           button: z.enum(["left", "middle", "right"]).default("left"),
@@ -53,13 +50,12 @@ export function createInputOperations(dependencies: Dependencies) {
           if (point) await pointCursor(context, args.tabId, point, "click");
           await activate(context, args.tabId);
           const { inputRoute } = await performClick(context, args.tabId, (trusted: boolean) => clickAtPointExpression(args.x, args.y, { button: args.button, clickCount: 2, trusted }), { button: args.button, clickCount: 2 });
-          return stringify({ doubleClicked: true, tabId: args.tabId, x: args.x, y: args.y, inputRoute });
+          return { doubleClicked: true, tabId: args.tabId, x: args.x, y: args.y, inputRoute };
         },
       }),
-      browser_hover: defineBrowserOperation({
+      browser_hover: defineTabOperation({
         description: "Hover the pointer over a DOM node, CSS selector, or viewport coordinates in a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           nodeId: z.string().optional().describe("DOM node ID from browser_page_search or browser_dom_snapshot."),
           selector: z.string().optional().describe("CSS selector to hover."),
           x: z.number().optional().describe("Viewport x coordinate when not using a nodeId or selector."),
@@ -78,13 +74,12 @@ export function createInputOperations(dependencies: Dependencies) {
           }
           await pointCursor(context, args.tabId, point, "observe");
           const { inputRoute } = await hoverPoint(context, args.tabId, point.x, point.y);
-          return stringify({ hovered: true, tabId: args.tabId, x: point.x, y: point.y, target: point, inputRoute });
+          return { hovered: true, tabId: args.tabId, x: point.x, y: point.y, target: point, inputRoute };
         },
       }),
-      browser_handle_dialog: defineBrowserOperation({
+      browser_handle_dialog: defineTabOperation({
         description: "Accept or dismiss the currently showing JavaScript dialog on a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           value: z.enum(["accept", "dismiss"]).default("accept"),
           promptText: z.string().max(2000).optional().describe("Text to provide when accepting a prompt dialog."),
         },
@@ -93,32 +88,28 @@ export function createInputOperations(dependencies: Dependencies) {
             accept: args.value === "accept",
             ...(args.promptText !== undefined ? { promptText: args.promptText } : {}),
           }, 5000);
-          return stringify({
+          return {
             handled: true,
             tabId: args.tabId,
             value: args.value,
             ...(args.promptText !== undefined ? { promptText: args.promptText } : {}),
             result,
-          });
+          };
         },
       }),
-      browser_scroll: defineBrowserOperation({
+      browser_scroll: defineTabOperation({
         description: "Scroll a Chromium tab from a viewport coordinate.",
         args: {
-          tabId: z.number().int().positive(),
           x: z.number().optional().describe("Viewport x coordinate. Defaults to the viewport center."),
           y: z.number().optional().describe("Viewport y coordinate. Defaults to the viewport center."),
           scrollX: z.number().default(0),
           scrollY: z.number().default(0),
         },
-        async execute(args, context) {
-          return stringify(await scrollTab(context, args.tabId, args));
-        },
+        execute: (args, context) => scrollTab(context, args.tabId, args),
       }),
-      browser_drag: defineBrowserOperation({
+      browser_drag: defineTabOperation({
         description: "Drag in a Chromium tab along a path of viewport coordinates.",
         args: {
-          tabId: z.number().int().positive(),
           path: z.array(z.object({ x: z.number(), y: z.number() })),
           button: z.enum(["left", "middle", "right"]).default("left"),
         },
@@ -146,13 +137,12 @@ export function createInputOperations(dependencies: Dependencies) {
           steps.push(mouseStep({ type: "mouseReleased", x: end.x, y: end.y, button: args.button, buttons: 0, clickCount: 1, pointerType: "mouse" }, showCursor ? end : undefined, 16));
           const timeoutMs = Math.min(180000, Math.max(30000, steps.length * 500 + 15000));
           await inputGesture(context, args.tabId, steps, timeoutMs);
-          return stringify({ dragged: true, tabId: args.tabId, points: args.path.length, dispatchedPoints: points.length });
+          return { dragged: true, tabId: args.tabId, points: args.path.length, dispatchedPoints: points.length };
         },
       }),
-      browser_type: defineBrowserOperation({
+      browser_type: defineTabOperation({
         description: "Type text into the currently focused element in a Chromium tab.",
         args: {
-          tabId: z.number().int().positive(),
           text: z.string(),
         },
         async execute(args, context) {
@@ -160,39 +150,28 @@ export function createInputOperations(dependencies: Dependencies) {
           await pointCursor(context, args.tabId, await runtimeEvaluate(context, args.tabId, focusedEditableTargetExpression()).catch(() => null), "text");
           const before = await runtimeEvaluate(context, args.tabId, focusedEditableSnapshotExpression());
           const after = await insertTextAndVerify(context, args.tabId, before, args.text);
-          return stringify({ typed: true, tabId: args.tabId, length: args.text.length, kind: after.kind, valueLength: after.value.length });
+          return { typed: true, tabId: args.tabId, length: args.text.length, kind: after.kind, valueLength: after.value.length };
         },
       }),
-      browser_keypress: defineBrowserOperation({
+      browser_keypress: defineTabOperation({
         description: "Focus an optional target, then dispatch a key press or chord. Without a target, use current focus.",
         args: {
-          tabId: z.number().int().positive(),
           key: z.string().describe("Key value or chord, such as Enter, Tab, Escape, Control+A, Shift+Tab, or a single character"),
           nodeId: z.string().optional(), selector: z.string().optional(),
         },
-        async execute(args, context) {
-          return stringify(await pressKey(context, args.tabId, args.key, args));
-        },
+        execute: (args, context) => pressKey(context, args.tabId, args.key, args),
       }),
-      browser_snapshot: defineBrowserOperation({
+      browser_snapshot: defineTabOperation({
         description: "Get a Chromium accessibility tree snapshot for a tab.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
         async execute(args, context) {
           await enableCdpDomains(context, args.tabId, ["Accessibility"], { optional: true });
           const result = await cdp(context, args.tabId, "Accessibility.getFullAXTree", {});
-          return stringify(result);
+          return result;
         },
       }),
-      browser_dom_snapshot: defineBrowserOperation({
+      browser_dom_snapshot: defineTabOperation({
         description: "Return visible interactable DOM nodes with stable node IDs for DOM CUA actions.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
-        async execute(args, context) {
-          return stringify(await runtimeEvaluate(context, args.tabId, domSnapshotExpression()));
-        },
+        execute: (args, context) => runtimeEvaluate(context, args.tabId, domSnapshotExpression()),
       }),
       // Cheap settle probe: the mutation observer installed by the page helpers
       // already tracks the age of the last relevant DOM change.
@@ -200,9 +179,7 @@ export function createInputOperations(dependencies: Dependencies) {
         capabilityOnly: true,
         description: "Report how long the page DOM has been free of relevant mutations.",
         args: { tabId: z.number().int().positive() },
-        async execute(args, context) {
-          return runtimeEvaluate(context, args.tabId, pageStateExpression());
-        },
+        execute: (args, context) => runtimeEvaluate(context, args.tabId, pageStateExpression()),
       }),
       // Locates a read-view [ref] (a backend node id) through the DOM domain, without page
       // script, scrolling it into view first so the point is current.
