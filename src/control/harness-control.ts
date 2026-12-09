@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { harnessLabels,safeClientVersion,type HarnessKind } from "../shared/connections.ts";
-import { FrameDecoder,writeFrame } from "../shared/node-framing.ts";
+import { FrameDecoder,requestFrame,writeFrame } from "../shared/node-framing.ts";
 import { record } from "../shared/values.ts";
 import { atomicJson,processAlive } from "./leases.ts";
 import { runtimeDirectory } from "./state.ts";
@@ -87,18 +87,10 @@ export async function startHarnessControl({ harness, version, harnessVersion, id
   process.once("exit", close);
   return { id, close };
 }
-export function refreshHarnessControl(row: HarnessControlRecord, timeoutMs = 8000): Promise<{ ok: boolean; code: string }> {
-  if (!validId(row.id) || row.socket !== ownSocket(row.id)) return Promise.resolve({ ok: false, code: "invalid_link" });
-  return new Promise(resolve => {
-    const client = net.createConnection(row.socket);
-    let finished = false;
-    const finish = (result: { ok: boolean; code: string }) => { if (finished) return; finished = true; clearTimeout(timer); client.destroy(); resolve(result); };
-    const timer = setTimeout(() => finish({ ok: false, code: "unreachable" }), timeoutMs);
-    const decoder = new FrameDecoder({ onMessage: value => { const data = record(value); finish({ ok: data.ok === true, code: ["busy", "refreshed", "refresh_failed"].includes(String(data.code)) ? String(data.code) : "unreachable" }); } });
-    client.once("connect", () => { void writeFrame(client, { method: "refresh-browser-tools", token: row.token }).catch(() => finish({ ok: false, code: "unreachable" })); });
-    client.on("data", chunk => { try { decoder.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk); } catch { finish({ ok: false, code: "unreachable" }); } });
-    client.once("error", () => finish({ ok: false, code: "unreachable" }));
-    client.once("end", () => finish({ ok: false, code: "unreachable" }));
-    client.once("close", () => finish({ ok: false, code: "unreachable" }));
-  });
+export async function refreshHarnessControl(row: HarnessControlRecord, timeoutMs = 8000): Promise<{ ok: boolean; code: string }> {
+  if (!validId(row.id) || row.socket !== ownSocket(row.id)) return { ok: false, code: "invalid_link" };
+  const reply = await requestFrame(row.socket, { method: "refresh-browser-tools", token: row.token }, timeoutMs, true);
+  const data = record(reply.kind === "message" ? reply.value : null);
+  const code = String(data.code);
+  return { ok: data.ok === true, code: ["busy", "refreshed", "refresh_failed"].includes(code) ? code : "unreachable" };
 }

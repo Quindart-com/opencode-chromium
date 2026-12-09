@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseRuntimeActivation } from "../control/state.ts";
 import { existingFile,findExecutable } from "../management/executable-discovery.ts";
-import { harnessVersion } from "../management/harnesses.ts";
+import { harnessAvailability,harnessVersion } from "../management/harnesses.ts";
 import { supervisorFiles } from "../management/supervisor.ts";
 import { harnessEnv } from "../shared/harnesses.ts";
 import { samePath } from "../shared/node-files.ts";
@@ -222,6 +222,7 @@ export function runtimeStatus({ root = packageRoot() } = {}) {
     // Whether the browser will actually load us, not merely that a file exists.
     browserHost: { path: wrapper, installed: fs.existsSync(wrapper) },
     installedBrowsers: installed,
+    harnesses: harnessAvailability(),
     registration: browserIds().map((browser) => ({ ...readRegistration(browser, dir), installed: installed.includes(browser) })),
     build: buildStatus(resolvedRoot),
     skills: skillTargets().map((target) => ({

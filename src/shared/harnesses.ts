@@ -5,6 +5,7 @@ export const harnessDefinitions = {
   dsh: { label: "DeepSeek Harness", command: "dsh", packages: ["@deepseek-ai/dsh"], icon: "/images/harness/deepseek.svg", clientPattern: "deepseek|\\bdsh\\b", desktop: null },
   "claude-code": { label: "Claude Code", command: "claude", packages: ["@anthropic-ai/claude-code"], icon: "/images/harness/claude-code.svg", clientPattern: "claude[\\s_-]*code", desktop: null },
   "claude-desktop": { label: "Claude Desktop", command: "", packages: [], icon: "/images/harness/claude-desktop.svg", clientPattern: "claude[\\s_-]*desktop", desktop: "Claude" },
+  antigravity: { label: "Google Antigravity", command: "antigravity", packages: [], icon: "/images/harness/antigravity.svg", clientPattern: "antigravity", desktop: "Antigravity" },
 } as const;
 export type HarnessTarget = keyof typeof harnessDefinitions;
 export type HarnessId = HarnessTarget | "opencode-mcp";

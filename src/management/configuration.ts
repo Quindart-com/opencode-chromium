@@ -36,9 +36,9 @@ function ownPlugin(entry: unknown, expected: string): boolean {
     return record(JSON.parse(fs.readFileSync(path.join(resolved, "package.json"), "utf8")) as unknown).name === "opencode-chromium";
   } catch { return false; }
 }
-function jsonConfig(before: string): ObjectValue {
+function jsonConfig(before: string, strict = false): ObjectValue {
   const errors: ParseError[] = [];
-  const value: unknown = parse(before.trim() ? before : "{}", errors, { allowTrailingComma: true });
+  const value: unknown = parse(before.trim() ? before : "{}", errors, { allowTrailingComma: !strict, disallowComments: strict });
   if (errors.length) throw new Error("Invalid JSON/JSONC configuration; no files changed");
   return object(value);
 }
@@ -63,8 +63,8 @@ export function managedConfiguration(before: string, client: HarnessId, serverPa
   try {
     if (client === "dsh") return deepSeekManaged(before);
     if (client === "codex") return nativeCodexMcpEnabled(before) || object(parseToml(before).mcp_servers)[SERVER_ID] !== undefined;
-    const config = jsonConfig(before);
-    if (client.startsWith("claude")) return object(config.mcpServers)[SERVER_ID] !== undefined;
+    const config = jsonConfig(before, client === "antigravity");
+    if (client.startsWith("claude") || client === "antigravity") return object(config.mcpServers)[SERVER_ID] !== undefined;
     const plugins = [...(Array.isArray(config.plugin) ? config.plugin : []), ...(Array.isArray(config.plugins) ? config.plugins : [])];
     const mcp = object(config.mcp);
     return plugins.some(entry => ownPlugin(entry, serverPath)) || mcp[SERVER_ID] !== undefined || object(mcp.servers)[SERVER_ID] !== undefined;
@@ -113,10 +113,10 @@ function codexConfig(before: string, options: ConfigOptions): string {
 export function planConfiguration(before: string, options: ConfigOptions): string {
   if (options.client === "dsh") return planDeepSeek(before, options.serverPath, options.interpreter ?? process.execPath, options.action === "uninstall");
   if (options.client === "codex") return codexConfig(before, options);
-  const config = jsonConfig(before);
+  const config = jsonConfig(before, options.client === "antigravity");
   let after = before;
   const installing = options.action !== "uninstall";
-  if (options.client.startsWith("claude")) {
+  if (options.client.startsWith("claude") || options.client === "antigravity") {
     object(config.mcpServers);
     return set(after, ["mcpServers", SERVER_ID], installing ? {
       command: options.interpreter ?? process.execPath, args: [options.serverPath],

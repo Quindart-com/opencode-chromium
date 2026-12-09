@@ -12,6 +12,7 @@ Every surface exposes the same four tools: `browser_run`, `browser_observe`, `br
 | Codex CLI, IDE and desktop | Native plugin or MCP stdio/HTTP | Supported |
 | Claude Code | MCP stdio | Supported |
 | Claude Desktop | MCP stdio | Supported on Windows and macOS |
+| Google Antigravity | MCP stdio | Setup supports current and legacy global config paths |
 | DeepSeek Harness | MCP via the Cordis profile patch | Supported |
 | Other MCP clients | MCP stdio/HTTP | Supported |
 | Direct JavaScript agents | SDK with OpenAI, Anthropic, Gemini and MCP schema adapters | Supported |

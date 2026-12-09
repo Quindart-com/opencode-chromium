@@ -4,8 +4,9 @@ import { harnessControls,refreshHarnessControl } from "../control/harness-contro
 import { runProcess } from "../control/process.ts";
 import { harnessTargets,type HarnessTarget } from "../shared/connections.ts";
 import { harnessDefinitions } from "../shared/harnesses.ts";
+import { record } from "../shared/values.ts";
 import { nativeCodexMcpEnabled } from "./configuration.ts";
-import { detectHarnesses,planHarness,type Harness } from "./harnesses.ts";
+import { adjacentHarnessPackages,detectHarnesses,planHarness,type Harness } from "./harnesses.ts";
 import { applyTransaction } from "./transaction.ts";
 
 export const reconnectTargets = harnessTargets;
@@ -14,12 +15,10 @@ function command(harness: Harness) {
   if (!harness.executable) return null;
   if (!/\.(cmd|ps1)$/i.test(harness.executable)) return { executable: harness.executable, args: [] as string[] };
   const packages = harnessDefinitions[harness.id === "opencode-mcp" ? "opencode" : harness.id].packages;
-  for (const name of packages) {
-    const root = path.join(path.dirname(harness.executable), "node_modules", name);
+  for (const { root, manifest } of adjacentHarnessPackages(harness.executable, packages)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { bin: string | Record<string, string> };
-      const bin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin[harness.id];
-      if (!bin) continue;
+      const bin = typeof manifest.bin === "string" ? manifest.bin : record(manifest.bin)[harness.id];
+      if (typeof bin !== "string" || !bin) continue;
       const entry = path.resolve(root, bin);
       if (entry.startsWith(path.resolve(root) + path.sep) && fs.existsSync(entry)) return { executable: process.execPath, args: [entry] };
     } catch { /* Try the supported legacy package. */ }
