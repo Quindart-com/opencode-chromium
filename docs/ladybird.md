@@ -49,4 +49,4 @@ Keep the driver on loopback. The plugin starts its own local process, and a Lady
     bun run build
     LADYBIRD_TEST_DRIVER=/opt/ladybird/bin/WebDriver node scripts/verify-ladybird.js
 
-The integration check previews and persists CLI settings, opens the named profile and runs the four public tools against a local form fixture. It removes the temporary configuration and browser session after the run. The PR workflow installs the candidate npm tarball and runs the check on Ladybird 2026.47.7 for Ubuntu 24.04 amd64 and Apple silicon macOS.
+The integration check previews and persists CLI settings, opens the named profile and runs the four public tools against a local form fixture. It removes the temporary configuration and browser session after the run. The PR workflow installs the candidate npm tarball and runs the check on Ladybird 2026.50.0 for Ubuntu 24.04 amd64 and 2026.47.7 for Apple silicon macOS.
