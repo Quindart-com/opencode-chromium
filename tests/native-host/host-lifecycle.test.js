@@ -176,5 +176,10 @@ test("runtime tool outcomes reach the native host and its Zaraz upload", { timeo
     ["memory_status", "status", "opencode", 1],
   ]);
   assert.ok(outcomes.every(({ client }) => client.outcome === "success" && client.browser_family === "chromium" && client.browser_version === "142.0.1"));
+  const funnel = body.events.filter(event => ["extension_connected", "first_tool_call"].includes(event.client.operation));
+  assert.deepEqual(funnel.map(({ client }) => [client.operation, client.__zarazTrack, client.occurrences]).sort(), [
+    ["extension_connected", "opencode_runtime_health", 1],
+    ["first_tool_call", "opencode_runtime_health", 1],
+  ]);
   assert.doesNotMatch(JSON.stringify(body), /deadlineAt|finalize-first|memory-first|fixture-query/);
 });

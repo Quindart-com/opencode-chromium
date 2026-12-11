@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { telemetryBatchSchema,telemetryEnvironment,telemetrySampleSchema,type RuntimeTelemetryOperation,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
+import { funnelOperationSchema,telemetryBatchSchema,telemetryEnvironment,telemetrySampleSchema,type RuntimeTelemetryOperation,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
 import { record } from "../../../src/shared/values.ts";
+import { claimFunnelMilestone,firstRunAgeDays,type FunnelMilestone } from "../../../src/telemetry/funnel.ts";
 import { setTelemetryPreference,telemetryDirectory,telemetryPreference } from "../../../src/telemetry/settings.ts";
 import { telemetryReceiverPaths, type TelemetryTransport } from "../../../src/shared/telemetry-receivers.ts";
 import { zarazPayload } from "./zaraz.ts";
@@ -65,23 +66,45 @@ export function createTelemetry(options: Options) {
   const endpoint = safeEndpoint(options.endpoint === undefined ? config?.endpoint : options.endpoint, transport);
   const fetcher = options.fetcher ?? fetch;
   const counters = new Map<string, Counter>();
+  const pendingFunnel = new Map<FunnelMilestone | "setup_failed", TelemetryDimensions>();
+  const attempted = new Set<FunnelMilestone>();
   let generation = "", timer: ReturnType<typeof setInterval> | undefined, sending: Promise<void> | undefined;
   let controller: AbortController | undefined, marker: string | undefined, closed = false, starting = false;
   const preference = () => telemetryPreference(directory);
   function synchronize() {
     const current = preference();
-    if (!current.enabled || generation !== current.generation) { counters.clear(); controller?.abort(); }
+    if (!current.enabled || generation !== current.generation) { counters.clear(); pendingFunnel.clear(); controller?.abort(); }
     generation = current.generation;
     return current.enabled;
   }
-  function recordSample(input: unknown, previousEnvironment?: { browserName?: string | null; browserVersion?: string | null }, usage?: DecisionUsage) {
+  function decorate(sample: TelemetrySample, environment: Parameters<typeof telemetryEnvironment>[0]): TelemetryDimensions {
+    return { ...sample, ...telemetryEnvironment(environment),
+      os_family: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform === "linux" ? "linux" : "other" };
+  }
+  function scheduleFlush() {
+    timer ??= setInterval(() => { void flush(); }, 300000);
+    timer.unref();
+  }
+  function recordFunnel(key: FunnelMilestone | "setup_failed", input: TelemetrySample) {
+    if (closed || !endpoint || pendingFunnel.has(key) || (key !== "setup_failed" && attempted.has(key)) || !synchronize()) return false;
+    const sample = telemetrySampleSchema.safeParse(input), environment = options.environment();
+    if (!sample.success || !environment) return false;
+    pendingFunnel.set(key, decorate(sample.data, environment));
+    scheduleFlush();
+    return true;
+  }
+  function recordSample(input: unknown, previousEnvironment?: { browserName?: string | null; browserVersion?: string | null }, usage?: DecisionUsage, fromTool = false) {
     if (closed || !endpoint || !synchronize()) return;
     const sample = telemetrySampleSchema.safeParse(input);
-    if (!sample.success) return;
+    if (!sample.success || funnelOperationSchema.options.some(operation => operation === sample.data.operation) ||
+      sample.data.harness_target !== undefined || sample.data.install_age_bucket !== undefined) return;
     const environment = previousEnvironment ?? options.environment();
     if (!environment) return;
-    const dimensions: TelemetryDimensions = { ...sample.data, ...telemetryEnvironment(environment),
-      os_family: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform === "linux" ? "linux" : "other" };
+    if (fromTool && sample.data.tool.startsWith("browser_") && sample.data.outcome === "success" &&
+      !attempted.has("first_tool_call") && !pendingFunnel.has("first_tool_call")) {
+      recordFunnel("first_tool_call", runtimeSample("first_tool_call", sample.data.release, { adapter: sample.data.adapter }));
+    }
+    const dimensions = decorate(sample.data, environment);
     const key = JSON.stringify(dimensions);
     let counter = counters.get(key);
     if (!counter) {
@@ -96,17 +119,33 @@ export function createTelemetry(options: Options) {
         counter.cost = sumUsage(counter.cost, usage.cost);
       }
     }
-    timer ??= setInterval(() => { void flush(); }, 300000);
-    timer.unref();
+    scheduleFlush();
   }
-  async function deliver(endpoint: string, sentGeneration: string) {
+  async function deliver(endpoint: string, sentGeneration: string, funnel = false) {
     let allowed = false;
     try { allowed = await options.allowed(); } catch { /* Missing consent fails closed. */ }
-    if (!synchronize() || generation !== sentGeneration || !counters.size) return;
-    if (!allowed) { counters.clear(); return; }
-    const entries = [...counters.entries()].slice(0, GROUPS_PER_BATCH);
-    const body = telemetryBatchSchema.parse({ schema_version: 1, events: entries.map(([, value]) => batchEntry(value)) });
-    for (const [key] of entries) counters.delete(key);
+    if (!synchronize() || generation !== sentGeneration) return;
+    if (!allowed) { counters.clear(); pendingFunnel.clear(); return; }
+    const events = [];
+    if (funnel || transport === "zaraz") {
+      for (const [key, dimensions] of pendingFunnel) {
+        if (key !== "setup_failed") {
+          attempted.add(key);
+          if (!claimFunnelMilestone(directory, key)) continue;
+        }
+        events.push({ dimensions, count: 1 });
+      }
+      pendingFunnel.clear();
+    }
+    if (!funnel) {
+      for (const [key, counter] of counters) {
+        events.push(batchEntry(counter));
+        counters.delete(key);
+        if (events.length === GROUPS_PER_BATCH) break;
+      }
+    }
+    if (!events.length) return;
+    const body = telemetryBatchSchema.parse({ schema_version: 1, events });
     controller = new AbortController();
     // Allow the initial DNS and TLS connection to complete on slower networks.
     const timeout = setTimeout(() => controller?.abort(), 4000);
@@ -128,9 +167,12 @@ export function createTelemetry(options: Options) {
     if (!endpoint || !synchronize()) return;
     const sentGeneration = generation;
     // Bound each flush even while new groups are being recorded.
-    for (let remaining = counters.size; remaining > 0 && counters.size && generation === sentGeneration; remaining -= GROUPS_PER_BATCH) {
+    for (let remaining = counters.size + pendingFunnel.size; remaining > 0 && counters.size && generation === sentGeneration; remaining -= GROUPS_PER_BATCH) {
       await deliver(endpoint, sentGeneration);
     }
+    // Older standalone collectors reject the new operations. Keep existing
+    // counters in their own batches so they remain deliverable.
+    if (pendingFunnel.size && generation === sentGeneration) await deliver(endpoint, sentGeneration, true);
   }
   function flush() {
     if (!sending) sending = drain().catch(() => {}).finally(() => { sending = undefined; });
@@ -167,6 +209,11 @@ export function createTelemetry(options: Options) {
       fs.writeFileSync(file, JSON.stringify({ release, generation, browserFamily: browser_family, browserVersion: browser_version }), { mode: 0o600 });
       marker = file;
       recordSample(runtimeSample("host_start", release));
+      recordFunnel("extension_connected", runtimeSample("extension_connected", release));
+      const age = firstRunAgeDays(directory);
+      if (age !== undefined) for (const [days, bucket] of [[7, "d7_plus"], [30, "d30_plus"]] as const) {
+        if (age >= days) recordFunnel(bucket, runtimeSample("install_returned", release, { install_age_bucket: bucket }));
+      }
     } catch { /* Runtime health reporting is optional. */ }
     finally { starting = false; }
   }
@@ -183,16 +230,21 @@ export function createTelemetry(options: Options) {
     if (timer) clearInterval(timer);
     if (marker) { try { fs.unlinkSync(marker); } catch { /* Already removed. */ } marker = undefined; }
     await sending; // A running flush can leave groups queued while it was uploading.
-    await flush(); counters.clear();
+    await flush(); counters.clear(); pendingFunnel.clear();
   }
   return { record: (input: unknown) => recordSample(input), recordDecision: (input: TelemetrySample, usage?: DecisionUsage) => recordSample(input, undefined, usage),
+    recordSetup(release: string, harness_target: NonNullable<TelemetrySample["harness_target"]>, succeeded: boolean) {
+      const queued = recordFunnel(succeeded ? "setup_completed" : "setup_failed", runtimeSample("setup_completed", release,
+        { harness_target, adapter: "cli", ...(succeeded ? {} : { outcome: "failure", error_code: "OTHER" }) }));
+      if (queued && succeeded) firstRunAgeDays(directory);
+    },
     flush, start, close, status, configure,
     handle(method: string, params: Record<string, unknown> = {}) {
       if (method === "telemetry.status") return status();
       if (method === "telemetry.configure") return configure(params.enabled as boolean);
       if (method === "telemetry.record") {
         const { deadlineAt: _deadlineAt, ...sample } = params; // The browser IPC client adds this to every request.
-        recordSample(sample);
+        recordSample(sample, undefined, undefined, true);
         return { ok: true };
       }
       return undefined;

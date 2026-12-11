@@ -31,6 +31,7 @@ interface SetupEnvironment {
   registerHosts?: typeof applyRegistryChanges;
   nodeRuntime?: typeof chooseNodeRuntime;
   restart?: typeof offerRestart;
+  reportSetup?(directory: string, targets: readonly string[], succeeded: boolean): void;
 }
 
 export async function manageSetup(argv: string[], remove = false, environment: SetupEnvironment = {}) {
@@ -63,6 +64,20 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   const selected = explicit ?? await selectHarnesses(rows);
   if (!selected.length && !argv.includes("--all")) return { ok: true, applied: false, harnesses: rows };
   for (const id of selected) if (!rows.some(row => row.id === id)) throw new Error(`Unknown harness: ${id}`);
+  let succeeded = false;
+  try {
+    const result = await applySetup(argv, remove, environment, dir, rows, selected, explicit);
+    succeeded = true;
+    return result;
+  } finally {
+    if (!remove && !argv.includes("--dry-run")) {
+      try { environment.reportSetup?.(path.join(dir, "diagnostics"), selected, succeeded); }
+      catch { /* Diagnostics cannot change the setup outcome. */ }
+    }
+  }
+}
+
+async function applySetup(argv: string[], remove: boolean, environment: SetupEnvironment, dir: string, rows: Harness[], selected: string[], explicit: string[] | undefined) {
   const root = environment.root ?? packageRoot();
   const pkg = record(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as unknown);
   if (!remove && !fs.existsSync(path.join(root, "dist", "build-manifest.json"))) throw new Error("Build the runtime before setup: bun run build");

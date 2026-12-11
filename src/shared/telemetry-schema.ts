@@ -1,7 +1,11 @@
 import { z } from "zod";
+import { harnessClients } from "./harnesses.ts";
 
 export const telemetryToolSchema = z.enum(["browser_run", "browser_observe", "browser_session", "browser_finalize", "memory_status", "memory_query", "memory_search", "runtime"]);
-const runtimeOperationSchema = z.enum(["host_start", "unclean_exit", "extension_install", "extension_update", "decision", "registry_consent", "catalog", "embedding", "embedding_state", "memory_state"]);
+export const funnelOperationSchema = z.enum(["setup_completed", "extension_connected", "first_tool_call", "install_returned"]);
+export const telemetryHarnessTargetSchema = z.enum([...harnessClients, "multiple", "browser_only"]);
+export const installAgeBucketSchema = z.enum(["d7_plus", "d30_plus"]);
+const runtimeOperationSchema = z.enum(["host_start", "unclean_exit", "extension_install", "extension_update", "decision", "registry_consent", "catalog", "embedding", "embedding_state", "memory_state", ...funnelOperationSchema.options]);
 const observationModeSchema = z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]);
 const operationSchema = z.enum(["run", "observe", "session", "finalize", "status", "query", ...observationModeSchema.options, "open", "new-tab", "claim-tab", "reclaim-tab", "release-tab", "name", "configure", "unknown", ...runtimeOperationSchema.options]);
 const errorSchema = z.enum(["NONE", "OTHER", "TIMEOUT", "SETTLE_TIMEOUT", "TAB_UNHEALTHY", "STALE_OBSERVATION", "INVALID_REQUEST", "BROWSER_OPERATION_FAILED", "NO_BROWSER_PROFILE", "PROFILE_SELECTION_REQUIRED", "PROFILE_NOT_FOUND", "PROFILE_DISCONNECTED", "TARGET_NOT_FOUND", "TARGET_OBSTRUCTED", "AMBIGUOUS_TARGET", "STALE_TARGET", "ELEMENT_NOT_INTERACTABLE", "NODE_NOT_FOUND", "TAB_NOT_FOUND", "TAB_NOT_CONTROLLED", "TAB_ALREADY_OWNED", "BROWSER_HOST_UNRESPONSIVE", "BROWSER_HOST_ACCESS_DENIED", "NATIVE_HOST_DISCONNECTED", "CONNECTION_CLOSED", "VERSION_MISMATCH", "URL_POLICY_DENIED", "FILE_POLICY_DENIED", "UPLOAD_CONFIRMATION_REQUIRED", "UPLOAD_USER_DECLINED", "AUTHORIZATION_REQUIRED", "APPROVAL_REQUIRED", "APPROVAL_TOKEN_INVALID", "CAPABILITY_NOT_FOUND", "GUARDED_TAB", "NOT_SUPPORTED", "RESULT_TOO_LARGE", "RUNTIME_ADMISSION_FAILED"]);
@@ -41,6 +45,8 @@ export const telemetrySampleSchema = z.strictObject({
   decision_result: z.enum(["selected", "abstained", "timeout", "skipped", "unavailable", "cache", "failed", "cancelled"]).optional(),
   registry_consent: z.enum(["reads_enabled", "reads_disabled", "contribution_enabled", "contribution_disabled"]).optional(),
   catalog_usage: z.enum(["resolve_hit", "resolve_miss", "read"]).optional(),
+  harness_target: telemetryHarnessTargetSchema.optional(),
+  install_age_bucket: installAgeBucketSchema.optional(),
 });
 export type TelemetrySample = z.output<typeof telemetrySampleSchema>;
 export type RuntimeTelemetryOperation = z.output<typeof runtimeOperationSchema>;

@@ -300,6 +300,92 @@ test("dead host markers report an unclean exit once; normal shutdown clears its 
   await value.close(); expect(fs.readdirSync(markerDir)).toHaveLength(0);
 });
 
+test("setup, profile connection, a successful browser call and returns are bounded install milestones", async () => {
+  const root = directory();
+  const events: ReturnType<typeof telemetryBatchSchema.parse>["events"] = [];
+  const options = { directory: root, fetcher: (async (_url, init) => {
+    events.push(...telemetryBatchSchema.parse(JSON.parse(String(init?.body))).events);
+    return new Response(null, { status: 204 });
+  }) as typeof fetch };
+  const setup = client({ ...options, environment: () => ({}) });
+  setup.recordSetup("2.0.5", "multiple", false);
+  setup.recordSetup("2.0.5", "multiple", true);
+  await setup.close();
+  const duplicateSetup = client(options);
+  duplicateSetup.recordSetup("2.0.5", "codex", true);
+  await duplicateSetup.close();
+  expect(events.map(({ dimensions }) => [dimensions.operation, dimensions.outcome, dimensions.harness_target, dimensions.browser_family]))
+    .toEqual([["setup_completed", "failure", "multiple", "unknown"], ["setup_completed", "success", "multiple", "unknown"]]);
+
+  const first = client(options), concurrent = client(options);
+  await Promise.all([first.start("2.0.5"), concurrent.start("2.0.5")]);
+  first.handle("telemetry.record", { ...sample, outcome: "failure", error_code: "TIMEOUT" });
+  first.handle("telemetry.record", { ...sample, profileId: "fixture-profile" });
+  await first.flush();
+  expect(events.filter(({ dimensions }) => dimensions.operation === "first_tool_call")).toHaveLength(0);
+  for (const host of [first, concurrent]) host.handle("telemetry.record", { ...sample, deadlineAt: 100 });
+  await Promise.all([first.close(), concurrent.close()]);
+  expect(events.filter(({ dimensions }) => dimensions.operation === "extension_connected")).toHaveLength(1);
+  expect(events.filter(({ dimensions }) => dimensions.operation === "first_tool_call")).toMatchObject([
+    { count: 1, dimensions: { adapter: "mcp", outcome: "success" } },
+  ]);
+
+  for (const days of [6, 30, 31]) {
+    const time = new Date(Date.now() - days * 86400000);
+    fs.utimesSync(path.join(root, "first-run"), time, time);
+    const returning = client(options);
+    await returning.start("2.0.5");
+    await returning.close();
+    expect(events.filter(({ dimensions }) => dimensions.operation === "install_returned").map(({ dimensions }) => dimensions.install_age_bucket))
+      .toEqual(days === 6 ? [] : ["d7_plus", "d30_plus"]);
+  }
+  const serialized = JSON.stringify(events);
+  expect(serialized).not.toMatch(/first-run|deadlineAt|fixture-profile|generation|timestamp/);
+  expect(telemetrySampleSchema.safeParse({ ...sample, harness_target: "arbitrary" }).success).toBe(false);
+  expect(telemetrySampleSchema.safeParse({ ...sample, install_age_bucket: 30 }).success).toBe(false);
+});
+
+test("the counter cap and rejection by an older collector cannot mix or discard other batches", async () => {
+  const batches: string[][] = [];
+  const host = client({ fetcher: (async (_url, init) => {
+    const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
+    const operations = events.map(event => event.dimensions.operation);
+    batches.push(operations);
+    return new Response(null, { status: operations.includes("first_tool_call") ? 400 : 204 });
+  }) as typeof fetch });
+  for (let i = 0; i < 251; i++) host.record({ ...sample, release: `2.0.${i}` });
+  host.handle("telemetry.record", { ...sample });
+  await host.flush();
+  expect(batches.flat().filter(operation => operation === "run")).toHaveLength(250);
+  expect(batches.filter(operations => operations.includes("first_tool_call"))).toEqual([["first_tool_call"]]);
+  host.record(sample);
+  await host.flush();
+  expect(batches.at(-1)).toEqual(["run"]);
+});
+
+test("Firefox must allow delivery before a funnel milestone is claimed", async () => {
+  const root = directory();
+  let granted = false;
+  const operations: string[] = [];
+  const host = client({ directory: root, environment: () => ({ browserName: "Firefox" }),
+    allowed: () => telemetryPermission(true, async () => ({ data_collection: granted ? ["technicalAndInteraction"] : [] })),
+    fetcher: (async (_url, init) => {
+      operations.push(...telemetryBatchSchema.parse(JSON.parse(String(init?.body))).events.map(event => event.dimensions.operation));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch });
+  await host.start("2.0.5");
+  host.handle("telemetry.record", sample);
+  await host.flush();
+  expect(operations).toEqual([]);
+  expect(fs.readdirSync(root)).toEqual([]);
+  granted = true;
+  await host.start("2.0.5");
+  host.handle("telemetry.record", sample);
+  await host.flush();
+  expect(operations).toContain("first_tool_call");
+  expect(operations).toContain("extension_connected");
+});
+
 test("Zaraz receives bounded counters with transient IDs and no browsing context or returned script execution", async () => {
   const batch = { schema_version: 1, events: [{ dimensions: { ...sample, browser_family: "chromium", browser_major: 142, os_family: "windows" }, count: 4 }] };
   const first = zarazPayload(batch, "https://collector.example.test/diagnostics");
