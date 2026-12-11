@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { createAgentWorld } from "../src/browser/agent-world.ts";
 import { createAgentBrowserRuntime } from "../src/core/index.ts";
 import { pageSearchUnitsExpression } from "../src/browser/operations/index.ts";
 
@@ -39,38 +40,48 @@ const invoke = async (name, input) => {
   responseBytes += Buffer.byteLength(JSON.stringify(result));
   return result;
 };
-const evaluate = async expression => {
-  const result = await invoke("browser_cdp", { tabId, method: "Runtime.evaluate", params: { expression, returnByValue: true } });
-  if (result.exceptionDetails) throw new Error("Fixture evaluation failed");
-  return result.result.value;
-};
+const world = createAgentWorld({
+  cdp: (_context, tabId, method, params) => invoke("browser_cdp", { tabId, method, params }),
+  key: (_context, tabId) => String(tabId),
+});
+const evaluate = (expression, worldName) => world.evaluate({ sessionId }, tabId, expression, { world: worldName });
 try {
   const navigation = await invoke("browser_navigate", { url: `http://127.0.0.1:${server.address().port}`, waitUntil: "load" });
   tabId = navigation.tabId;
+  // Node IDs are scoped to the named world used by browser_dom_click.
+  if (await world.contextId({ sessionId }, tabId) === null) throw new Error("Fixture requires the Chromium agent world");
   for (let round = 0; round < rounds; round++) {
     for (const task of tasks) {
       const started = performance.now();
       const beforeCalls = toolCalls, beforeBytes = responseBytes;
-      const pageUnits = await evaluate(pageSearchUnitsExpression({ maxUnits: 700, scope: "page" }));
+      const pageUnits = await evaluate(pageSearchUnitsExpression({ maxUnits: 700, scope: "page" }), "agent");
       const rankStarted = performance.now();
       const ranking = await rankPageUnits({ query: task.query, units: pageUnits.units, mode: "lexical", maxResults: 5 });
       const rankMs = performance.now() - rankStarted;
       const top = ranking.results[0];
       const selected = top?.name ?? top?.text ?? null;
-      let clicked = false;
-      await evaluate("delete document.documentElement.dataset.last; true");
-      if (top?.interactive && typeof top.node_id === "string") {
-        try { await invoke("browser_dom_click", { tabId, nodeId: top.node_id }); clicked = true; } catch { /* Record failed actions. */ }
+      const actionable = top?.interactive === true && typeof top.node_id === "string";
+      const rankingMiss = !actionable || selected !== task.expected;
+      let clicked = false, dispatchError = null;
+      await evaluate("delete document.documentElement.dataset.last; true", "page");
+      if (actionable) {
+        try {
+          const result = await invoke("browser_dom_click", { tabId, nodeId: top.node_id });
+          if (result.clicked !== true) throw new Error("Click was not acknowledged");
+          clicked = true;
+        }
+        catch (error) { dispatchError = { code: error?.code ?? null, message: error instanceof Error ? error.message : String(error) }; }
       }
-      const state = await evaluate("document.documentElement.dataset.last ?? null");
+      const state = await evaluate("document.documentElement.dataset.last ?? null", "page");
       const correct = clicked && state === String(controls.indexOf(task.expected));
-      samples.push({ round, task: task.id, expected: task.expected, selected, correct, clicked, rankMs, wallMs: performance.now() - started,
+      samples.push({ round, task: task.id, expected: task.expected, selected, correct, clicked, rankingMiss, dispatchError, rankMs, wallMs: performance.now() - started,
         toolCalls: toolCalls - beforeCalls, responseBytes: responseBytes - beforeBytes });
     }
   }
   const percentile = (values, p) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1];
   const result = { scope: "Synthetic held-out browser extraction, local lexical ranking and DOM action; no agent planning or cloud calls", rounds,
-    accuracy: { correct: samples.filter(sample => sample.correct).length, total: samples.length },
+    accuracy: { correct: samples.filter(sample => sample.correct).length, total: samples.length,
+      rankingMisses: samples.filter(sample => sample.rankingMiss).length, dispatchErrors: samples.filter(sample => sample.dispatchError).length },
     wall: { p50Ms: percentile(samples.map(s => s.wallMs), 0.5), p95Ms: percentile(samples.map(s => s.wallMs), 0.95) },
     ranking: { p50Ms: percentile(samples.map(s => s.rankMs), 0.5), p95Ms: percentile(samples.map(s => s.rankMs), 0.95) },
     toolCalls, responseBytes, cpuMicros: process.cpuUsage(cpu), peakRss: process.resourceUsage().maxRSS, samples };

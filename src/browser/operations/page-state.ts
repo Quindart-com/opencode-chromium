@@ -5,7 +5,9 @@ export function pageStateSource() {
     const agentFrameId = globalThis.__agentBrowserFrameId || 'main';
     let agentState = globalThis.__agentBrowserPageState;
     if (!agentState || agentState.document !== document) {
-      const documentId = (globalThis.crypto?.randomUUID?.() || (performance.timeOrigin + '-' + Math.random().toString(36).slice(2)));
+      const documentId = globalThis.crypto?.getRandomValues && typeof btoa === 'function'
+        ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replaceAll('+', '-').replaceAll('/', '_').slice(0, -2)
+        : globalThis.crypto?.randomUUID?.() || (performance.timeOrigin + '-' + Math.random().toString(36).slice(2));
       agentState = { document, documentId, nodes: new Map(), ids: new WeakMap(), next: 1, revision: 0, changedAt: performance.now() };
       const relevant = node => {
         const element = node?.nodeType === 1 ? node : node?.parentElement;
