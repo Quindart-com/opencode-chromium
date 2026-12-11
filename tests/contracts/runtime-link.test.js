@@ -177,17 +177,13 @@ test("link targets installed browsers plus already-registered ones", () => {
 // with "Specified native messaging host not found".
 test("link targets always include the shared Chromium root", () => {
   const dir = tempDir("runtime-link-shared-root-");
+  const previous = process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE;
   try {
-    // A browser is only a target here when its executable is absent, which is
-    // exactly the condition that used to drop `chrome`.
-    const installed = new Set(installedBrowsers());
-    const absent = browserIds().filter((browser) => !installed.has(browser));
-    const targets = linkTargets(dir);
-    for (const browser of ["chrome", ...absent.filter((id) => id !== "chrome")]) {
-      assert.equal(targets.includes("chrome"), true, `${browser} must not remove the shared Chrome root`);
-    }
-    assert.equal(targets.includes("chrome"), true, "chrome is always targeted");
+    process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE = path.join(dir, "missing-chrome");
+    assert.ok(linkTargets(dir).includes("chrome"), "Chrome is targeted even when its executable is absent");
   } finally {
+    if (previous === undefined) delete process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE;
+    else process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE = previous;
     removeDir(dir);
   }
 });

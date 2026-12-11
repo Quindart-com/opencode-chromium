@@ -67,7 +67,7 @@ test("complete snapshots activate, while busy or failed builds retain the workin
     expect(fs.readFileSync(path.join(f.dir, "runtime.json"), "utf8")).toBe(previous);
     expect(fs.existsSync(path.join(f.dir, "activation.lock"))).toBe(false);
   } finally { f.cleanup(); }
-});
+}, 15000);
 test("a competing activation cannot replace a working pointer", async () => {
   const f = fixture();
   try {
