@@ -154,20 +154,7 @@ test("extension id sources are merged, not narrowed", () => {
 // Dropping a registration for a browser whose executable we cannot find would
 // break a working setup, so previously registered browsers are always kept.
 test("link targets installed browsers plus already-registered ones", () => {
-  const dir = tempDir("runtime-link-targets-");
-  try {
-    const targets = linkTargets(dir);
-    for (const browser of installedBrowsers()) assert.equal(targets.includes(browser), true, `${browser} is installed but not targeted`);
-    fs.writeFileSync(path.join(dir, "com.opencode.browser.plugin.brave.json"), JSON.stringify({
-      name: HOST_NAME,
-      path: "C:/launcher/opencode-browser-host.cmd",
-      allowed_origins: ["chrome-extension://aaa/"],
-    }), "utf8");
-    const updatedTargets = linkTargets(dir);
-    assert.equal(new Set(updatedTargets).size, updatedTargets.length, "targets must be unique");
-  } finally {
-    removeDir(dir);
-  }
+  assert.deepEqual(linkTargets(undefined, { installed: ["edge"], registered: ["brave", "edge"] }), ["edge", "chrome", "brave"]);
 });
 
 // Chromium resolves a native messaging host through several registry roots and
@@ -176,14 +163,5 @@ test("link targets installed browsers plus already-registered ones", () => {
 // executable is absent leaves the host invisible and every connectNative fails
 // with "Specified native messaging host not found".
 test("link targets always include the shared Chromium root", () => {
-  const dir = tempDir("runtime-link-shared-root-");
-  const previous = process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE;
-  try {
-    process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE = path.join(dir, "missing-chrome");
-    assert.ok(linkTargets(dir).includes("chrome"), "Chrome is targeted even when its executable is absent");
-  } finally {
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE;
-    else process.env.OPENCODE_BROWSER_CHROME_EXECUTABLE = previous;
-    removeDir(dir);
-  }
+  assert.deepEqual(linkTargets(undefined, { installed: [], registered: [] }), ["chrome"]);
 });
