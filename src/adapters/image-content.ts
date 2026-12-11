@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import type { ArtifactStore } from "../core/artifacts.ts";
+import { failureHint } from "../core/failure-context.ts";
 import { isRecord,record } from "../shared/values.ts";
 export type ImageCandidate = { mimeType: string; base64?: string; artifactId?: string; uri?: string } & Record<string, unknown>;
 export function inlineImagePayload(value: unknown): (ImageCandidate & { base64: string }) | null {
@@ -63,7 +64,15 @@ function withoutViewRepeats(value: Record<string, unknown>) {
   return copy;
 }
 
+function compactError(value: Record<string, unknown>) {
+  if (value.hint === failureHint("INVALID_REQUEST")) return { ...value, hint: "Check the arguments, profile and tab before retrying once." };
+  if (value.hint !== failureHint("BROWSER_OPERATION_FAILED")) return value;
+  return { ...value, hint: value.code === "CAPABILITY_PACK_NOT_FOUND"
+    ? "Check the capability pack name." : "Re-read the page and revise the step before retrying." };
+}
+
 function compactObservation(value: Record<string, unknown>) {
+  if (isRecord(value.error)) return { ...value, error: compactError(value.error) };
   const frame = record(value.observation).frameId;
   if (typeof frame !== "string") return withoutViewRepeats(value);
   const withoutFrame = (node: unknown) => {
@@ -101,10 +110,13 @@ export function agentText(value: unknown, profile?: unknown) {
   if (!isRecord(value)) return value;
   const { pluginVersion: _version, ...copy } = value;
   if (typeof profile === "string" && copy.profileId === profile) delete copy.profileId;
+  if (isRecord(value.error)) copy.error = compactError(value.error);
   if (Array.isArray(value.results)) copy.results = value.results.map((step, position) => {
     if (!isRecord(step)) return step;
     const { index, ...rest } = step;
-    const compact: Record<string, unknown> = index === position ? rest : step;
+    const compact: Record<string, unknown> = index === position ? rest : { ...step };
+    if (isRecord(step.error)) compact.error = compactError(step.error);
+    if (isRecord(step.settle) && isRecord(step.settle.error)) compact.settle = { ...step.settle, error: compactError(step.settle.error) };
     if (isRecord(step.result)) {
       const { profileId, tabId, ...result } = step.result;
       compact.result = { ...result,

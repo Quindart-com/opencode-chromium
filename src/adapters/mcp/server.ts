@@ -144,7 +144,11 @@ export async function registerCoreTools(server: McpServer, runtime: AgentBrowser
         };
       } catch (error) {
         const result = { ok: false, status: "invalid_request", sessionId: fallbackSessionId, error: { code: "INVALID_REQUEST", message: errorMessage(error), retryable: false, uncertain: false } };
-        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: { ...contractMetadata(), ...result }, isError: true };
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: { ...contractMetadata(), ...result, error: { ...result.error, message: error instanceof Error ? error.message : String(error) } },
+          isError: true,
+        };
       }
     }));
   }

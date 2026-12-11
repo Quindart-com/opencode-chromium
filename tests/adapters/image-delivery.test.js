@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { z } from "zod";
 import { createOpenCodeSetup } from "../../src/adapters/opencode/index.ts";
-import { mcpImageContent, sanitizeImagePayloads } from "../../src/adapters/mcp/server.ts";
+import { mcpImageContent, registerCoreTools, sanitizeImagePayloads } from "../../src/adapters/mcp/server.ts";
+import { responseMetadata } from "../../src/core/versions.ts";
 
 process.env.OPENCODE_BROWSER_MEMORY = "0";
 
@@ -106,6 +108,30 @@ test("payload sanitizers strip nested inline base64", () => {
   assert.equal(sanitized.result.base64, undefined);
   assert.equal(sanitized.result.base64Bytes, 2);
   assert.equal(sanitized.result.mimeType, "image/png");
+});
+
+test("MCP compacts validation text and hints while preserving structured errors", async () => {
+  const runtime = fakeRuntime();
+  const validation = z.object({ label: z.string() }).safeParse({ label: 1 }).error;
+  runtime.run = async () => { throw validation; };
+  const tools = new Map();
+  await registerCoreTools({
+    registerTool(name, _schema, handler) { tools.set(name, handler); },
+    registerResource() {},
+  }, runtime, "s");
+  const run = tools.get("browser_run");
+  const invalid = await run({});
+  const error = { code: "INVALID_REQUEST", message: validation.message, retryable: false, uncertain: false };
+  assert.equal(JSON.stringify(invalid.structuredContent),
+    JSON.stringify({ ...responseMetadata(), ok: false, status: "invalid_request", sessionId: "s", error }));
+  assert.match(JSON.parse(invalid.content[0].text).error.message, /^label: /);
+
+  error.hint = "Check the step arguments with the selected profile and tab, then retry once.";
+  runtime.run = async () => ({ ok: false, status: "partial", sessionId: "s", tabId: 7,
+    results: [{ index: 2, result: { tabId: 7 }, error }] });
+  const partial = await run({});
+  assert.deepEqual(partial.structuredContent.results[0], { index: 2, result: { tabId: 7 }, error });
+  assert.equal(JSON.parse(partial.content[0].text).results[0].error.hint, "Check the arguments, profile and tab before retrying once.");
 });
 
 test("agent text drops only exact repeats and keeps every distinct value", async () => {
