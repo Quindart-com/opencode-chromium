@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createServer, type IncomingMessage, type RequestListener } from "node:http";
 import { createSiteOperations } from "../../src/browser/site-operations.ts";
+import { createCatalogClient } from "../../src/site-registry/catalog-client.ts";
 import { configuredRegistryOrigin, configureSite, createSiteResolver, pilotSite, registryRequest, siteGrant, storyId, validateSiteRead } from "../../src/site-registry/client.ts";
 import { catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
 import { fieldsForTask } from "../../src/site-registry/intent.ts";
@@ -87,6 +88,23 @@ test("a generated catalog answers another resource without any site-specific run
   await expect(read()).rejects.toThrow();
   incognito = true;
   await expect(read()).rejects.toThrow("SITE_TAB_UNAVAILABLE");
+});
+
+test("an already connected reader discovers a published catalog after a brief miss", async () => {
+  let now = 0, published = false, manifestRequests = 0;
+  const catalog = createCatalogClient(async (_profile, route) => {
+    if (route === "catalog-index") return { v: 1, sites: [site] };
+    manifestRequests++;
+    return { ...manifest, operations: published ? manifest.operations : [] };
+  }, () => now);
+  const target = { profile: "fixture", grant: "fixture-grant", url: new URL("https://" + site + "/projects/alpha") };
+  expect(await catalog.resolve(target, "project stars")).toEqual([]);
+  published = true;
+  now = 4999;
+  expect(await catalog.resolve(target, "project stars")).toEqual([]);
+  now = 5000;
+  expect(await catalog.resolve(target, "project stars")).toEqual(manifest.operations);
+  expect(manifestRequests).toBe(2);
 });
 
 test("demand considers only admitted routes and does not transmit the visited hostname or resource during discovery", async () => {

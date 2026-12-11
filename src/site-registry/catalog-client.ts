@@ -19,13 +19,13 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
     if (hit && hit.expiry > now()) return hit.pending;
     if (cache.size >= 128) cache.delete(cache.keys().next().value!);
     const pending = request(target.profile, route, { v: 1, ...(site ? { site } : {}) }, AbortSignal.timeout(5000), target.grant);
-    cache.set(key, { expiry: now() + cacheMs, pending });
-    // Share in-flight fetches, and retry transient errors later. Keep negative
-    // protocol results briefly to avoid probing older installations on every read.
-    void pending.catch(() => {
-      const entry = cache.get(key);
-      if (entry?.pending === pending) entry.expiry = now() + 5000;
-    });
+    const entry = { expiry: now() + cacheMs, pending };
+    cache.set(key, entry);
+    const retrySoon = () => { entry.expiry = now() + 5000; };
+    // Newly published operations should appear quickly after a pre-publication miss.
+    void pending.then(value => {
+      if (route === "catalog-site" && !catalogManifest.safeParse(value).data?.operations.length) retrySoon();
+    }, retrySoon);
     return pending;
   }
 
