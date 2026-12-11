@@ -16,7 +16,6 @@ import { prepareRows,sqlProjection } from "./database.ts";
 import type { EmbeddingResult } from "./embedding-service.ts";
 import { chainSearchText } from "./privacy.ts";
 import { chainFingerprintScope } from "./recipe.ts";
-import { SCHEMA_DDL } from "./schema.ts";
 
 import { isoNow,tryRemoveAsync,type ReindexResult,type UsageEvent } from "./store-foundation.ts";
 import { MemoryStoreQuery } from "./store-query.ts";
@@ -249,7 +248,6 @@ export function openMemoryStore(options: ConstructorParameters<typeof MemoryStor
   return new MemoryStore(options);
 }
 
-export { SCHEMA_DDL as schemaDdl };
 
 export function daysBetween(now: number, thenMs: number) {
   return Math.max(0, (now - thenMs) / (24 * 60 * 60 * 1000));

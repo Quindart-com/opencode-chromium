@@ -4,13 +4,12 @@ import path from "node:path";
 import { URL } from "node:url";
 import { isMainThread,parentPort,Worker,workerData } from "node:worker_threads";
 import { record } from "../../src/shared/values.ts";
+import { configureTransformersCache } from "./model-cache.ts";
 import { localModelCatalog } from "./model-catalog.ts";
 import { semanticModels } from "./semantic-models.ts";
 import { type Extractor,type LoadState,type Reranker,type SemanticModel } from "./semantic-types.ts";
 import { embeddingObservation,embeddingObservationSchema,type EmbeddingObservation } from "./telemetry/usage.ts";
-export { SEMANTIC_MODELS } from "./semantic-models.ts";
-
-import { configureSemanticSettingsHooks,effectiveModel,ensureSemanticDirs,getSemanticSettings,MODEL_CACHE_ENV,modelById,modelCacheDir,semanticDataDir } from "./semantic-settings.ts";
+import { configureSemanticSettingsHooks,effectiveModel,getSemanticSettings,MODEL_CACHE_ENV,modelById,modelCacheDir,semanticDataDir } from "./semantic-settings.ts";
 export const IS_SEMANTIC_WORKER = !isMainThread && workerData?.role === "semantic-search";
 
 export const SEARCH_STRATEGIES = ["lexical", "auto", "semantic", "deep"];
@@ -135,17 +134,6 @@ export function semanticWorkerRequest(method: string, params: Record<string, unk
   });
 }
 
-export async function configureTransformersCache() {
-  const runtime = await import("@huggingface/transformers");
-  const { env } = runtime;
-  ensureSemanticDirs();
-  env.cacheDir = modelCacheDir();
-  env.allowLocalModels = true;
-  // Remote model files are only used for first-time downloads. Inference runs locally.
-  env.allowRemoteModels = true;
-  return runtime;
-}
-
 export function updateLoadState(patch: Partial<LoadState>) {
   Object.assign(loadState, patch);
 }
@@ -223,7 +211,7 @@ export async function loadEmbedding(model: SemanticModel, source: EmbeddingObser
 
 async function createEmbedding(model: SemanticModel) {
   await unloadModelsExcept(model.id);
-  const { AutoTokenizer, AutoModel, pipeline, Tensor } = await configureTransformersCache();
+  const { AutoTokenizer, AutoModel, pipeline, Tensor } = await configureTransformersCache(modelCacheDir);
   const options = {
     dtype: model.embedding.dtype,
     session_options: ONNX_SESSION_OPTIONS,
@@ -259,7 +247,7 @@ export async function loadReranker(model: SemanticModel) {
   if (!config) return null;
   const existing = rerankers.get(model.id);
   if (existing) return existing;
-  const { AutoTokenizer, AutoModelForCausalLM } = await configureTransformersCache();
+  const { AutoTokenizer, AutoModelForCausalLM } = await configureTransformersCache(modelCacheDir);
   const tokenizer = await AutoTokenizer.from_pretrained(config.id, {
     progress_callback: progressFor(model, "reranker-tokenizer"),
   });
@@ -292,7 +280,7 @@ export async function prepareSemanticModelLocal(modelId = getSemanticSettings().
   }
   if (loadingByModel.has(model.id)) return loadingByModel.get(model.id);
 
-  configureTransformersCache();
+  configureTransformersCache(modelCacheDir);
   updateLoadState({ state: "loading", modelId: model.id, component: "embedding", startedAt: nowIso(), completedAt: null, error: null, file: null, progress: null });
 
   const loading = (async () => {
