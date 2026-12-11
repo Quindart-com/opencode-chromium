@@ -15,26 +15,20 @@ import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegi
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
 import { record } from "../../src/shared/values.ts";
-import { handleDecisionHostMethod,type ReportDecision } from "./decisions/index.ts";
-import { decisionSearch } from "./decisions/search.ts";
+import type { ReportDecision } from "./decisions/index.ts";
 import { providerStatus } from "./decisions/settings.ts";
-import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
-import { createFirefoxHost } from "./firefox/backend.ts";
+import type { createFirefoxHost } from "./firefox/backend.ts";
 import { EmbedQueue,MemoryStore,embeddingEnabled } from "./memory/index.ts";
 import { PatternSharing } from "./memory/pattern-sharing.ts";
 import { memoryCommandSchema, sessionMemoryCommand } from "./memory/session-commands.ts";
 import { configureNetworkFamilyFallback } from "./network-policy.ts";
 import type { RelayState } from "./rpc-relay.ts";
 import { RpcRelay } from "./rpc-relay.ts";
-import { configureEmbeddingDiagnostics } from "./semantic-runtime.ts";
-import { embedMemoryTexts,getSemanticSettings,handleSemanticHostMethod,rankPageUnits } from "./semantic-search.ts";
-import { DISABLE_MODEL_ENV } from "./semantic-settings.ts";
-import { rankInputSchema } from "./semantic-types.ts";
+import { DISABLE_MODEL_ENV,getSemanticSettings } from "./semantic-settings.ts";
 import { createSiteGeneration } from "./site-generation.ts";
 import { createUploadFiles } from "./uploads.ts";
 import { createTelemetry,runtimeSample } from "./telemetry/index.ts";
 import { decisionSample,embeddingModel } from "./telemetry/usage.ts";
-import { handleVisualHostMethod } from "./visual-map.ts";
 
 const PLUGIN_NAME = PRODUCT.pluginId;
 const PROTOCOL_VERSION = "1";
@@ -55,9 +49,15 @@ const telemetry = createTelemetry({ environment: () => state.profile,
     return record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true;
   } });
 const reportDecision: ReportDecision = sample => telemetry.recordDecision(decisionSample(nativeHostVersion, sample), sample.usage);
-configureEmbeddingDiagnostics(sample => telemetry.record(runtimeSample("embedding", nativeHostVersion, {
-  ...sample, ...(sample.embedding_error ? { outcome: "failure", error_code: "OTHER" } : {}),
-})));
+let semantic: Promise<typeof import("./semantic-search.ts")> | undefined;
+function loadSemantic() {
+  return semantic ??= import("./semantic-search.ts").then(search => {
+    search.configureEmbeddingDiagnostics(sample => telemetry.record(runtimeSample("embedding", nativeHostVersion, {
+      ...sample, ...(sample.embedding_error ? { outcome: "failure", error_code: "OTHER" } : {}),
+    })));
+    return search;
+  });
+}
 
 function reportEmbeddingState(source: "search" | "memory") {
   const settings = getSemanticSettings();
@@ -118,7 +118,7 @@ function registerProfile(profile: ProfileHello) {
 
 let memoryStore: MemoryStore | null = null;
 const memoryQueue = new EmbedQueue({
-  embed: embeddingEnabled() ? async (texts) => embedMemoryTexts(texts) : null,
+  embed: embeddingEnabled() ? async texts => (await loadSemantic()).embedMemoryTexts(texts) : null,
   onResults: (rows, model, dims, embeddingProfile) => {
     if (!memoryStore) return;
     memoryStore.applyEmbeddings(rows, model, dims, embeddingProfile);
@@ -127,7 +127,7 @@ const memoryQueue = new EmbedQueue({
   },
 });
 if (embeddingEnabled()) memoryQueue.setQueryEmbedder(async (query) => {
-  const result = await embedMemoryTexts([query]);
+  const result = await (await loadSemantic()).embedMemoryTexts([query]);
   return {
     vector: result?.vectors?.[0] ?? null,
     model: result?.model ?? null,
@@ -163,9 +163,7 @@ function reconcileSiteApis(profile: string) {
 const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId,
   profile => siteEnabled(profile) ? patterns?.grant(profile) : null);
 const uploadFiles = createUploadFiles();
-const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent: (tabId, method, params) => {
-  void relay.requestExtension("firefox.event", { tabId, method, params }).catch(() => {});
-} });
+let firefoxHost: Promise<ReturnType<typeof createFirefoxHost>> | undefined;
 const relay: RpcRelay = new RpcRelay({
   state,
   extensionWriter: (message: unknown) => writeFrame(process.stdout, message),
@@ -224,31 +222,37 @@ const relay: RpcRelay = new RpcRelay({
       }
       return diagnosticsTelemetry;
     }
-    const firefox = await firefoxHost(method, params);
-    if (firefox !== undefined) return firefox;
+    if (method.startsWith("firefox.")) {
+      firefoxHost ??= import("./firefox/backend.ts").then(({ createFirefoxHost }) => createFirefoxHost({
+        getProfile: () => state.profile, onEvent: (tabId, method, params) => {
+          void relay.requestExtension("firefox.event", { tabId, method, params }).catch(() => {});
+        },
+      }));
+      return (await firefoxHost)(method, params);
+    }
     if (method.startsWith("uploads.")) return uploadFiles(method, params);
     if (method === "runtime.activity") {
       const idle = await relay.requestExtension("runtime.canReconnect", {}, 1500).catch(() => null);
       return { ...relay.activity(), extensionIdle: record(idle).idle === true, nativeHostVersion };
     }
-    const decision = await handleDecisionHostMethod(method, params, reportDecision);
-    if (decision !== undefined) return decision;
+    if (method.startsWith("decision.")) return (await import("./decisions/index.ts")).handleDecisionHostMethod(method, params, reportDecision);
     if (method === "semantic.rankPageUnits") {
+      const [{ decisionSearch }, { rankInputSchema }, { rankPageUnits }] = await Promise.all([
+        import("./decisions/search.ts"), import("./semantic-types.ts"), loadSemantic(),
+      ]);
       const ranked = await decisionSearch(params, input => rankPageUnits(rankInputSchema.parse(input)), async () => {
         const result = await relay.requestExtension("decisionImage", params, 750);
         return typeof record(result).image === "string" ? String(record(result).image) : undefined;
       }, reportDecision);
       if (ranked !== undefined) return ranked;
     }
-    const semantic = await handleSemanticHostMethod(method, params);
-    if (semantic !== undefined) {
+    if (method.startsWith("semantic.")) {
+      const result = await (await loadSemantic()).handleSemanticHostMethod(method, params);
       if (method === "semantic.setSettings") { reportEmbeddingState("search"); reportEmbeddingState("memory"); }
-      return semantic;
+      return result;
     }
-    const visual = await handleVisualHostMethod(method, params);
-    if (visual !== undefined) return visual;
-    const diagnostics = handleDiagnosticsHostMethod(method, params);
-    if (diagnostics !== undefined) return diagnostics;
+    if (method.startsWith("visual.")) return (await import("./visual-map.ts")).handleVisualHostMethod(method, params);
+    if (method.startsWith("diagnostics.")) return (await import("./diagnostics/index.ts")).handleDiagnosticsHostMethod(method, params);
     if (method.startsWith("memory.")) return handleMemoryHostMethod(method, params, fromExtension);
     return undefined;
   },
@@ -386,7 +390,7 @@ function shutdownHost(reason: string|undefined, exitCode = 0) {
     cleanupProfileRegistration();
     relay.shutdown(reason);
     server.close(async () => {
-      await firefoxHost.close();
+      await (await firefoxHost?.catch(() => undefined))?.close();
       cleanupSocketPath();
       process.exit(exitCode);
     });

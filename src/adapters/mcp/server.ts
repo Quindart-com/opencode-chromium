@@ -22,7 +22,7 @@ import { createCoreRegistry,createMemoryRegistry } from "../../core/registry.ts"
 import { createAgentBrowserRuntime } from "../../core/runtime.ts";
 import { agentInputSchema } from "../../core/schema-adapters.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
-import { memoryEnabledForServer } from "../../memory/index.ts";
+import { memoryEnabledForServer } from "../../memory/config.ts";
 import { identifyHarness } from "../../shared/connections.ts";
 import { trackRuntime } from "../runtime-activity.ts";
 
@@ -198,7 +198,13 @@ export async function serveStdio(options: ServerOptions, runtime: AgentBrowserRu
   const server = await createServer({ runtime, fallbackSessionId });
   const onclose = server.server.onclose;
   server.server.onclose = () => { onclose?.(); void runtime.close(); };
-  await server.connect(new StdioServerTransport());
+  const transport = new StdioServerTransport();
+  const send = transport.send.bind(transport);
+  transport.send = async message => {
+    await send(message);
+    if ("result" in message && Array.isArray(message.result.tools)) void runtime.legacyToolsPromise.catch(() => {});
+  };
+  await server.connect(transport);
   return server;
 }
 

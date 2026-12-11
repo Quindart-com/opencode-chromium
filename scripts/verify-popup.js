@@ -691,7 +691,7 @@ try {
   await retryUpdates.waitFor({ state: "hidden" });
 
   rejectUpdatePreference = true;
-  await automatic.uncheck();
+  await automatic.click();
   await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
   assert.equal(await automatic.isChecked(), true, "unsupported writes do not change the recorded preference");
   assert.equal(await components.count(), installed.length);
@@ -876,6 +876,18 @@ try {
     }
   }
   assert.deepEqual(errors, []);
+  await page.evaluate(() => sessionStorage.removeItem("review-locale"));
+  await page.route(/\/chunks\/ProfileMenu-[^/]+\.js$/, route => route.abort(), { times: 1 });
+  await page.reload();
+  await page.locator("#open-profiles").click();
+  await page.getByRole("alert").filter({ hasText: fixtureMessages.assistanceStatusUnavailable }).waitFor();
+  assert.equal(await page.locator(".back-button").isVisible(), true);
+  assert.equal(await page.locator("#app-footer").isVisible(), true);
+  await page.getByRole("button", { name: fixtureMessages.retry, exact: true }).click();
+  await page.locator("#rename-profile").waitFor();
+  await page.locator(".back-button").click();
+  await page.locator("#open-settings").click();
+  await page.getByRole("heading", { name: fixtureMessages.permissionsTitle, exact: true }).waitFor();
   const legacyRequests = [];
   await page.route("**/rpc", async route => {
     const message = route.request().postDataJSON();
@@ -884,7 +896,6 @@ try {
     legacyRequests.push(message.params);
     return route.fulfill({ json: { result: { state: "requested" } } });
   });
-  await page.evaluate(() => sessionStorage.removeItem("review-locale"));
   await page.clock.install();
   await page.goto(popupUrl);
   await page.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) }).click();

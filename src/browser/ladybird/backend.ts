@@ -3,7 +3,7 @@ import type { BrowserContext } from "../../core/tool-definition.ts";
 import { record } from "../../shared/values.ts";
 import { parseKeyPress } from "../keyboard.ts";
 import { pageStateExpression } from "../operations/page-state.ts";
-import { LADYBIRD_LABEL,LADYBIRD_PROFILE,readLadybirdConfig } from "./config.ts";
+import { LADYBIRD_LABEL,LADYBIRD_PROFILE,assertLadybirdPolicy,readLadybirdConfig,unsupportedLadybird } from "./config.ts";
 import { ladybirdNodeId,observeLadybird,renderLadybirdView,searchLadybird } from "./observation.ts";
 import { elementId,elementValue,LadybirdSession,publicLadybirdTab,staleLadybirdRef,type LadybirdTab } from "./session.ts";
 
@@ -21,16 +21,6 @@ const WEBDRIVER_KEYS: Record<string, string> = {
   ArrowLeft: "\uE012", ArrowUp: "\uE013", ArrowRight: "\uE014", ArrowDown: "\uE015",
   Insert: "\uE016", Delete: "\uE017", Meta: "\uE03D",
 };
-
-export function unsupportedLadybird(feature: string) {
-  return new BrowserRuntimeError("Ladybird (Experimental) does not support " + feature + ".", { code: "UNSUPPORTED_CAPABILITY" });
-}
-
-export function assertLadybirdPolicy(context: BrowserContext) {
-  if (context.urlPolicy?.allowedOrigins.length || context.urlPolicy?.blockedOrigins.length) {
-    throw unsupportedLadybird("sessions with origin rules because WebDriver cannot enforce them across redirects");
-  }
-}
 
 function checkDeadline(context: BrowserContext) {
   if (context.deadlineAt && Date.now() >= context.deadlineAt) {

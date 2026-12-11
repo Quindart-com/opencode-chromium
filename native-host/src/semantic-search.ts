@@ -4,7 +4,7 @@ import { embeddingResultSchema,type EmbeddingResult } from "./memory/embedding-s
 import { embeddingInputSchema,rankInputSchema,settingsInputSchema,type EmbeddingInput } from "./semantic-types.ts";
 export { SEMANTIC_MODELS } from "./semantic-models.ts";
 export { rankPageUnits } from "./semantic-ranking.ts";
-export { deleteSemanticModel,prepareSemanticModel,SEARCH_STRATEGIES,semanticStatus } from "./semantic-runtime.ts";
+export { configureEmbeddingDiagnostics,deleteSemanticModel,prepareSemanticModel,SEARCH_STRATEGIES,semanticStatus } from "./semantic-runtime.ts";
 export { embeddingProfileFor,getSemanticSettings,semanticDataDir,semanticModelFor,setSemanticSettings,truncateAndRenormalize } from "./semantic-settings.ts";
 
 import { baseRanking,embedTexts,formatRanking,modelQuery,rankPageUnitsLocal } from "./semantic-ranking.ts";

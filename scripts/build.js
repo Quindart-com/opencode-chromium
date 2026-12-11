@@ -70,7 +70,7 @@ const options = {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
   rootDir: root, outDir: stage, allowJs: false, strict: true, skipLibCheck: true,
   noUncheckedIndexedAccess: true, noImplicitOverride: true, noFallthroughCasesInSwitch: true, noEmitOnError: true, rewriteRelativeImportExtensions: true,
-  sourceMap: true, inlineSources: false, declaration: true,
+  declaration: true,
 };
 const program = ts.createProgram(rootNames, options);
 const diagnostics = ts.getPreEmitDiagnostics(program);

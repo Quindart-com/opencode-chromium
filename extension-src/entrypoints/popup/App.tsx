@@ -1,19 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { t } from "../../i18n";
 import { sendMessage, type NativeStatus, type Profile } from "./api";
 import ConnectionView from "./ConnectionView";
-import DecisionOverview from "./DecisionOverview";
 import HarnessConnections from "./HarnessConnections";
 import HomeStatus, { CapabilityDetail } from "./HomeStatus";
 import { routeTitles, type PopupRoute } from "./navigation";
 import RuntimeSetup from "./RuntimeSetup";
 import Icon from "./Icon";
+import LazyRouteBoundary from "./LazyRouteBoundary";
 import MemoryView from "./MemoryView";
-import ProfileMenu from "./ProfileMenu";
 import { FooterInvitation } from "./RepositoryStar";
 import SettingsView from "./SettingsView";
 import { VersionNotice } from "./RuntimeUpdates";
+
+const DecisionOverview = lazy(() => import("./DecisionOverview"));
+const ProfileMenu = lazy(() => import("./ProfileMenu"));
 
 function useNativeStatus(): NativeStatus {
   const [status, setStatus] = useState<NativeStatus>({ state: "unknown" });
@@ -70,7 +72,7 @@ function useNativeStatus(): NativeStatus {
 type Location = { route: PopupRoute; opener: string; scroll: number };
 
 export default function App(): React.JSX.Element {
-  const [history, setHistory] = useState<Location[]>([{ route: "home", opener: "", scroll: 0 }]);
+  const [history, setHistory] = useState<Location[]>(() => window.history.state?.popupRetryHistory ?? [{ route: "home", opener: "", scroll: 0 }]);
   const route = history[history.length - 1]!.route;
   const [profile, setProfile] = useState<Profile | null>(null);
   const profileRevision = useRef(0);
@@ -80,6 +82,9 @@ export default function App(): React.JSX.Element {
   const scroller = useRef<HTMLDivElement>(null);
   const restore = useRef<Location | null>(null);
   const previous = useRef(route);
+  useEffect(() => {
+    if (window.history.state?.popupRetryHistory) window.history.replaceState(null, "");
+  }, []);
   useEffect(() => {
     let active = true;
     const revision = ++profileRevision.current;
@@ -108,11 +113,16 @@ export default function App(): React.JSX.Element {
     restore.current = history[history.length - 1]!;
     setHistory(current => current.slice(0, -1));
   }
+  function retryRoute() {
+    // A fresh document clears the rejected module import and restores this route.
+    window.history.replaceState({ popupRetryHistory: history }, "");
+    window.location.reload();
+  }
   const parentRoute = history.at(-2)?.route;
   const parentLabel = !parentRoute || parentRoute === "home" ? "OpenCode Browser" : t(routeTitles[parentRoute]);
   const profileLabel = [profile?.profileLabel, t("thisBrowserShort")].filter(Boolean).join(" · ");
   const activity = <MemoryView key="memory" view={route === "statistics" ? "statistics" : "overview"} available={connected} onDetails={() => navigate("statistics")} onRetry={() => navigate("connection")} />;
-  const decisions = <DecisionOverview key="decisions" expanded={route === "statistics"} available={connected} />;
+  const decisions = <LazyRouteBoundary key="decisions" onRetry={retryRoute}><DecisionOverview expanded={route === "statistics"} available={connected} /></LazyRouteBoundary>;
   const setupGuide = <a id="footer-setup-guide" href={browser.runtime.getURL("/welcome.html")} target="_blank" rel="noopener">{t("setupGuide")}</a>;
   return <main className={`compact-popup popup-${route}`} onKeyDown={event => {
     if (event.key === "Escape" && !event.defaultPrevented && history.length > 1) { event.preventDefault(); back(); }
@@ -134,7 +144,7 @@ export default function App(): React.JSX.Element {
         <HomeStatus status={status} onNavigate={navigate} />
         <MemoryView view="summary" available={connected} onView={() => navigate("activity")} />
       </div>}
-      {route === "profiles" && <ProfileMenu profile={profile} connected={connected} onRename={() => navigate("profile")} />}
+      {route === "profiles" && <LazyRouteBoundary onRetry={retryRoute}><ProfileMenu profile={profile} connected={connected} onRename={() => navigate("profile")} /></LazyRouteBoundary>}
       {(route === "profile" || route === "profileDetails") && <ConnectionView status={status} view="profiles" route={route} onNavigate={navigate} onProfileSaved={value => { profileRevision.current++; setProfile(value); }} />}
       {(route === "activity" || route === "statistics") && (route === "activity" ? [decisions, activity] : [activity, decisions])}
       {route === "connections" && <HarnessConnections status={status} onNavigate={navigate} />}

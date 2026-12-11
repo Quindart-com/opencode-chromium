@@ -47,6 +47,7 @@
     "extension-firefox",
     "skills",
     "docs",
+    "!docs/images/extension/**",
     "LICENSE",
     "README.md",
     "SECURITY.md",
@@ -167,8 +168,7 @@
     "smol-toml": "^1.9.0",
     "yaml": "^2.9.0",
     "zod": "4.6.7",
-    "devtools-protocol": "0.0.1762403",
-    "webdriver-bidi-protocol": "1.0.2"
+    "devtools-protocol": "0.0.1762403"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -186,6 +186,7 @@
     "typescript": "5.9.3",
     "typescript-eslint": "^8.71.0",
     "web-ext": "^10.7.0",
+    "webdriver-bidi-protocol": "1.0.2",
     "wxt": "0.21.5",
     "yazl": "3.3.1"
   },
