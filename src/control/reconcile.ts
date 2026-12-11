@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { requestFrame } from "../shared/node-framing.ts";
-import { readProfileRegistrations,removeProfileRegistrationFile,type ProfileRegistration } from "../shared/profile-registry.ts";
+import { readProfileRegistrations,type ProfileRegistration } from "../shared/profile-registry.ts";
 import { record } from "../shared/values.ts";
 import { controlToken } from "./auth.ts";
 import { participantActive,participants,processAlive,type ParticipantState } from "./leases.ts";
+import { removeOwnedProfileRegistration } from "./state.ts";
 
 export const ABANDONED_SESSION_GRACE_MS = 5 * 60 * 1000;
 export const OFFLINE_PROFILE_GRACE_MS = 15 * 60 * 1000;
@@ -71,7 +72,7 @@ export async function reconcileRuntimeState(dir: string, options: {
   for (const profile of registrations) {
     if (profile.hostPid && processAlive(profile.hostPid) || now - lastSeenAt(profile) < profileGraceMs) continue;
     const reply = await request(profile, "runtime.activity");
-    if (!reply.reachable && profile.registrationPath) { removeProfileRegistrationFile(profile.registrationPath); removedProfiles++; }
+    if (!reply.reachable && profile.registrationPath && await removeOwnedProfileRegistration(profile)) removedProfiles++;
   }
   return { removedParticipants,releasedSessions,removedProfiles,deferredParticipants: candidates.length - removedParticipants };
 }

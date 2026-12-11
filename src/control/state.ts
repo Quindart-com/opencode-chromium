@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readJsonIfPresent } from "../shared/node-files.ts";
 import { PRODUCT } from "../shared/product.ts";
+import { normalizeProfileRegistration,profileRegistrationPath,removeProfileRegistrationFile,writeProfileRegistration,type ProfileRegistration } from "../shared/profile-registry.ts";
 import { desiredRuntime,type RuntimeActivation,type RuntimeRelease } from "../shared/runtime-config.ts";
 
 export const runtimeLifecycleSource = () => fs.readFileSync(new URL("./state.js", import.meta.url), "utf8");
@@ -82,6 +84,27 @@ export async function withRuntimeLock<T>(dir: string, action: () => T | Promise<
     return await action();
   }
   finally { fs.closeSync(descriptor); fs.unlinkSync(file); }
+}
+
+function withProfileRegistrationLock<T>(file: string, action: () => T) {
+  return withRuntimeLock(path.dirname(file), action, `${path.basename(file)}.lock`);
+}
+
+export function publishProfileRegistration(profile: ProfileRegistration) {
+  const file = profileRegistrationPath(profile.profileId);
+  return withProfileRegistrationLock(file, () => writeProfileRegistration(profile));
+}
+
+export function removeOwnedProfileRegistration(profile: ProfileRegistration) {
+  const file = profile.registrationPath ?? profileRegistrationPath(profile.profileId);
+  return withProfileRegistrationLock(file, () => {
+    // Another host can register the profile before this host finishes shutting down.
+    const current = normalizeProfileRegistration(readJsonIfPresent(file));
+    if (!current || current.profileId !== profile.profileId || current.connectionId !== profile.connectionId ||
+      current.ipcPath !== profile.ipcPath || current.hostPid !== profile.hostPid || current.startedAt !== profile.startedAt) return false;
+    removeProfileRegistrationFile(file);
+    return true;
+  });
 }
 
 export function activeRuntimeLeases(dir: string) {
