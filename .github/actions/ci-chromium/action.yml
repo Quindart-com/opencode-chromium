@@ -18,18 +18,19 @@ runs:
       env:
         PLAYWRIGHT_VERSION: ${{ steps.playwright.outputs.version }}
       run: |
-        test "$PLAYWRIGHT_VERSION" = 1.65.2
+        if [[ "$PLAYWRIGHT_VERSION" != 1.65.2 ]]; then
+          echo '::error::Update the Chromium revision and SHA-256 checksums for the new Playwright version.'
+          exit 1
+        fi
         base=https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64
         archive=$(mktemp)
         trap 'rm -f "$archive"' EXIT
         install_browser() {
           local name=$1 digest=$2 dir="$PLAYWRIGHT_BROWSERS_PATH/$3-1255"
           curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "$base/$name.zip" -o "$archive"
-          echo "$digest  $archive" | md5sum --check --strict
-          printf '%s SHA-256 %s\n' "$name" "$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          echo "$digest  $archive" | sha256sum --check --strict
           mkdir -p "$dir"
           unzip -q "$archive" -d "$dir"
         }
-        # Chrome for Testing publishes these object checksums in its x-goog-hash headers.
-        install_browser chrome-linux64 b87d3ee87bef61b7ba106c40da0e0283 chromium
-        install_browser chrome-headless-shell-linux64 0492434a84607cbadea5e027be5e1b4c chromium_headless_shell
+        install_browser chrome-linux64 370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596 chromium
+        install_browser chrome-headless-shell-linux64 77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458 chromium_headless_shell
