@@ -344,7 +344,8 @@ export class RuntimeMemory extends RuntimeInteraction {
     if (!READ_ACTIONS.has(step.action)) noteTelemetryDispatch(executionState === "completed" ? "acknowledged" : executionState === "unknown" ? "unknown" : "not_started");
     if (!lastError) {
       try {
-        settled = await measureTelemetryStage("settle", () => this.settleStep(step, tabId, prior, session));
+        if (step.settle || step.action !== "navigate" || record(value).isDownload !== true)
+          settled = await measureTelemetryStage("settle", () => this.settleStep(step, tabId, prior, session));
       } catch (error) {
         if (step.settle || stopsBrowserChain(error)) lastError = error;
         else settled = { settled: false, degraded: true, error: errorDetails(error) };

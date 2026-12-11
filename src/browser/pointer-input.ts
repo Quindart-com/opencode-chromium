@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { BrowserRuntimeError } from "../core/errors.ts";
 import { isMainFrame } from "./agent-world.ts";
+import { verifyClickPointExpression } from "./operations/interaction-helpers.ts";
 
 // Genuine pointer input for Chromium main frames. Instead of calling
 // element.click() inside the page (isTrusted=false, no preceding pointer
@@ -13,12 +14,13 @@ type Point = { x: number; y: number };
 type Button = "left" | "middle" | "right";
 type GestureStep = { method: string; commandParams: object; cursor?: unknown; delayMs?: number };
 
-const pointSchema = z.looseObject({ x: z.number().finite(), y: z.number().finite() });
+const pointSchema = z.looseObject({ x: z.number().finite(), y: z.number().finite(), nodeId: z.string().optional() });
 const BUTTON_MASK: Record<Button, number> = { left: 1, right: 2, middle: 4 };
 const ENGINE_TTL_MS = 30000;
 
 export interface PointerDependencies {
   runtimeEvaluate(context: BrowserContext, tabId: number, expression: string, options?: { userGesture?: boolean }): Promise<unknown>;
+  agentContextId?(context: BrowserContext, tabId: number): Promise<number | null>;
   inputGesture(context: BrowserContext, tabId: number, steps: GestureStep[], timeoutMs: number): Promise<unknown>;
   mouseStep(commandParams: object, cursor: unknown, delayMs?: number): GestureStep;
   tabFacts(context: BrowserContext, tabId: number): Promise<{ active: boolean; hostname: string | null } | null>;
@@ -141,7 +143,7 @@ export function createPointerInput(dependencies: PointerDependencies) {
     isGecko,
     /** Resolves the point with a read-only expression, then moves, presses and releases through the debugger. */
     async click(context: BrowserContext, tabId: number, expression: (trusted: boolean) => string, options: { button?: Button; clickCount?: number; skip?(point: Record<string, unknown>): boolean } = {}) {
-      const point = pointSchema.parse(await runtimeEvaluate(context, tabId, expression(true), { userGesture: true }));
+      const { nodeId, ...point } = pointSchema.parse(await runtimeEvaluate(context, tabId, expression(true), { userGesture: true }));
       if (options.skip?.(point)) return point;
       const button = options.button ?? "left";
       const mask = BUTTON_MASK[button];
@@ -151,7 +153,12 @@ export function createPointerInput(dependencies: PointerDependencies) {
       const animated = context.inputMode !== "pointer" || (await tabFacts(context, tabId))?.active !== false;
       const { cursorFor, steps } = await moveSteps(context, tabId, point, animated);
       const at = { x: point.x, y: point.y };
+      const contextId = nodeId ? await dependencies.agentContextId?.(context, tabId) : null;
       for (let count = 1; count <= Math.max(1, options.clickCount ?? 1); count += 1) {
+        if (nodeId) steps.push({ method: "Runtime.evaluate", commandParams: {
+          expression: verifyClickPointExpression({ ...at, nodeId }),
+          ...(contextId == null ? {} : { contextId }),
+        } });
         steps.push(mouseStep({ type: "mousePressed", x: at.x, y: at.y, button, buttons: mask, clickCount: count, pointerType: "mouse" }, cursorFor(at), 25 + Math.round(random() * 40)));
         steps.push(mouseStep({ type: "mouseReleased", x: at.x, y: at.y, button, buttons: 0, clickCount: count, pointerType: "mouse" }, cursorFor(at), count < (options.clickCount ?? 1) ? 40 + Math.round(random() * 50) : 0));
       }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BrowserRuntimeError } from "../../../core/errors.ts";
 import type { BrowserContext } from "../../../core/tool-definition.ts";
 import type { CdpParams } from "../../../shared/cdp.ts";
 import { record } from "../../../shared/values.ts";
@@ -145,7 +146,11 @@ async execute(args, context) {
             return { ...result, profileId, readiness };
           }
           await enableCdpDomains(context, tab.id, ["Page"], { optional: true });
-          await cdp(context, tab.id, "Page.navigate", { url: args.url }, args.timeoutMs);
+          const navigation = await cdp(context, tab.id, "Page.navigate", { url: args.url }, args.timeoutMs);
+          if (navigation.isDownload)
+            return { profileId, tabId: tab.id, url: args.url, isDownload: true, readiness: { waitUntil: args.waitUntil, readyState: null } };
+          if (navigation.errorText)
+            throw new BrowserRuntimeError(`Navigation failed: ${navigation.errorText}`, { code: "NAVIGATION_FAILED" });
           const readiness = await waitForPageReady(context, tab.id, args.waitUntil, args.timeoutMs);
           return { profileId, tabId: tab.id, url: args.url, readiness };
         },

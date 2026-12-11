@@ -2,6 +2,7 @@ type ScrollSnapshot = { window: { scrollLeft: number; scrollTop: number }; targe
 import type { BrowserContext } from "../../core/tool-definition.ts";
 import type { BrowserOperationDependencies as Dependencies } from "../operation-definition.ts";
 import { keyDispatchEvents,parseKeyPress } from "../keyboard.ts";
+import { record } from "../../shared/values.ts";
 import { domNodeHoverTargetExpression,focusExpression,interactionExpression,selectionSnapshotExpression,selectorHoverTargetExpression } from './interaction-helpers.ts';
 
 type EditableOptions = { selectAll?: boolean; cursorAtEnd?: boolean; includeSelect?: boolean };
@@ -23,7 +24,7 @@ function backgroundClickExpression(targetExpression: string, options: { button?:
     const element = ${targetExpression};
     const target = clickTarget(element);
     ${options.trusted ? "" : `backgroundClick(element, target, ${JSON.stringify(clickOptions)});`}
-    return target;
+    return ${options.trusted ? "{ ...target, nodeId: agentNodeId(element) }" : "target"};
   `);
 }
 
@@ -44,14 +45,7 @@ function pointInteractionExpression(x: number, y: number, dispatch: string, clic
   finiteNumber(y, "y");
   return interactionExpression(`
     const point = { x: ${JSON.stringify(x)}, y: ${JSON.stringify(y)} };
-    let element = document.elementFromPoint(point.x, point.y);
-    ${click ? `
-    // Pierce open shadow roots so the click reaches the control, not its host.
-    while (element?.shadowRoot?.elementFromPoint) {
-      const inner = element.shadowRoot.elementFromPoint(point.x, point.y);
-      if (!inner || inner === element) break;
-      element = inner;
-    }` : ""}
+    const element = ${click ? "pointerHit(point.x, point.y)" : "document.elementFromPoint(point.x, point.y)"};
     if (!element) throw new Error('No element at viewport point: ' + point.x + ', ' + point.y);
     ${click ? "if (element.matches('iframe,frame')) agentFail('FRAME_TARGET_REQUIRED', 'Choose a frameId from frames.list before interacting with embedded controls.');" : ""}
     assertPointerInteractable(element);
@@ -60,6 +54,7 @@ function pointInteractionExpression(x: number, y: number, dispatch: string, clic
     return {
       x: point.x,
       y: point.y,
+      ${click && !dispatch ? "nodeId: agentNodeId(element)," : ""}
       tagName: element.localName,
       text: (element.innerText || element.value || element.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
     };
@@ -114,6 +109,8 @@ function verifyFocusedEditableExpression(before: unknown, options: { insertedTex
     if (!element) throw new Error('No editable element is focused after input');
     const kind = editableKind(element, ${JSON.stringify(Boolean(options.includeSelect))});
     const after = editableSnapshot(element, kind);
+    if (before.nodeId && after.nodeId !== before.nodeId)
+      throw new Error('Input verification failed: focus moved to another editable element');
     if (expectedValue !== undefined && after.value !== expectedValue) {
       throw new Error('Input verification failed: the focused element holds ' + after.value.length + ' characters, expected ' + expectedValue.length);
     }
@@ -142,7 +139,9 @@ async function performClick(context: BrowserContext, tabId: number, expression: 
 // native popup opens.
 async function focusWithPointer(context: BrowserContext, tabId: number, expression: (trusted: boolean) => string) {
   if (await pointerInput.route(context, tabId) !== "pointer" || await pointerInput.isGecko(context)) return "dom" as const;
-  await pointerInput.click(context, tabId, expression, { skip: (point: Record<string, unknown>) => point.tagName === "select" }).catch(() => null);
+  await pointerInput.click(context, tabId, expression, { skip: (point: Record<string, unknown>) => point.tagName === "select" }).catch((error: unknown) => {
+    if (record(error).uncertain === true) throw error;
+  });
   return "pointer" as const;
 }
 
@@ -167,17 +166,27 @@ async function hoverPoint(context: BrowserContext, tabId: number, x: number, y: 
 
 async function insertTextAndVerify(context: BrowserContext, tabId: number, before: unknown, text: string, options: { expectedValue?: string; includeSelect?: boolean } = {}) {
   const chunkSize = 16384;
-  for (let offset = 0; offset < text.length; offset += chunkSize) {
-    await cdp(context, tabId, "Input.insertText", { text: text.slice(offset, offset + chunkSize) });
-  }
+  const nodeId = record(before).nodeId;
+  let offset = 0;
   try {
+    while (offset < text.length) {
+      let end = Math.min(offset + chunkSize, text.length);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+      await cdp(context, tabId, "Input.insertText", { text: text.slice(offset, end) });
+      offset = end;
+      if (offset < text.length && nodeId) await runtimeEvaluate(context, tabId, interactionExpression(`
+        const element = focusedEditableElement();
+        if (!element || agentNodeId(element) !== ${JSON.stringify(nodeId)})
+          throw new Error('Input stopped because focus moved to another element');
+      `));
+    }
     return await runtimeEvaluate(context, tabId, verifyFocusedEditableExpression(before, {
       insertedText: text,
       expectedValue: options.expectedValue,
       includeSelect: options.includeSelect,
     }));
   } catch (error) {
-    if (!text.length) throw error;
+    if (!offset) throw error;
     // The text was already sent. An editor that keeps its own model can accept it
     // while the focused element reads back differently, so the outcome is unknown.
     const message = error instanceof Error ? error.message : String(error);
