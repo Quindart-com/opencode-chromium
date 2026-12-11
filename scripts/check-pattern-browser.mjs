@@ -213,15 +213,15 @@ try {
   const recoveredToggle = recovered.locator(siteApis);
   memory.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, fs.readFileSync(originFile, "utf8"), "legacy-pattern-grant");
   await openAssistance();
-  await recoveredToggle.and(recovered.locator('[aria-checked="true"]')).waitFor();
-  assert.equal(siteEnabled(profile), true, "A contribution-only grant migrates to both settings");
-  await recoveredToggle.click();
   await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
+  assert.equal(siteEnabled(profile), false, "A contribution-only grant never widens to shared reads");
+  assert.equal(grants(), 0);
 
   configureSite(profile, true);
   await openAssistance();
-  await recoveredToggle.and(recovered.locator('[aria-checked="true"]')).waitFor();
-  assert.equal(grants(), 1, "A reads-only grant migrates to both settings");
+  await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
+  assert.equal(siteEnabled(profile), false, "A reads-only setting never widens to contribution");
+  assert.equal(grants(), 0);
   // A destination change retires the previous grant. Use another loopback origin, not the production default.
   fs.writeFileSync(originFile, "http://127.0.0.1:9");
   await openAssistance();
