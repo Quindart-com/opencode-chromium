@@ -57,6 +57,8 @@ Keep coverage for ownership isolation, consent, redaction, startup and update re
 
 Repository commands use Bun. Build the runtime and the relevant extension before running a real-browser verifier. The maintained release gate is `bun run check`; focused browser checks are `bun run verify:popup`, `bun run verify:uploads`, and `node scripts/verify-firefox-extension.js`. Use `node scripts/verify-firefox-uploads.js --frames` for cross-origin upload consent and `--librewolf` when targeting LibreWolf.
 
+Packaged backend stack traces point to emitted JavaScript because the npm tarball omits source maps to reduce install size.
+
 ## Security-Sensitive Changes
 
 Changes to extension permissions, native messaging, file upload behavior, clipboard access, or CDP execution should explain the security impact in the PR description.
