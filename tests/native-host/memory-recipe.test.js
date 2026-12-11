@@ -61,6 +61,21 @@ test("overlaps and corrections preserve other profiles' live recipes", () => {
   } finally { store.close(); removeMemoryRoot(root); }
 });
 
+test("merging two fragments records both parents on an existing profile head", () => {
+  const { store, root } = openStore();
+  try {
+    const head = recordChain(store, "work", "head", ["A", "B", "C", "D"]);
+    const first = recordChain(store, "work", "first", ["A", "B", "C"]);
+    const second = recordChain(store, "work", "second", ["B", "C", "D"]);
+    assert.equal(second.id, head.id);
+    const row = store.db.prepare("SELECT merged_of FROM memory_chains_v2 WHERE id = ?").get(head.id);
+    const parents = store.db.prepare("SELECT id FROM memory_chains_v2 WHERE replaced_by = ? ORDER BY id").all(head.id).map(row => row.id);
+    assert.equal(parents.length, 2);
+    assert.equal(parents[0], first.id);
+    assert.deepEqual(JSON.parse(row.merged_of).sort((a, b) => a - b), parents);
+  } finally { store.close(); removeMemoryRoot(root); }
+});
+
 test("upgrading v3 retains owned exact recipes and excludes ambiguous old merge heads", () => {
   const root = createMemoryRoot();
   const v3 = new MemoryStore({ root });

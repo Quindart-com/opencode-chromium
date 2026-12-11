@@ -341,6 +341,10 @@ export abstract class MemoryStoreFoundation {
         this.db.prepare("INSERT INTO memory_chains_v2 (fingerprint, safe_summary, recipe_json, confirmed_count, merged_of, first_seen, last_seen) VALUES (?, ?, ?, 1, ?, ?, ?)")
           .run(mergedFingerprint, summary, JSON.stringify(merged), JSON.stringify([candidate.id, current.id]), now, now);
         mergedRow = prepareRows(this.db, "SELECT id, replaced_by FROM memory_chains_v2 WHERE fingerprint = ?", sqlProjection("id", "replaced_by")).requiredGet(mergedFingerprint);
+      } else {
+        this.db.prepare(`UPDATE memory_chains_v2 SET merged_of = (
+          SELECT json_group_array(DISTINCT value) FROM json_each(json_insert(COALESCE(merged_of, '[]'), '$[#]', ?, '$[#]', ?))
+        ) WHERE id = ?`).run(candidate.id, current.id, mergedRow.id);
       }
       if (!mergedRow) throw new Error("Merged chain was not persisted");
       this.db.prepare("UPDATE memory_chains_v2 SET replaced_by = ? WHERE id IN (?, ?) AND id != ?").run(mergedRow.id, candidate.id, current.id, mergedRow.id);
