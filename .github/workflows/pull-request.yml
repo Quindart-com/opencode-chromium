@@ -35,12 +35,17 @@ jobs:
       - run: bun run build && bun run build:extension
       - uses: ./.github/actions/ci-chromium
       - name: Verify the real extension and host
-        run: node scripts/verify-browser-reliability.js
+        shell: bash
+        run: |
+          mkdir -p reports
+          node scripts/verify-browser-reliability.js 2>&1 | tee reports/chromium-reliability.log
         timeout-minutes: 5
       - name: Verify Site APIs and extension reloads
-        run: node scripts/check-pattern-browser.mjs
+        shell: bash
+        run: node scripts/check-pattern-browser.mjs 2>&1 | tee -a reports/chromium-reliability.log
       - name: Verify tab ownership and finalization
-        run: node scripts/verify-tab-lifecycle.js
+        shell: bash
+        run: node scripts/verify-tab-lifecycle.js 2>&1 | tee -a reports/chromium-reliability.log
         timeout-minutes: 3
       - name: Verify seeded Chromium actions
         env:
@@ -53,6 +58,7 @@ jobs:
           name: browser-reliability
           if-no-files-found: ignore
           path: |
+            reports/chromium-reliability.log
             reports/browser-reliability.json
             reports/verified-browser/ci/results.jsonl
             reports/verified-browser/ci/summary.json
