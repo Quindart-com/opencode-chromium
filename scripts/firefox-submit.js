@@ -21,7 +21,8 @@ const collect = (dir, prefix) => { for (const e of fs.readdirSync(dir, { withFil
 } };
 collect(path.join(root, "extension-src"), "extension-src");
 collect(path.join(root, "src/shared"), "src/shared");
-zip.addFile(path.join(root, "src/browser/url-policy.ts"), "src/browser/url-policy.ts", archiveOptions);
+for (const name of ["src/browser/url-policy.ts", "src/browser/operations/interaction-helpers.ts", "src/browser/operations/page-state.ts"])
+  zip.addFile(path.join(root, name), name, archiveOptions);
 for (const name of ["package.json", "bun.lock", "wxt.config.ts", "tsconfig.json", "LICENSE", "scripts/build-extension-zip.js", "scripts/extension-identity.js"]) {
   zip.addFile(path.join(root, name), name, archiveOptions);
 }
