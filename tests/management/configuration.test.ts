@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { parse } from "jsonc-parser";
+import { parse, type ParseError } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
-import { planConfiguration, nativeCodexPluginEnabled, managedConfiguration } from "../../src/management/configuration.ts";
+import { planConfiguration, nativeCodexPluginEnabled, managedConfiguration, SERVER_ID } from "../../src/management/configuration.ts";
 import { applyTransaction } from "../../src/management/transaction.ts";
 import { harnessVersion } from "../../src/management/harnesses.ts";
 import { linkClientSurfaces } from "../../src/cli/runtime-link.ts";
@@ -100,7 +100,40 @@ test("managed discovery recognizes stable OpenCode launchers and ignores comment
   expect(managedConfiguration(configured, "opencode", serverPath)).toBe(true);
   expect(managedConfiguration('{\n// opencode-browser-plugin example\n"plugins":["other"]\n}', "opencode", serverPath)).toBe(false);
   expect(managedConfiguration('# opencode-browser-plugin example\nmodel="chosen"\n', "codex")).toBe(false);
-  expect(managedConfiguration('{"mcpServers":{"opencode-browser-plugin":{"command":"node"}}}', "claude-code")).toBe(true);
+  expect(managedConfiguration('{"mcpServers":{"opencode-browser-plugin":{"command":"node"}}}', "claude-code", serverPath)).toBe(false);
+});
+
+test("Zed uninstall removes the trailing comma from a one-entry context_servers object", () => {
+  const serverPath = path.join(os.tmpdir(), "fixture-runtime", "mcp.mjs");
+  const server = JSON.stringify({ command: "node", args: [serverPath] });
+  const before = `{ "context_servers": { "${SERVER_ID}": ${server}, } }`;
+  const after = planConfiguration(before, { client: "zed", serverPath, action: "uninstall" });
+  expect(JSON.parse(after)).toEqual({ context_servers: {} });
+});
+
+test("Zed uninstall retains a neighbouring server's inline comment", () => {
+  const serverPath = path.join(os.tmpdir(), "fixture-runtime", "mcp.mjs");
+  const server = JSON.stringify({ command: "node", args: [serverPath] });
+  const before = `{\n  "context_servers": {\n    "other": {"command":"keep"}, // keep this comment\n    "${SERVER_ID}": ${server}\n  }\n}\n`;
+  const after = planConfiguration(before, { client: "zed", serverPath, action: "uninstall" });
+  const errors: ParseError[] = [];
+  expect(parse(after, errors)).toEqual({ context_servers: { other: { command: "keep" } } });
+  expect(errors).toEqual([]);
+  expect(after).toContain('"other": {"command":"keep"} // keep this comment');
+});
+
+test("JSON MCP setup and uninstall reject foreign and mixed-transport server entries", () => {
+  const serverPath = path.join(os.tmpdir(), "fixture-runtime", "mcp.mjs");
+  const options = { client: "vscode" as const, serverPath };
+  const local = { command: "node", args: [serverPath] };
+  const remote = { url: "https://example.invalid/mcp" };
+  for (const entry of [{ ...local, args: [path.join(os.tmpdir(), "foreign", "mcp.mjs")] }, remote, { ...local, ...remote }]) {
+    const before = JSON.stringify({ servers: { [SERVER_ID]: entry } });
+    expect(managedConfiguration(before, options.client, serverPath)).toBe(false);
+    expect(() => planConfiguration(before, options)).toThrow("name collision");
+    expect(() => planConfiguration(before, { ...options, action: "uninstall" })).toThrow("name collision");
+  }
+  expect(managedConfiguration(JSON.stringify({ servers: { [SERVER_ID]: local } }), options.client, serverPath)).toBe(true);
 });
 test("Claude registrations preserve unrelated servers", () => {
   const before = '{"mcpServers":{"other":{"command":"keep"}}}';

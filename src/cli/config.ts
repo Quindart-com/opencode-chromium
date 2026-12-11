@@ -26,11 +26,11 @@ export function backup(filePath: fs.PathLike, { now = new Date() } = {}) {
   return target;
 }
 
-export function updateClientConfig({ client, filePath, action = "install", serverPath = "", dryRun = false, version, interpreter }: Omit<ConfigOptions, "serverPath"> & { filePath?: string; serverPath?: string; dryRun?: boolean }) {
+export function updateClientConfig({ client, filePath, action = "install", serverPath = "", alternateServerPath, dryRun = false, version, interpreter }: Omit<ConfigOptions, "serverPath"> & { filePath?: string; serverPath?: string; dryRun?: boolean }) {
   const target = configPath(client, filePath);
   const existed = fs.existsSync(target);
   const before = existed ? fs.readFileSync(target, "utf8") : "";
-  const after = planConfiguration(before, { client, serverPath, action, version, interpreter });
+  const after = planConfiguration(before, { client, serverPath, alternateServerPath, action, version, interpreter });
   const result = applyTransaction([{ filePath: target, before: existed ? before : null, after }], dryRun);
   return { client, action, filePath: target, changed: before !== after, dryRun, backup: result.backups[0] ?? null, before, after };
 }

@@ -14,7 +14,7 @@ import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { desiredRuntime,selectDesiredRuntime,type RuntimeRelease } from "../shared/runtime-config.ts";
 import { record } from "../shared/values.ts";
 import { managedConfiguration,nativeCodexPluginEnabled,type HarnessId } from "./configuration.js";
-import { detectHarnesses,planHarness,type Harness } from "./harnesses.js";
+import { detectHarnesses,harnessServerPath,planHarness,type Harness } from "./harnesses.js";
 import { refreshBrowserMarketplace } from "./marketplace.ts";
 import { selectHarnesses } from "./menu.js";
 import { offerRestart } from "./restart.js";
@@ -36,7 +36,7 @@ interface SetupEnvironment {
 export async function manageSetup(argv: string[], remove = false, environment: SetupEnvironment = {}) {
   if (argv.includes("--auto-update") && argv.includes("--no-auto-update")) throw new Error("Choose --auto-update or --no-auto-update");
   const dir = environment.dir ?? runtimeDir();
-  const rows = (environment.rows ?? detectHarnesses()).map(row => ({ ...row }));
+  const rows = (environment.rows ?? detectHarnesses(environment.home, { dir })).map(row => ({ ...row }));
   const configOverrides = new Set<string>();
   for (let index = 0; index < argv.length; index++) {
     if (argv[index] !== "--config") continue;
@@ -49,19 +49,20 @@ export async function manageSetup(argv: string[], remove = false, environment: S
     if (fs.existsSync(row.configPath)) {
       row.detected = true;
       const current = fs.readFileSync(row.configPath, "utf8");
-      row.managed = managedConfiguration(current, row.id, path.join(dir, "plugin.mjs"));
+      row.managed = managedConfiguration(current, row.id, harnessServerPath(dir, row.id));
     } else row.managed = false;
   }
-  if (argv.includes("--all") && argv.includes("--targets")) throw new Error("Choose --all or --targets, not both");
+  const all = argv.includes("--all"), managedOnly = argv.includes("--managed-only"), targeted = argv.includes("--targets");
+  if ([all, managedOnly, targeted].filter(Boolean).length > 1) throw new Error("Choose one of --all, --managed-only, or --targets");
   const targetValue = argv[argv.indexOf("--targets") + 1];
-  if (argv.includes("--targets") && (!targetValue || targetValue.startsWith("--") || !targetValue.split(",").every(id => id.trim()))) {
+  if (targeted && (!targetValue || targetValue.startsWith("--") || !targetValue.split(",").every(id => id.trim()))) {
     throw new Error(`Use --targets ${harnessTargets.join(",")}, or --all for detected apps`);
   }
-  const explicit = argv.includes("--all") ? rows.filter(row => (row.managed || !remove && (row.installed === true || configOverrides.has(row.id))) && row.supported).map(row => row.id) :
-    argv.includes("--targets") ? [...new Set(targetValue!.split(",").map(id => id.trim()))] : undefined;
+  const explicit = all || managedOnly ? rows.filter(row => row.supported && (row.managed || all && !remove && (row.installed === true || configOverrides.has(row.id)))).map(row => row.id) :
+    targeted ? [...new Set(targetValue!.split(",").map(id => id.trim()))] : undefined;
   if (argv.includes("--json") && !explicit) return { ok: true, applied: false, harnesses: rows, runtimeDir: dir };
   const selected = explicit ?? await selectHarnesses(rows);
-  if (!selected.length && !argv.includes("--all")) return { ok: true, applied: false, harnesses: rows };
+  if (!selected.length && !all && !managedOnly) return { ok: true, applied: false, harnesses: rows };
   for (const id of selected) if (!rows.some(row => row.id === id)) throw new Error(`Unknown harness: ${id}`);
   const root = environment.root ?? packageRoot();
   const pkg = record(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as unknown);
@@ -125,8 +126,8 @@ export async function manageSetup(argv: string[], remove = false, environment: S
     restarts, nativePlugins, marketplace,
     pluginUpdates: nativePlugins.includes("codex") ? [{ id: "codex", command: CODEX_MARKETPLACE_UPDATE,
       instruction: "Codex manages the plugin catalog separately from the browser runtime. Refresh the marketplace, then reopen Codex and select the updated plugin." }] : [],
-    pendingReload: dryRun ? [] : rows.filter(row => selected.includes(row.id)).map(row => ({ id: row.id,
-      instruction: row.restart === "desktop" ? "Quit and reopen the desktop application to reload MCP configuration." : "Reconnect MCP or relaunch the terminal session to reload tools." })),
+    pendingReload: dryRun ? [] : rows.filter(row => selected.includes(row.id) && !restarts.some(restart => restart.id === row.id && restart.restarted)).map(row => ({ id: row.id,
+      instruction: row.restart === "desktop" ? `Restart ${row.label} manually to reload MCP configuration.` : "Reconnect MCP or relaunch the terminal session to reload tools." })),
     warnings: hosts?.warnings ?? [],
     browserSetup: hosts ? `${dryRun ? "Will register" : "Registered"} native hosts for installed browsers. Install the browser extension. Firefox-based browsers also need their loopback Remote Agent configured (see docs/firefox.md).` :
       "Browser extension and native host registration were left in place." };
