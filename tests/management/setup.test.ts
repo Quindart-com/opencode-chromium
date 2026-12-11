@@ -2,7 +2,8 @@ import { test, expect } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { manageSetup, formatSetupResult } from "../../src/management/setup.ts";
 import type { Harness } from "../../src/management/harnesses.ts";
@@ -54,6 +55,7 @@ test("targeted setup previews all changes, registers a host, preserves unrelated
     const first = await manageSetup(["--targets", "codex", "--json"], false, f.environment);
     expect(first.targets).toEqual(["codex"]);
     expect(formatSetupResult(first)).toContain("https://chromewebstore.google.com/");
+    expect(formatSetupResult(first)).toContain("allow extensions from other stores if prompted");
     expect(formatSetupResult(first)).toContain("Ask your agent to open https://example.com using the browser tools.");
     expect(first.backups).toHaveLength(1);
     expect(fs.existsSync(f.registration)).toBe(true);
@@ -186,6 +188,46 @@ test("setup help is noninteractive and never creates runtime or client files", (
     expect(fs.existsSync(f.dir)).toBe(false);
   } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
 }, 20000);
+
+test.each([
+  ["one detected app", ["codex"], null, false, ["codex"]],
+  ["an override for that app", ["codex"], "codex", false, ["codex"]],
+  ["an override for a different app", ["codex"], "opencode", false, []],
+  ["two detected apps", ["codex", "opencode"], null, false, []],
+  ["CI with a TTY", ["codex"], null, true, null],
+] as const)("interactive setup with %s", (_label, detected, override, ci, expected) => {
+  const f = fixture();
+  try {
+    const rows = f.rows.map(row => ({ ...row, installed: row.id === "codex", detected: detected.some(id => row.id === id) }));
+    const args = ["--dry-run", ...(override ? ["--config", `${override}=${path.join(f.home, "new-config")}`] : [])];
+    const setup = pathToFileURL(path.resolve("src/management/setup.ts"));
+    const child = spawnSync(process.execPath, ["-e", `
+      import { manageSetup } from ${JSON.stringify(setup.href)};
+      const input = process.stdin;
+      input.isTTY = process.stdout.isTTY = true;
+      input.resume = input.pause = () => input;
+      input.setRawMode = enabled => {
+        if (enabled) setImmediate(() => input.emit("keypress", "", { name: "return" }));
+      };
+      const result = await manageSetup(${JSON.stringify(args)}, false, {
+        ...${JSON.stringify({ rows, home: f.home, root: f.root, dir: f.dir })},
+        nodeRuntime: () => process.execPath,
+        planHosts: () => ({ changes: [], registry: [], hostPath: "", warnings: [] }),
+      });
+      console.log(JSON.stringify(result.targets ?? []));
+    `], { encoding: "utf8", windowsHide: true, timeout: 10000, env: { ...process.env, CI: ci ? "true" : undefined } });
+    expect(child.error).toBeUndefined();
+    if (ci) {
+      expect(child.status).toBe(1);
+      expect(child.stderr).toContain("setup --all");
+      expect(child.stdout).not.toContain("Space toggles an app");
+    } else {
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout.trim().split("\n").at(-1)!)).toEqual(expected);
+    }
+    expect(fs.existsSync(f.dir)).toBe(false);
+  } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
+}, 15000);
 
 test("skill upgrades retain transaction backups without reporting them as stale instructions", () => {
   const f = fixture();

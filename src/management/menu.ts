@@ -2,11 +2,13 @@ import readline from "node:readline";
 import type { Harness } from "./harnesses.js";
 
 /** The menu owns terminal raw mode only while selection is pending. */
-export async function selectHarnesses(rows: Harness[], suggestApp: boolean): Promise<string[]> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run npx -y opencode-chromium@latest setup --all to connect detected apps, or choose one app with a flag such as --targets codex.");
+export async function selectHarnesses(rows: Harness[], suggestApp: boolean, configOverrides: ReadonlySet<string>): Promise<string[]> {
+  if (process.env.CI !== undefined || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run npx -y opencode-chromium@latest setup --all to connect detected apps, or choose one app with a flag such as --targets codex.");
   const selected = new Set(rows.filter(row => row.managed && row.supported).map(row => row.id));
-  const installed = rows.filter(row => row.installed && row.supported);
-  if (suggestApp && !selected.size && installed.length === 1) selected.add(installed[0]!.id);
+  const detected = rows.filter(row => row.detected && row.supported);
+  const [app] = detected;
+  if (suggestApp && !selected.size && app && detected.length === 1 &&
+      ![...configOverrides].some(id => id !== app.id)) selected.add(app.id);
   let current = Math.max(0, rows.findIndex(row => selected.has(row.id)));
   let rendered = false;
   const render = () => {

@@ -60,7 +60,7 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   const explicit = argv.includes("--all") ? rows.filter(row => (row.managed || !remove && (row.installed === true || configOverrides.has(row.id))) && row.supported).map(row => row.id) :
     argv.includes("--targets") ? [...new Set(targetValue!.split(",").map(id => id.trim()))] : undefined;
   if (argv.includes("--json") && !explicit) return { ok: true, applied: false, harnesses: rows, runtimeDir: dir };
-  const selected = explicit ?? await selectHarnesses(rows, !remove);
+  const selected = explicit ?? await selectHarnesses(rows, !remove, configOverrides);
   if (!selected.length && !argv.includes("--all")) return { ok: true, applied: false, harnesses: rows };
   for (const id of selected) if (!rows.some(row => row.id === id)) throw new Error(`Unknown harness: ${id}`);
   const root = environment.root ?? packageRoot();
@@ -148,6 +148,7 @@ export function formatSetupResult(result: Awaited<ReturnType<typeof manageSetup>
   } else {
     lines.push("Install or enable OpenCode Browser in the browser profile you want to use.",
       `  Chromium: https://chromewebstore.google.com/detail/opencode-chromium/${PRODUCT.chromiumExtensionId}`,
+      "  In Edge, install from the Chrome Web Store and allow extensions from other stores if prompted.",
       "  Firefox: https://addons.mozilla.org/firefox/addon/opencode-browser-plugin/",
       "Follow the Firefox Remote Agent instructions at https://github.com/Quindart-com/opencode-chromium/blob/master/docs/firefox.md",
       "Open the extension popup and choose Retry if it shows the bridge is disconnected.");
