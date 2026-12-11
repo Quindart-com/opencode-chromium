@@ -12,6 +12,7 @@
   "generateApiUnavailable": "Пока недоступно",
   "generateApiConsent": "Включить API сайтов, чтобы создать этот API?",
   "siteApisTurnOn": "Включить",
+  "siteApisTurnOff": "Отключить API сайтов",
   "siteApisCancel": "Отмена",
   "localCaptureOnly": "Выкл. · Локальные снимки доступны",
   "installedComponents": "Установленные компоненты",

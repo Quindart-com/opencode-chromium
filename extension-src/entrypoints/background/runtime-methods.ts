@@ -10,7 +10,7 @@ import { registerDecisionImageCapture } from "./firefox-bridge.ts";
 import { NativeRpc } from "./native-rpc.ts";
 import { reconcileAbandonedSessions } from "./reconcile-sessions.ts";
 import { groupReviewTabs, readGreenSessionTab } from "./tab-groups.ts";
-import { isBrowserInternalUrl } from "./tab-ownership.ts";
+import { isBrowserInternalUrl,tabNavigationPending } from "./tab-ownership.ts";
 import type { BackgroundRuntimeDependencies as Dependencies, ExtensionSession } from "./types.ts";
 
 type ReleaseTabResult = { released: true; tabId: number; origin: string } & (
@@ -203,7 +203,6 @@ rpc.register("createTab", async params => {
 });
 rpc.register("reclaimTab", params => tabClaims.reclaim(params));
 rpc.register("getReclaimableTabs", params => tabClaims.reclaimable(params));
-rpc.register("getTabsAt", params => tabClaims.openAt(params));
 rpc.register("prepareTabClaim", params => tabClaims.prepare(params));
 rpc.register("claimUserTab", params => tabClaims.claim(params));
 rpc.register("declineTabClaim", params => tabClaims.decline(params));
@@ -261,7 +260,7 @@ rpc.register("getTab", async (params) => {
       id: tab.id, sessionId, controlled: true,
       url: tab.url, incognito: tab.incognito, pendingUrl: tab.pendingUrl ?? null,
     };
-    return normalizeTab(tab, { navigationPending: Boolean(tab.pendingUrl) || tab.status === "loading" });
+    return normalizeTab(tab, { navigationPending: tabNavigationPending(tab) });
 });
 rpc.register("getUserTabs", params => tabClaims.list(params));
 rpc.register("getUserHistory", async (params) => {

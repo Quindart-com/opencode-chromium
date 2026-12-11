@@ -2,7 +2,7 @@ import type { Browser } from "wxt/browser";
 import { createUrlPolicy,type UrlPolicyConfig } from "../../../src/browser/url-policy.ts";
 import type { CommandParams } from "./command-schema.ts";
 import type { FinalizedTab } from "./session-storage.ts";
-import { browserGroupId,isBrowserInternalUrl,ownershipError,type TabOwnershipTransitions } from "./tab-ownership.ts";
+import { browserGroupId,isBrowserInternalUrl,ownershipError,tabNavigationPending,type TabOwnershipTransitions } from "./tab-ownership.ts";
 import type { TabOwner } from "./types.ts";
 
 const MAX_PENDING_CLAIMS = 128;
@@ -83,7 +83,7 @@ export function createTabClaims({ getTab, queryTabs, findTabOwner, profileId, se
     return result;
   };
   const reclaimUnchanged = async (receipt: FinalizedTab, tab: Browser.tabs.Tab) =>
-    receipt.url === tab.url && receipt.windowId === tab.windowId && receipt.groupId === browserGroupId(tab) &&
+    !tabNavigationPending(tab) && receipt.url === tab.url && receipt.windowId === tab.windowId && receipt.groupId === browserGroupId(tab) &&
     Boolean(await isReviewGroup?.(receipt.groupId)) && finalizedTabs?.get(receipt.tabId) === receipt;
   const reclaimAllowed = async (receipt: FinalizedTab, tab: Browser.tabs.Tab, params: CommandParams) =>
     await reclaimUnchanged(receipt, tab) && !("code" in eligibility(tab, createUrlPolicy(policy(params)))) &&
