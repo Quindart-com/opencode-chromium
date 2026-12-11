@@ -15,7 +15,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { runtimeDirectory as runtimeDir } from "../control/state.ts";
 import { chooseNodeRuntime } from "../shared/node-runtime.ts";
-import { browserIds,BROWSERS,browserUserDataRoot,installedBrowsers,nativeMessagingDir,windowsRegistryKey } from "./browsers.ts";
+import { browserIds,BROWSERS,browserUserDataRoot,chromiumExtensionPreferences,installedBrowsers,matchesExtensionIdentity,nativeMessagingDir,windowsRegistryKey } from "./browsers.ts";
 
 const HOST_NAME = PRODUCT.nativeHost;
 export const FIREFOX_EXTENSION_ID = PRODUCT.firefoxExtensionId;
@@ -102,21 +102,12 @@ function detectExtensionIds(browser: string): string[] {
   if (!root || !fs.existsSync(root)) return [];
 
   const ids = new Set<string>();
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    for (const preferencesFile of ["Secure Preferences", "Preferences"]) {
-      const preferences = readJsonIfPresent(path.join(root, entry.name, preferencesFile));
-      const settings = record(record(preferences?.extensions).settings);
-      if (!settings || typeof settings !== "object") continue;
-
-      for (const [id, extension] of Object.entries(settings)) {
-        const value = record(extension);
-        const name = String(record(value.manifest).name ?? "");
-        const extensionPath = String(value.path ?? "");
-        if (/opencode-browser-plugin|opencode-chromium/i.test(name) || /opencode-browser-plugin|opencode-chromium/i.test(extensionPath) || /Opencode-Plugins/i.test(extensionPath)) {
-          ids.add(id);
-        }
-      }
+  for (const { settings } of chromiumExtensionPreferences(root)) {
+    for (const [id, extension] of Object.entries(record(settings))) {
+      const value = record(extension);
+      const name = String(record(value.manifest).name ?? "");
+      const extensionPath = String(value.path ?? "");
+      if (matchesExtensionIdentity(name, extensionPath, true)) ids.add(id);
     }
   }
 

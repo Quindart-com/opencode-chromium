@@ -108,8 +108,21 @@ export function scriptUserDataRoot(browser: string) {
   return override ? path.resolve(override) : browserUserDataRoot(browser);
 }
 
-export function matchesExtensionIdentity(name: string, extensionPath: string) {
-  return /opencode-browser-plugin/i.test(name) || /opencode-browser-plugin|Opencode-Plugins/i.test(extensionPath);
+export function matchesExtensionIdentity(name: string, extensionPath: string, includePackageName = false) {
+  return /opencode-browser-plugin/i.test(name) || /opencode-browser-plugin|Opencode-Plugins/i.test(extensionPath) ||
+    (includePackageName && (/opencode-chromium/i.test(name) || /opencode-chromium/i.test(extensionPath)));
+}
+
+/** Enumerate raw Chromium profile files, including profiles outside Local State. */
+export function* chromiumExtensionPreferences(root: string) {
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    for (const preferencesFile of ["Secure Preferences", "Preferences"]) {
+      const preferences = readJsonIfPresent<{ extensions?: { settings?: unknown } }>(path.join(root, entry.name, preferencesFile));
+      const settings = preferences?.extensions?.settings;
+      if (settings && typeof settings === "object") yield { profile: entry.name, preferencesFile, settings };
+    }
+  }
 }
 
 /** The browser scripts accept repeated flags and let the last occurrence win. */
