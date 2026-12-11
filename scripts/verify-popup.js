@@ -674,7 +674,7 @@ try {
   await retryUpdates.waitFor({ state: "hidden" });
 
   rejectUpdatePreference = true;
-  await automatic.uncheck();
+  await automatic.click();
   await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
   assert.equal(await automatic.isChecked(), true, "unsupported writes do not change the recorded preference");
   assert.equal(await components.count(), installed.length);

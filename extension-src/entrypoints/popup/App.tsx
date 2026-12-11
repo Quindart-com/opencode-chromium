@@ -1,19 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { t } from "../../i18n";
 import { sendMessage, type NativeStatus, type Profile } from "./api";
-import ConnectionView from "./ConnectionView";
-import DecisionOverview from "./DecisionOverview";
 import HarnessConnections from "./HarnessConnections";
 import HomeStatus, { CapabilityDetail } from "./HomeStatus";
 import { routeTitles, type PopupRoute } from "./navigation";
 import RuntimeSetup from "./RuntimeSetup";
 import Icon from "./Icon";
 import MemoryView from "./MemoryView";
-import ProfileMenu from "./ProfileMenu";
 import { FooterInvitation } from "./RepositoryStar";
-import SettingsView from "./SettingsView";
 import { VersionNotice } from "./RuntimeUpdates";
+
+const ConnectionView = lazy(() => import("./ConnectionView"));
+const DecisionOverview = lazy(() => import("./DecisionOverview"));
+const ProfileMenu = lazy(() => import("./ProfileMenu"));
+const SettingsView = lazy(() => import("./SettingsView"));
 
 function useNativeStatus(): NativeStatus {
   const [status, setStatus] = useState<NativeStatus>({ state: "unknown" });
@@ -127,7 +128,7 @@ export default function App(): React.JSX.Element {
       <button className="back-button" type="button" aria-label={t("returnToView", parentLabel)} onClick={back}><Icon name="arrow-left" size={16} /></button>
       <div><h1 ref={heading} tabIndex={-1}>{t(routeTitles[route])}</h1><p>{profileLabel}</p></div>
     </header>}
-    <div className="popup-scroll" ref={scroller}>
+    <div className="popup-scroll" ref={scroller}><Suspense fallback={<p className="help-note" role="status">{t("loadingSettings")}</p>}>
       {route === "home" && <div className="home-stack">
         <VersionNotice status={status} />
         <HarnessConnections status={status} home onNavigate={navigate} />
@@ -143,7 +144,7 @@ export default function App(): React.JSX.Element {
       {["settings", "uploads", "assistance", "maintenance", "decision", "models", "storage", "updates", "connection", "advancedDecision", "advancedModels", "deepModels", "developer"].includes(route) &&
         <SettingsView route={route} profileLabel={profile?.profileLabel} status={status} onNavigate={navigate} />}
       {route === "updates" && <VersionNotice status={status} inUpdates />}
-    </div>
+    </Suspense></div>
     <div id="popup-feedback" />
     <footer id="app-footer">
       {route === "home" && connected ? <FooterInvitation>{setupGuide}</FooterInvitation>

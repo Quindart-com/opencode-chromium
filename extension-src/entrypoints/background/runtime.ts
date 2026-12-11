@@ -72,7 +72,7 @@ const commandHealth = new CommandHealth();
 const tabTransitions = new TabOwnershipTransitions();
 const finalizedTabs = new Map<number, FinalizedTab>();
 const movingTabs = new Set<number>();
-const firefoxFrameRouting = new FirefoxFrameRouting((tabId, method, params, timeoutMs) => sendCdpCommand(tabId, method, params, timeoutMs));
+const firefoxFrameRouting = IS_FIREFOX ? new FirefoxFrameRouting((tabId, method, params, timeoutMs) => sendCdpCommand(tabId, method, params, timeoutMs)) : null;
 const frameRouting = new FrameRouting((tabId, method, params, timeoutMs, sessionId) => sendCdpCommand(tabId, method, params, timeoutMs, sessionId));
 const cdpEventsByTabId = new Map<number, CdpEvent[]>();
 const traceBuffers = new Map<number, TraceBuffer>();
@@ -358,7 +358,7 @@ async function detachTab(tabId: number) {
                     document.removeEventListener("click", globalThis.__opencodeFileGuard, true); delete globalThis.__opencodeFileGuard; } }).catch(() => { });
         if (epoch === commandHealth.generation(tabId)) {
             attachedTabs.delete(tabId);
-            frameRouting.forget(tabId); firefoxFrameRouting.forget(tabId);
+            frameRouting.forget(tabId); firefoxFrameRouting?.forget(tabId);
             commandHealth.recovered(tabId);
         }
         return {};
@@ -406,7 +406,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     attachedTabs.delete(tabId);
     commandHealth.removed(tabId);
     frameRouting.forget(tabId);
-    firefoxFrameRouting.forget(tabId);
+    firefoxFrameRouting?.forget(tabId);
     clearTabState(tabId);
     noteTabChange(tabId);
     afterRestore(async () => {
