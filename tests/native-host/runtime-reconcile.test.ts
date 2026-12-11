@@ -36,8 +36,9 @@ test("a live replacement lease suppresses stale release and dead offline registr
     const pid = await deadPid(), row = { kind: "runtime",version: "1.0.0",inFlight: 0,approvals: 0,heartbeatAt: 0,sessions: ["shared"],profiles: ["profile"] };
     atomicJson(path.join(folder, "dead.json"), { ...row,id: "dead",pid });
     atomicJson(path.join(folder, "live.json"), { ...row,id: "live",pid: process.pid,heartbeatAt: 1000 });
-    const registrationPath = path.join(dir, "profile.json"); fs.writeFileSync(registrationPath, "{}");
+    const registrationPath = path.join(dir, "profile.json");
     const registration = normalizeProfileRegistration({ profileId: "profile",ipcPath: "offline",hostPid: pid,lastSeenAt: new Date(0).toISOString() })!;
+    atomicJson(registrationPath, registration);
     let calls = 0;
     const result = await reconcileRuntimeState(dir, { now: 2000,participantGraceMs: 100,profileGraceMs: 100,registrations: [{ ...registration,registrationPath }],
       request: async () => { calls++; return { reachable: false,result: null }; } });

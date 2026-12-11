@@ -1,24 +1,16 @@
-import { normalizeObservationClip,observationElementsSource,observationScopeSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
+import { observationElementsSource,observationScopeSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
 export type InspectionOptions = { maxResults?: number; scope?: string; selector?: string; nodeId?: string; query?: string; detail?: string; clip?: { x: number; y: number; width: number; height: number }; tabId?: number; depth?: number; maxChildren?: number; maxText?: number };
 export function visualMapExpression(options: InspectionOptions = {}) {
   const maxResults = options.maxResults !== undefined && Number.isInteger(options.maxResults) && options.maxResults > 0 ? Math.min(options.maxResults, 250) : 80;
-  const scope = ["auto", "page", "viewport", "focused"].includes(options.scope ?? "") ? options.scope : "auto";
-  const rootSelector = typeof options.selector === "string" && options.selector.length > 0 ? options.selector : null;
-  const containerNodeId = typeof options.nodeId === "string" && options.nodeId.length > 0 ? options.nodeId : null;
   const query = typeof options.query === "string" && options.query.length > 0 ? options.query : "";
   const detail = options.detail === "debug" ? "debug" : "lean";
-  const clip = normalizeObservationClip(options.clip);
   return `(() => {
     ${pageStateSource()}
     const maxResults = ${JSON.stringify(maxResults)};
-    const requestedScope = ${JSON.stringify(scope)};
-    const requestedSelector = ${JSON.stringify(rootSelector)};
-    const requestedNodeId = ${JSON.stringify(containerNodeId)};
     const requestedQuery = ${JSON.stringify(query)};
     const requestedDetail = ${JSON.stringify(detail)};
-    const requestedClip = ${JSON.stringify(clip)};
     ${observationElementsSource({ compactLimit: 240, textLimit: 240, minRectSize: 1, selectorDepth: 4 })}
-    ${observationScopeSource()}
+    ${observationScopeSource(options)}
     const kindFor = (element) => {
       const tag = element.localName;
       const role = element.getAttribute('role');
@@ -92,19 +84,12 @@ export function visualMapExpression(options: InspectionOptions = {}) {
         score: Number(item.score.toFixed(4)),
       };
     });
-    const scopeBox = scopeInfo.root && scopeInfo.root !== document ? boxFor(scopeInfo.root) : { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const scopeBox = observedScopeBox(scopeInfo);
     return {
 observation: agentObservation(typeof scopeInfo === 'undefined' ? 'page' : scopeInfo.mode), url: location.href,
       title: document.title,
       query: requestedQuery || null,
-      scope: {
-        requested: requestedScope,
-        mode: scopeInfo.mode,
-        ...(requestedSelector ? { selector: requestedSelector } : {}),
-        ...(scopeInfo.root && scopeInfo.root !== document ? { node_id: idFor(scopeInfo.root) } : {}),
-        boundingBox: scopeBox,
-        ...(requestedClip ? { clip: requestedClip } : {}),
-      },
+      scope: observedScope(scopeInfo, scopeBox),
       totalCandidates: candidates.length,
       returned: elements.length,
       truncated: candidates.length > elements.length,

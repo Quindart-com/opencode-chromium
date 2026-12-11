@@ -180,7 +180,7 @@ export type ObserveInput = z.output<typeof observeInputSchema>;
 
 export const sessionInputSchema = z.object({
         ...sessionFields,
-        action: z.enum(["open", "new-tab", "claim-tab", "release-tab", "name", "configure"]),
+        action: z.enum(["open", "new-tab", "claim-tab", "reclaim-tab", "release-tab", "name", "configure"]),
         tabId: z.number().int().positive().optional(),
         name: z.string().min(1).max(120).optional(),
         scope: z.enum(["session", "user"]).optional(),
@@ -253,7 +253,7 @@ export function createCoreRegistry(runtime: Pick<RuntimePort, "run" | "observe" 
       { readOnlyHint: true, openWorldHint: true },
       (args, context) => runtime.observe(args, context)),
     browser_session: measuredTool(runtime, "browser_session", sessionInputSchema,
-      "Manage a named-profile session. scope=user lists eligible unowned tabs, including grouped tabs. claim-tab requests approval for the selected tab.",
+      "Manage a profile session. Use reclaim-tab for your unchanged finalized tab. claim-tab requests approval for an existing tab.",
       { openWorldHint: true },
       (args, context) => runtime.session(args, context)),
     browser_finalize: measuredTool(runtime, "browser_finalize", finalizeInputSchema,

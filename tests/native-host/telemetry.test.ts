@@ -96,6 +96,50 @@ test("opting out aborts a pending upload and reporting failures never escape", a
   broken.record(sample); await expect(broken.flush()).resolves.toBeUndefined();
 });
 
+for (const method of ["flush", "close"] as const) {
+  test(`${method} drains all counter groups in bounded batches without retrying failures`, async () => {
+    const batches: string[][] = [];
+    let permissionChecks = 0;
+    const value = client({
+      allowed: async () => { permissionChecks++; return true; },
+      fetcher: (async (_url, init) => {
+        const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
+        batches.push(events.map(event => event.dimensions.release));
+        if (batches.length === 1) throw new Error("fixture upload failed");
+        return new Response(null, { status: 204 });
+      }) as typeof fetch,
+    });
+    const releases = Array.from({ length: 52 }, (_, index) => `2.0.${index}`);
+    for (const release of releases) value.record({ ...sample, release });
+    await value[method]();
+    expect(batches.map(batch => batch.length)).toEqual([25, 25, 2]);
+    expect(batches.flat()).toEqual(releases);
+    expect(permissionChecks).toBe(3);
+    await value.flush();
+    expect(batches).toHaveLength(3);
+  });
+}
+
+test("close drains groups recorded during an active flush", async () => {
+  const uploaded: string[] = [];
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const value = client({ fetcher: (async (_url, init) => {
+    const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
+    uploaded.push(...events.map(event => event.dimensions.release));
+    started.resolve();
+    await finish.promise;
+    return new Response(null, { status: 204 });
+  }) as typeof fetch });
+  value.record(sample);
+  const flushing = value.flush();
+  await started.promise;
+  value.record({ ...sample, release: "2.0.6" });
+  const closing = value.close();
+  finish.resolve();
+  await Promise.all([flushing, closing]);
+  expect(uploaded).toEqual(["2.0.5", "2.0.6"]);
+});
+
 test("tool telemetry counts real retries, preserves results and excludes all input/result text", async () => {
   const reports: TelemetrySample[] = [];
   const reporter = { telemetry: (value: TelemetrySample) => { reports.push(value); } };
@@ -258,10 +302,13 @@ test("dead host markers report an unclean exit once; normal shutdown clears its 
 
 test("Zaraz receives bounded counters with transient IDs and no browsing context or returned script execution", async () => {
   const batch = { schema_version: 1, events: [{ dimensions: { ...sample, browser_family: "chromium", browser_major: 142, os_family: "windows" }, count: 4 }] };
-  const first = zarazPayload(batch, "https://collector.example.test/diagnostics");
+  const first = zarazPayload({ ...batch, events: [{ ...batch.events[0], dimensions: { ...batch.events[0]!.dimensions, browser_version: "192.0.2.1" } }] },
+    "https://collector.example.test/diagnostics");
   const second = zarazPayload(batch, "https://collector.example.test/diagnostics");
   expect(first.events[0]?.client.cid).not.toBe(second.events[0]?.client.cid);
   expect(first.events[0]?.client.__zarazTrack).toBe("opencode_tool_outcome");
+  expect(first.events[0]?.client).toMatchObject({ browser_family: "chromium", browser_major: 142 });
+  expect(first.events[0]?.client).not.toHaveProperty("browser_version");
   expect(first.events[0]?.client.occurrences).toBe(4);
   expect(first.events[0]?.system.cookies).toEqual({});
   expect(first.events[0]?.system.page.url).toBe("https://collector.example.test/");
@@ -408,7 +455,7 @@ test("collector uses only coarse edge location and groups events by validated de
     device: { browser: "Chromium", browser_version: "142", operating_system: "Windows" },
     events: [{ name: "opencode_tool_outcome", params: { session_id: expect.any(Number), engagement_time_msec: 1 } }],
   });
-  expect(payloads[1]).toMatchObject({ device: { browser: "Firefox", browser_version: "151.0.1", operating_system: "Linux" } });
+  expect(payloads[1]).toMatchObject({ device: { browser: "Firefox", browser_version: "151", operating_system: "Linux" } });
   expect(JSON.stringify(payloads)).not.toMatch(/fixture-city|latitude|ip_override|CF-IPCountry/);
   expect((await handle(request(body({ country: "FR" })))).status).toBe(400);
   expect((await handle(request(body({ decision_provider: "private-key" })))).status).toBe(400);

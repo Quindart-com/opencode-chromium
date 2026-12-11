@@ -1,10 +1,15 @@
 import type { Browser } from "wxt/browser";
-import { beforeDeadline } from "../../../src/shared/deadline.ts";
+import { beforeDeadline, deadlineError } from "../../../src/shared/deadline.ts";
 import { frameGeometryFunction } from "../../../src/shared/frame-geometry.ts";
 import { record } from "../../../src/shared/values.ts";
 
 type Route = { frameId: string; parentId: string | null; url: string; sessionId?: string; contextId?: number };
-type Send = (tabId: number, method: string, params: object, timeoutMs?: number, sessionId?: string) => Promise<unknown>;
+export type CdpDispatch = {
+  deadlineAt: number;
+  ownerId?: string;
+  onDispatch?: (params: Record<string, unknown>, task: Promise<unknown>) => void;
+};
+export type SendCdp = (tabId: number, method: string, params: object, timing?: number | CdpDispatch, sessionId?: string) => Promise<unknown>;
 const AGENT_WORLD = "opencode-agent";
 function fail(code: string, message: string): never { throw Object.assign(new Error(message), { code, uncertain: false, executionState: "not_started" }); }
 
@@ -13,9 +18,10 @@ export class FrameRouting {
   private readonly sessions = new Map<number, Map<string, Promise<unknown>>>();
   private readonly frames = new Map<number, Map<string, Route>>();
   private readonly objects = new Map<number, Map<string, string>>();
-  constructor(private readonly send: Send) {}
-  private request(tabId: number, method: string, params: object, deadlineAt: number, sessionId?: string) {
-    return beforeDeadline(() => this.send(tabId, method, params, Math.max(1, deadlineAt - Date.now()), sessionId), deadlineAt, { tabId, method, phase: "frame command" });
+  constructor(private readonly send: SendCdp) {}
+  private request(tabId: number, method: string, params: object, deadlineAt: number, sessionId?: string, dispatch: CdpDispatch = { deadlineAt }) {
+    if (deadlineAt <= Date.now()) throw deadlineError({ tabId, method, phase: "frame command", executionState: "not_started" });
+    return this.send(tabId, method, params, dispatch, sessionId);
   }
 
   async enable(tabId: number, sessionId?: string, deadlineAt = Date.now() + 5000) {
@@ -100,8 +106,9 @@ export class FrameRouting {
     }
     return route.contextId;
   }
-  async command(tabId: number, method: string, input: object, frameId: string | undefined, checkUrl: (url: string) => void, timeoutMs: number): Promise<unknown> {
-    const deadlineAt = Date.now() + timeoutMs;
+  async command(tabId: number, method: string, input: object, frameId: string | undefined, checkUrl: (url: string) => void, timing: number | CdpDispatch): Promise<unknown> {
+    const options = typeof timing === "number" ? { deadlineAt: Date.now() + timing } : timing;
+    const { deadlineAt } = options;
     const params = { ...record(input) };
     const qualified = typeof params.contextId === "string" && params.contextId.startsWith("frame-context:") ? params.contextId.split(":") : null;
     const mainFrame = !frameId || frameId === "main";
@@ -129,7 +136,9 @@ export class FrameRouting {
       if (method === "Runtime.releaseObject" && typeof params.objectId === "string") this.objects.get(tabId)?.delete(params.objectId);
       return result;
     };
-    if (!selected || selected === "main") return remember(await this.request(tabId, method, params, deadlineAt));
+    const dispatch = (routed: Record<string, unknown>, sessionId?: string) =>
+      this.request(tabId, method, routed, deadlineAt, sessionId, options);
+    if (!selected || selected === "main") return remember(await dispatch(params));
     const route = await this.route(tabId, selected, deadlineAt);
     for (let ancestor: Route | undefined = route; ancestor; ancestor = ancestor.parentId ? this.frames.get(tabId)?.get(ancestor.parentId) : undefined) if (ancestor.url !== "about:srcdoc") checkUrl(ancestor.url);
     if (method === "Page.createIsolatedWorld") return { executionContextId: `frame-context:${encodeURIComponent(selected)}:${await this.world(tabId, route, deadlineAt)}` };
@@ -143,10 +152,10 @@ export class FrameRouting {
     if (method === "Runtime.callFunctionOn" && !params.objectId) params.executionContextId = await this.world(tabId, route, deadlineAt);
     if (method.startsWith("Input.dispatchMouse") && typeof params.x === "number" && typeof params.y === "number") {
       const point = await this.point(tabId, route, { x: params.x, y: params.y }, checkUrl, deadlineAt);
-      return this.request(tabId, method, { ...params, ...point }, deadlineAt);
+      return dispatch({ ...params, ...point });
     }
     // Keyboard input is sent to the owning tab after focus was established in the selected frame.
-    return remember(await this.request(tabId, method, params, deadlineAt, method.startsWith("Input.") ? undefined : route.sessionId));
+    return remember(await dispatch(params, method.startsWith("Input.") ? undefined : route.sessionId));
   }
   private async point(tabId: number, initial: Route, point: { x: number; y: number }, checkUrl: (url: string) => void, deadlineAt: number) {
     let current = initial;

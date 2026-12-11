@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { test as bunTest } from "bun:test";
+import { spyOn, test as bunTest } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import { FrameDecoder, encodeFrame } from "../../src/shared/node-framing.ts";
+import { readProfileRegistrations } from "../../src/shared/profile-registry.ts";
+import { BrowserHostClient, browserRequest } from "../../src/browser/client.ts";
+import { createCoreRegistry, createMemoryRegistry } from "../../src/core/registry.ts";
+import { createAgentBrowserRuntime } from "../../src/core/runtime.ts";
 
 const test = (name, options, run) => {
   if (typeof options === "function") { run = options; options = undefined; }
@@ -16,7 +20,7 @@ const test = (name, options, run) => {
   });
 };
 
-function startHost(t, capture = false) {
+function startHost(t, capture = false, registryDir) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "host-version-test-"));
   const host = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "native-host", "src", "runtime.ts");
   const upload = path.join(root, "upload.json");
@@ -32,7 +36,7 @@ function startHost(t, capture = false) {
     stdio: ["pipe", "pipe", "ignore"],
     env: { ...process.env, OPENCODE_BROWSER_RUNTIME_DIR: root, OPENCODE_BROWSER_TELEMETRY: "1", DO_NOT_TRACK: "0",
       OPENCODE_BROWSER_TELEMETRY_URL: capture ? "https://fixture.invalid/diagnostics" : "",
-      OPENCODE_BROWSER_MEMORY_DIR: root, OPENCODE_BROWSER_MEMORY_EMBED: "0", AGENT_BROWSER_PROFILE_REGISTRY_DIR: path.join(root, "profiles"), AGENT_BROWSER_INSTANCE_IPC_PATH: process.platform === "win32" ? `\\\\.\\pipe\\opencode-browser-lifecycle-${process.pid}-${Date.now()}` : path.join(root, "host.sock") },
+      OPENCODE_BROWSER_MEMORY_DIR: root, OPENCODE_BROWSER_MEMORY_EMBED: "0", AGENT_BROWSER_PROFILE_REGISTRY_DIR: registryDir ?? path.join(root, "profiles"), AGENT_BROWSER_INSTANCE_IPC_PATH: process.platform === "win32" ? `\\\\.\\pipe\\opencode-browser-lifecycle-${process.pid}-${Date.now()}` : path.join(root, "host.sock") },
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -44,7 +48,7 @@ function startHost(t, capture = false) {
     assert.ok(path.basename(root).startsWith("host-version-test-"));
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  return { child, upload };
+  return { child, root, upload };
 }
 
 test("native host exits promptly when the extension input closes", { timeout: 10000 }, async (t) => {
@@ -73,6 +77,64 @@ test("the packaged native-host handshake reports its installed package version",
   const expected = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
   assert.equal(message.result.nativeHostVersion, expected);
   assert.equal(message.result.registered, true);
+  child.stdin.end();
+});
+
+test("a retiring host leaves the reloaded extension's profile registered", { timeout: 10000 }, async (t) => {
+  const { child: previous, root } = startHost(t);
+  const registry = path.join(root, "profiles");
+  const hello = (child, extensionVersion) => new Promise((resolve, reject) => {
+    const decoder = new FrameDecoder({ onMessage: resolve });
+    child.stdout.on("data", chunk => decoder.push(chunk));
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error("Host exited before replying")));
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: 1, method: "profile.hello",
+      params: { profileId: "fixture", extensionVersion } }));
+  });
+  assert.equal((await hello(previous, "3.0.4")).result.registered, true);
+  const { child: replacement } = startHost(t, false, registry);
+  assert.equal((await hello(replacement, "3.0.5")).result.registered, true);
+  const registeredHosts = () => readProfileRegistrations(registry).map(row => [row.hostPid, row.extensionVersion]);
+  assert.deepEqual(registeredHosts(), [[replacement.pid, "3.0.5"]]);
+
+  async function disconnect(child) {
+    const closed = new Promise(resolve => child.once("close", resolve));
+    child.stdin.end();
+    assert.equal(await closed, 0);
+  }
+  await disconnect(previous);
+  assert.deepEqual(registeredHosts(), [[replacement.pid, "3.0.5"]]);
+  await disconnect(replacement);
+  assert.deepEqual(readProfileRegistrations(registry), []);
+});
+
+test("only the merged Site APIs RPC can grant consent, and either legacy switch can revoke it", { timeout: 10000 }, async (t) => {
+  const { child } = startHost(t);
+  let reply, id = 0;
+  const decoder = new FrameDecoder({ onMessage(message) { if (message.id === id) reply(message); } });
+  child.stdout.on("data", chunk => decoder.push(chunk));
+  const request = (method, params = {}) => new Promise(resolve => {
+    reply = resolve;
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: ++id, method, params }));
+  });
+  assert.equal((await request("profile.hello", { profileId: "fixture" })).result.registered, true);
+  const { result: { consentScope, mergedApisSupported } } = await request("siteSettings.status");
+  assert.equal(mergedApisSupported, true);
+  assert.ok(consentScope);
+
+  await request("siteSettings.enableMemory", { consentScope });
+  assert.equal((await request("siteSettings.status")).result.patternChoice, false);
+  for (const method of ["siteSettings.configure", "siteSettings.sharePatterns"]) {
+    const { error } = await request(method, { enabled: true, consentScope, includePackages: true });
+    assert.equal(error.data.code, "SITE_APIS_UPDATE_REQUIRED");
+    const { result: off } = await request("siteSettings.status");
+    assert.deepEqual([off.enabled, off.sharing], [false, false]);
+    assert.ok((await request("siteSettings.configureApis", { enabled: true, consentScope: "stale" })).error);
+    const { result: on } = await request("siteSettings.configureApis", { enabled: true, consentScope });
+    assert.deepEqual([on.enabled, on.sharing], [true, true]);
+    const { result: revoked } = await request(method, { enabled: false });
+    assert.deepEqual([revoked.enabled, revoked.sharing], [false, false]);
+  }
   child.stdin.end();
 });
 
@@ -113,3 +175,65 @@ for (const browserName of ["Chromium", "Firefox"]) {
     }
   });
 }
+
+test("runtime tool outcomes reach the native host and its Zaraz upload", { timeout: 10000 }, async (t) => {
+  const { child, root, upload } = startHost(t, true);
+  for (const [name, value] of Object.entries({
+    OPENCODE_BROWSER_RUNTIME_DIR: root,
+    AGENT_BROWSER_PROFILE_REGISTRY_DIR: path.join(root, "profiles"),
+    OPENCODE_BROWSER_SKIP_RECOVERY: "1",
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  const runtime = createAgentBrowserRuntime();
+  t.after(() => runtime.close());
+  const replies = [];
+  const request = BrowserHostClient.prototype.request;
+  const spy = spyOn(BrowserHostClient.prototype, "request").mockImplementation(function (method, ...args) {
+    const reply = request.call(this, method, ...args);
+    if (method === "telemetry.record") replies.push(reply);
+    return reply;
+  });
+  t.after(() => spy.mockRestore());
+  const closed = new Promise(resolve => child.once("close", resolve));
+  await new Promise((resolve, reject) => {
+    const decoder = new FrameDecoder({ onMessage(message) {
+      if (message.id === "hello") resolve();
+      if (message.method === "getUserTabs" || message.method === "finalizeTabs") {
+        child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: message.id, result: { tabs: [] } }));
+      }
+    } });
+    child.stdout.on("data", chunk => decoder.push(chunk));
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error("Host exited before registering")));
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "hello", method: "profile.hello",
+      params: { profileId: "fixture", browserName: "Chromium", browserVersion: "142.0.1" } }));
+  });
+  const tools = createCoreRegistry(runtime);
+  const memory = createMemoryRegistry(runtime);
+  const context = { agent: "opencode", sessionID: "memory-first" };
+  assert.equal((await tools.browser_session.execute({ action: "open", scope: "user" }, { agent: "mcp" })).ok, true);
+  assert.equal((await memory.memory_status.execute({}, context)).ok, true);
+  assert.equal((await memory.memory_query.execute({}, context)).ok, true);
+  assert.equal((await memory.memory_search.execute({ query: "fixture-query" }, context)).ok, true);
+  assert.equal((await tools.browser_finalize.execute({}, { agent: "opencode", sessionID: "finalize-first" })).ok, true);
+  await browserRequest("host.status", {}, { profileId: "fixture" });
+  assert.equal(replies.length, 5);
+  assert.ok((await Promise.all(replies)).every(reply => reply.ok));
+
+  child.stdin.end();
+  assert.equal(await closed, 0);
+  const { body } = JSON.parse(fs.readFileSync(upload, "utf8"));
+  const outcomes = body.events.filter(event => event.client.__zarazTrack === "opencode_tool_outcome");
+  assert.deepEqual(outcomes.map(({ client }) => [client.tool, client.operation, client.adapter, client.occurrences]).sort(), [
+    ["browser_finalize", "finalize", "opencode", 1],
+    ["browser_session", "open", "mcp", 1],
+    ["memory_query", "query", "opencode", 1],
+    ["memory_search", "search", "opencode", 1],
+    ["memory_status", "status", "opencode", 1],
+  ]);
+  assert.ok(outcomes.every(({ client }) => client.outcome === "success" && client.browser_family === "chromium" && client.browser_major === 142 && !("browser_version" in client)));
+  assert.doesNotMatch(JSON.stringify(body), /deadlineAt|finalize-first|memory-first|fixture-query/);
+});

@@ -3,7 +3,7 @@ import { z } from "zod";
 export const telemetryToolSchema = z.enum(["browser_run", "browser_observe", "browser_session", "browser_finalize", "memory_status", "memory_query", "memory_search", "runtime"]);
 const runtimeOperationSchema = z.enum(["host_start", "unclean_exit", "extension_install", "extension_update", "decision", "registry_consent", "catalog", "embedding", "embedding_state", "memory_state"]);
 const observationModeSchema = z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]);
-const operationSchema = z.enum(["run", "observe", "session", "finalize", "status", "query", ...observationModeSchema.options, "open", "new-tab", "claim-tab", "release-tab", "name", "configure", "unknown", ...runtimeOperationSchema.options]);
+const operationSchema = z.enum(["run", "observe", "session", "finalize", "status", "query", ...observationModeSchema.options, "open", "new-tab", "claim-tab", "reclaim-tab", "release-tab", "name", "configure", "unknown", ...runtimeOperationSchema.options]);
 const errorSchema = z.enum(["NONE", "OTHER", "TIMEOUT", "SETTLE_TIMEOUT", "TAB_UNHEALTHY", "STALE_OBSERVATION", "INVALID_REQUEST", "BROWSER_OPERATION_FAILED", "NO_BROWSER_PROFILE", "PROFILE_SELECTION_REQUIRED", "PROFILE_NOT_FOUND", "PROFILE_DISCONNECTED", "TARGET_NOT_FOUND", "TARGET_OBSTRUCTED", "AMBIGUOUS_TARGET", "STALE_TARGET", "ELEMENT_NOT_INTERACTABLE", "NODE_NOT_FOUND", "TAB_NOT_FOUND", "TAB_NOT_CONTROLLED", "TAB_ALREADY_OWNED", "BROWSER_HOST_UNRESPONSIVE", "BROWSER_HOST_ACCESS_DENIED", "NATIVE_HOST_DISCONNECTED", "CONNECTION_CLOSED", "VERSION_MISMATCH", "URL_POLICY_DENIED", "FILE_POLICY_DENIED", "UPLOAD_CONFIRMATION_REQUIRED", "UPLOAD_USER_DECLINED", "AUTHORIZATION_REQUIRED", "APPROVAL_REQUIRED", "APPROVAL_TOKEN_INVALID", "CAPABILITY_NOT_FOUND", "GUARDED_TAB", "NOT_SUPPORTED", "RESULT_TOO_LARGE", "RUNTIME_ADMISSION_FAILED"]);
 export const telemetryStageSchema = z.enum(["profile", "action", "settle", "observe", "cleanup", "adapter"]);
 export type TelemetryStage = z.output<typeof telemetryStageSchema>;
@@ -48,14 +48,16 @@ const browserVersionSchema = z.string().regex(/^\d{1,4}(?:\.\d{1,6}){0,3}$/);
 export const telemetryDimensionsSchema = telemetrySampleSchema.extend({
   browser_family: z.enum(["chromium", "firefox", "edge", "opera", "unknown"]),
   browser_major: z.number().int().min(0).max(9999),
-  browser_version: browserVersionSchema.optional(),
   os_family: z.enum(["windows", "macos", "linux", "other"]),
   decision_tokens_bucket: z.enum(["zero", "lt_1k", "lt_10k", "lt_100k", "gte_100k"]).optional(),
   decision_cost_bucket: z.enum(["zero", "lt_0_01", "lt_0_10", "lt_1", "gte_1"]).optional(),
 });
+// Older hosts can still send this field. Discard it before forwarding any event.
+const incomingDimensions = telemetryDimensionsSchema.extend({ browser_version: browserVersionSchema.optional() })
+  .transform(({ browser_version: _version, ...dimensions }) => dimensions);
 export const telemetryBatchSchema = z.strictObject({
   schema_version: z.literal(1),
-  events: z.array(z.strictObject({ dimensions: telemetryDimensionsSchema, count: z.number().int().min(1).max(1000000) })).min(1).max(25),
+  events: z.array(z.strictObject({ dimensions: incomingDimensions, count: z.number().int().min(1).max(1000000) })).min(1).max(25),
 });
 export type TelemetryDimensions = z.output<typeof telemetryDimensionsSchema>;
 export function telemetryEnvironment(environment?: { browserName?: string | null; browserVersion?: string | null } | null) {
@@ -64,7 +66,7 @@ export function telemetryEnvironment(environment?: { browserName?: string | null
     /firefox|librewolf|waterfox/i.test(name) ? "firefox" : /edge/i.test(name) ? "edge" : /opera/i.test(name) ? "opera" : /chrom|brave|vivaldi/i.test(name) ? "chromium" : "unknown";
   const browser_version = browserVersionSchema.safeParse(environment?.browserVersion).data;
   const browser_major = Number(browser_version?.split(".")[0] ?? 0);
-  return { browser_family, browser_major, ...(browser_version ? { browser_version } : {}) };
+  return { browser_family, browser_major };
 }
 export function telemetryOperation(value: unknown): TelemetrySample["operation"] { return operationSchema.safeParse(value).data ?? "unknown"; }
 export function telemetryError(value: unknown): TelemetrySample["error_code"] { return errorSchema.safeParse(value).data ?? "OTHER"; }

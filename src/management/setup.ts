@@ -8,6 +8,7 @@ import { parseRuntimeActivation,withRuntimeLock } from "../control/state.ts";
 import { globalInstall,npmCliFile } from "../control/npm-client.ts";
 import { packagedRuntime } from "../control/update.ts";
 import { PRODUCT } from "../shared/product.ts";
+import { harnessTargets } from "../shared/harnesses.ts";
 import { samePath } from "../shared/node-files.ts";
 import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { desiredRuntime,selectDesiredRuntime,type RuntimeRelease } from "../shared/runtime-config.ts";
@@ -54,7 +55,7 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   if (argv.includes("--all") && argv.includes("--targets")) throw new Error("Choose --all or --targets, not both");
   const targetValue = argv[argv.indexOf("--targets") + 1];
   if (argv.includes("--targets") && (!targetValue || targetValue.startsWith("--") || !targetValue.split(",").every(id => id.trim()))) {
-    throw new Error("Use --targets codex,opencode,claude-code,claude-desktop,dsh, or --all for detected apps");
+    throw new Error(`Use --targets ${harnessTargets.join(",")}, or --all for detected apps`);
   }
   const explicit = argv.includes("--all") ? rows.filter(row => (row.managed || !remove && (row.installed === true || configOverrides.has(row.id))) && row.supported).map(row => row.id) :
     argv.includes("--targets") ? [...new Set(targetValue!.split(",").map(id => id.trim()))] : undefined;

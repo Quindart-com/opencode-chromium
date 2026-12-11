@@ -15,6 +15,7 @@ type Options = {
 };
 type DecisionUsage = { input_tokens?: number; cost?: number };
 type Counter = { dimensions: TelemetryDimensions; count: number; tokens?: number; cost?: number };
+const GROUPS_PER_BATCH = 25;
 
 function sumUsage(total: number | undefined, value: number | undefined) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(1000000, (total ?? 0) + value) : total;
@@ -98,13 +99,12 @@ export function createTelemetry(options: Options) {
     timer ??= setInterval(() => { void flush(); }, 300000);
     timer.unref();
   }
-  async function deliver() {
-    if (!endpoint || !synchronize() || !counters.size) return;
+  async function deliver(endpoint: string, sentGeneration: string) {
     let allowed = false;
     try { allowed = await options.allowed(); } catch { /* Missing consent fails closed. */ }
-    if (!allowed || !synchronize()) { counters.clear(); return; }
-    const sentGeneration = generation;
-    const entries = [...counters.entries()].slice(0, 25);
+    if (!synchronize() || generation !== sentGeneration || !counters.size) return;
+    if (!allowed) { counters.clear(); return; }
+    const entries = [...counters.entries()].slice(0, GROUPS_PER_BATCH);
     const body = telemetryBatchSchema.parse({ schema_version: 1, events: entries.map(([, value]) => batchEntry(value)) });
     for (const [key] of entries) counters.delete(key);
     controller = new AbortController();
@@ -121,11 +121,19 @@ export function createTelemetry(options: Options) {
     } catch { /* Offline or blocked diagnostics never interfere with browser work. */ }
     finally {
       clearTimeout(timeout); clearInterval(watch); controller = undefined;
-      if (preference().generation !== sentGeneration) counters.clear();
+      synchronize();
+    }
+  }
+  async function drain() {
+    if (!endpoint || !synchronize()) return;
+    const sentGeneration = generation;
+    // Bound each flush even while new groups are being recorded.
+    for (let remaining = counters.size; remaining > 0 && counters.size && generation === sentGeneration; remaining -= GROUPS_PER_BATCH) {
+      await deliver(endpoint, sentGeneration);
     }
   }
   function flush() {
-    if (!sending) sending = deliver().catch(() => {}).finally(() => { sending = undefined; });
+    if (!sending) sending = drain().catch(() => {}).finally(() => { sending = undefined; });
     return sending;
   }
   async function start(release: string) {
@@ -154,9 +162,9 @@ export function createTelemetry(options: Options) {
               Number.isInteger(data.browserMajor) && Number(data.browserMajor) > 0 && Number(data.browserMajor) <= 9999 ? String(data.browserMajor) : null });
       }
       const environment = options.environment();
-      const { browser_family, browser_version } = telemetryEnvironment(environment);
+      const { browser_family, browser_major } = telemetryEnvironment(environment);
       const file = path.join(markers, `${process.pid}-${randomUUID()}.json`);
-      fs.writeFileSync(file, JSON.stringify({ release, generation, browserFamily: browser_family, browserVersion: browser_version }), { mode: 0o600 });
+      fs.writeFileSync(file, JSON.stringify({ release, generation, browserFamily: browser_family, browserMajor: browser_major }), { mode: 0o600 });
       marker = file;
       recordSample(runtimeSample("host_start", release));
     } catch { /* Runtime health reporting is optional. */ }
@@ -174,6 +182,7 @@ export function createTelemetry(options: Options) {
     closed = true;
     if (timer) clearInterval(timer);
     if (marker) { try { fs.unlinkSync(marker); } catch { /* Already removed. */ } marker = undefined; }
+    await sending; // A running flush can leave groups queued while it was uploading.
     await flush(); counters.clear();
   }
   return { record: (input: unknown) => recordSample(input), recordDecision: (input: TelemetrySample, usage?: DecisionUsage) => recordSample(input, undefined, usage),
@@ -181,7 +190,11 @@ export function createTelemetry(options: Options) {
     handle(method: string, params: Record<string, unknown> = {}) {
       if (method === "telemetry.status") return status();
       if (method === "telemetry.configure") return configure(params.enabled as boolean);
-      if (method === "telemetry.record") { recordSample(params); return { ok: true }; }
+      if (method === "telemetry.record") {
+        const { deadlineAt: _deadlineAt, ...sample } = params; // The browser IPC client adds this to every request.
+        recordSample(sample);
+        return { ok: true };
+      }
       return undefined;
     },
   };

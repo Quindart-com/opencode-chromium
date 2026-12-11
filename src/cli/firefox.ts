@@ -3,7 +3,7 @@ import net from "node:net";
 import { firefoxConfigPath,validateEndpoint } from "../../native-host/src/firefox/backend.ts";
 import { atomicWrite } from "../management/transaction.js";
 import { isFirefoxRegistration,readProfileRegistrations } from "../shared/profile-registry.ts";
-import { record } from "../shared/values.ts";
+import { record,valueAfter } from "../shared/values.ts";
 
 export async function firefoxHealth(profileId: string) {
   const file = firefoxConfigPath(profileId);
@@ -20,13 +20,12 @@ export async function firefoxHealth(profileId: string) {
 }
 
 export async function runFirefoxCommand(argv: string[]) {
-  const at = (name: string): string | undefined => argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
-  const profileId = at("--profile");
+  const profileId = valueAfter(argv, "--profile");
   if (!profileId) throw new Error("Choose a connected Firefox profile with --profile PROFILE_ID");
   const file = firefoxConfigPath(profileId);
   if (argv[0] === "status") return firefoxHealth(profileId);
   if (argv[0] !== "configure") throw new Error("Usage: firefox configure --profile PROFILE_ID --port PORT | firefox status --profile PROFILE_ID");
-  const port = Number(at("--port"));
+  const port = Number(valueAfter(argv, "--port"));
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Choose a loopback port between 1024 and 65535");
   const endpoint = validateEndpoint(`ws://127.0.0.1:${port}/session`);
   const profile = readProfileRegistrations().find(item => item.profileId === profileId);

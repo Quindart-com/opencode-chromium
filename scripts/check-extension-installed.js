@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -10,30 +9,12 @@ const EXTENSION_ID_ENV = "OPENCODE_BROWSER_EXTENSION_ID";
 const USER_DATA_ENV = "OPENCODE_BROWSER_USER_DATA_DIR";
 const PREFERENCES_ENV = "OPENCODE_BROWSER_PREFERENCES_PATH";
 
-import { BROWSERS, browserUserDataRoot, chromiumProfileDirectories, firefoxProfiles } from "../src/cli/browsers.ts";
+import { BROWSERS, chromiumProfileDirectories, firefoxProfiles, matchesExtensionIdentity, parseBrowserFlags, scriptUserDataRoot } from "../src/cli/browsers.ts";
 import { readJsonIfPresent } from "../src/shared/node-files.ts";
 
 function usage() {
   console.error("Usage: node scripts/check-extension-installed.js [--browser chrome|edge|brave|chromium|firefox|librewolf] [--extension-id <id>] [--json]");
   console.error(`Optional env: ${EXTENSION_ID_ENV}, ${USER_DATA_ENV}, ${PREFERENCES_ENV}`);
-}
-
-function parseArgs(argv) {
-  const args = { browser: "chrome", json: false };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--json") args.json = true;
-    else if (arg === "--browser") args.browser = argv[++i];
-    else if (arg === "--extension-id") args.extensionId = argv[++i];
-    else if (arg === "-h" || arg === "--help") {
-      usage();
-      process.exit(0);
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  if (!BROWSERS[args.browser]) throw new Error(`Unsupported browser: ${args.browser}`);
-  return args;
 }
 
 function scriptConfigPath() {
@@ -49,11 +30,6 @@ function configuredExtensionIds(explicitId) {
   return [];
 }
 
-function userDataRoot(browser) {
-  if (process.env[USER_DATA_ENV]) return path.resolve(process.env[USER_DATA_ENV]);
-  return browserUserDataRoot(browser);
-}
-
 function preferencePaths(root) {
   if (process.env[PREFERENCES_ENV]) return [path.resolve(process.env[PREFERENCES_ENV])];
   return root ? chromiumProfileDirectories(root).flatMap((profile) => [
@@ -64,13 +40,11 @@ function preferencePaths(root) {
 
 function extensionMatches(id, extension, expectedIds) {
   if (expectedIds.length > 0) return expectedIds.includes(id);
-  const name = extension?.manifest?.name ?? "";
-  const extensionPath = extension?.path ?? "";
-  return /opencode-browser-plugin/i.test(name) || /opencode-browser-plugin/i.test(extensionPath) || /Opencode-Plugins/i.test(extensionPath);
+  return matchesExtensionIdentity(extension?.manifest?.name ?? "", extension?.path ?? "");
 }
 
 function inspect(browser, explicitId) {
-  const root = userDataRoot(browser);
+  const root = scriptUserDataRoot(browser);
   const expectedIds = BROWSERS[browser].engine === "gecko" ? [explicitId ?? "opencode-browser-plugin@quindart.com"] : configuredExtensionIds(explicitId);
   const matches = [];
   const paths = BROWSERS[browser].engine === "gecko" ? firefoxProfiles(root).map(profile => path.join(profile.path, "extensions.json")) : preferencePaths(root);
@@ -108,7 +82,8 @@ function inspect(browser, explicitId) {
 }
 
 try {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseBrowserFlags(process.argv.slice(2), usage, { "--extension-id": ["extensionId"] });
+  if (!BROWSERS[args.browser]) throw new Error(`Unsupported browser: ${args.browser}`);
   const result = inspect(args.browser, args.extensionId);
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else if (result.enabled) console.log(`opencode-browser-plugin extension is installed and enabled in ${args.browser}`);

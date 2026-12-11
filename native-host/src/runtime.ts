@@ -5,13 +5,13 @@ import net from "node:net";
 import process from "node:process";
 import { z } from "zod";
 import { createParticipant,participantActive,participantBusy,participants } from "../../src/control/leases.ts";
-import { runtimeDirectory } from "../../src/control/state.ts";
+import { publishProfileRegistration,removeOwnedProfileRegistration,runtimeDirectory } from "../../src/control/state.ts";
 import { errorMessage } from "../../src/core/errors.ts";
 import { instanceIpcPath,isUnixSocketPath } from "../../src/shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 import { PRODUCT } from "../../src/shared/product.ts";
 import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
-import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegistration,writeProfileRegistration } from "../../src/shared/profile-registry.ts";
+import { normalizeProfileRegistration,readProfileRegistrations } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
 import { record } from "../../src/shared/values.ts";
@@ -20,11 +20,9 @@ import { decisionSearch } from "./decisions/search.ts";
 import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
 import { createFirefoxHost } from "./firefox/backend.ts";
-import { memoryCommandSchema } from "./memory/commands.ts";
-import { inTransaction } from "./memory/config.ts";
 import { EmbedQueue,MemoryStore,embeddingEnabled } from "./memory/index.ts";
 import { PatternSharing } from "./memory/pattern-sharing.ts";
-import { sessionMemoryCommand } from "./memory/session-commands.ts";
+import { memoryCommandSchema, sessionMemoryCommand } from "./memory/session-commands.ts";
 import { configureNetworkFamilyFallback } from "./network-policy.ts";
 import type { RelayState } from "./rpc-relay.ts";
 import { RpcRelay } from "./rpc-relay.ts";
@@ -32,6 +30,7 @@ import { configureEmbeddingDiagnostics } from "./semantic-runtime.ts";
 import { embedMemoryTexts,getSemanticSettings,handleSemanticHostMethod,rankPageUnits } from "./semantic-search.ts";
 import { DISABLE_MODEL_ENV } from "./semantic-settings.ts";
 import { rankInputSchema } from "./semantic-types.ts";
+import { createSiteGeneration } from "./site-generation.ts";
 import { createUploadFiles } from "./uploads.ts";
 import { createTelemetry,runtimeSample } from "./telemetry/index.ts";
 import { decisionSample,embeddingModel } from "./telemetry/usage.ts";
@@ -46,6 +45,7 @@ const nativeHostVersion = z.string().parse(record(JSON.parse(fs.readFileSync(new
 const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVersion);
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
+let pendingProfileRegistration = Promise.resolve();
 const telemetry = createTelemetry({ environment: () => state.profile,
   allowed: async () => {
     // Chromium has no browser-level diagnostics grant. Firefox must confirm its
@@ -86,15 +86,12 @@ function reportRegistryState(profile: string, previous?: { sharing: boolean; ena
 }
 
 function reportFeaturePreferences(profile: string) {
-  try { reportMemoryState(); reportEmbeddingState("search"); reportRegistryState(profile); }
+  try { reportMemoryState(); reportEmbeddingState("search"); reconcileSiteApis(profile); reportRegistryState(profile); }
   catch { /* A settings read cannot affect profile registration. */ }
 }
 
-function registerProfile(profile: ProfileHello) {
-  if (activeProfileId && activeProfileId !== profile.profileId) {
-    removeProfileRegistration(activeProfileId);
-  }
-
+async function registerProfile(profile: ProfileHello) {
+  const previous = state.profile;
   const registration = normalizeProfileRegistration({
     ...profile,
     plugin: PLUGIN_NAME,
@@ -108,9 +105,10 @@ function registerProfile(profile: ProfileHello) {
     lastSeenAt: new Date().toISOString(),
   });
   if (!registration) throw new Error("Invalid browser registration");
-  writeProfileRegistration(registration);
+  await publishProfileRegistration(registration);
   state.profile = { ...registration, uploadConsentVersion: profile.uploadConsentVersion };
   activeProfileId = profile.profileId;
+  if (previous && previous.profileId !== profile.profileId) await removeOwnedProfileRegistration(previous);
   if (providerStatus().ready) void import("./decisions/provider.ts").catch(() => {});
   void telemetry.start(nativeHostVersion);
   memoryStore?.profiles.register(profile);
@@ -153,6 +151,15 @@ try {
     },
   });
 } catch { log("Task pattern storage unavailable"); }
+function reconcileSiteApis(profile: string) {
+  if (!patterns?.consentScope(profile)) return;
+  const reading = siteEnabled(profile);
+  patterns.reconcileDestination(profile);
+  // A profile with only one legacy setting on never gains the other silently;
+  // the popup asks before turning the merged Site APIs setting back on.
+  if (reading !== Boolean(patterns.grant(profile))) patterns.configure(profile, false);
+}
+const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId, profile => patterns?.grant(profile));
 const uploadFiles = createUploadFiles();
 const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent: (tabId, method, params) => {
   void relay.requestExtension("firefox.event", { tabId, method, params }).catch(() => {});
@@ -160,7 +167,12 @@ const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent
 const relay: RpcRelay = new RpcRelay({
   state,
   extensionWriter: (message: unknown) => writeFrame(process.stdout, message),
-  onProfile: registerProfile,
+  onProfile(profile) {
+    if (shutdownStarted) throw new Error("Native host is shutting down");
+    const registration = pendingProfileRegistration.then(() => registerProfile(profile));
+    pendingProfileRegistration = registration.catch(() => {});
+    return registration;
+  },
   admit: async () => { await hostActivity.enter(); return () => hostActivity.leave(); },
   canDisconnect: () => !participants(runtimeDirectory()).some(row => participantActive(row) && participantBusy(row)),
   connectionDetails: () => ({}),
@@ -169,41 +181,38 @@ const relay: RpcRelay = new RpcRelay({
       const { createRepositoryStar } = await import("./repository-star.ts");
       return createRepositoryStar().confirm();
     }
-    if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
+    if (method === "siteSettings.generationSites") return siteGeneration?.list() ?? { sites: [] };
+    if (method === "siteSettings.requestGeneration") return siteGeneration?.request(params) ?? { state: "unavailable" };
+    if (["siteSettings.status", "siteSettings.configureApis", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
       if (profile === null) throw Error("No active browser profile");
-      patterns?.reconcileDestination(profile);
+      reconcileSiteApis(profile);
       const consentScope = patterns?.consentScope(profile) ?? null;
       const wasSharing = Boolean(patterns?.grant(profile));
       const wasReading = wasSharing && siteEnabled(profile);
       const siteSettings = () => {
         const { enabled, sharing } = reportRegistryState(profile, { sharing: wasSharing, enabled: wasReading });
-        return { enabled, sharing, patternChoice: Boolean(patterns?.chosen(profile)),
+        return { enabled, sharing, mergedApisSupported: true, patternChoice: Boolean(patterns?.chosen(profile)),
           patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
       };
       if (method === "siteSettings.enableMemory") {
         if (!memoryStore) throw Error("Action Memory storage is unavailable.");
         const wasEnabled = memoryStore.captureState().enabled;
         const result = memoryStore.enable();
-        if (!wasEnabled && consentScope && params.consentScope === consentScope) patterns?.applyDefault(profile);
         if (!wasEnabled) reportMemoryState();
         siteSettings();
         return result;
       }
-      if (method !== "siteSettings.status" && params.enabled === true && (!consentScope || consentScope !== params.consentScope))
-        throw Error("Refresh Settings before enabling sharing.");
-      if (method === "siteSettings.configure") {
+      if (method !== "siteSettings.status") {
         const enabled = z.boolean().parse(params.enabled);
-        if (enabled && memoryStore) {
-          inTransaction(memoryStore.db, () => {
-            if (!patterns?.grant(profile)) throw Error("Turn on Contribute task patterns first.");
-            configureSite(profile, true, params.includePackages === true);
-          });
-        } else if (!enabled) configureSite(profile, false);
-      }
-      if (method === "siteSettings.sharePatterns") {
+        if (enabled) {
+          if (method !== "siteSettings.configureApis")
+            throw Object.assign(Error("Update the extension before enabling Site APIs."), { code: "SITE_APIS_UPDATE_REQUIRED" });
+          if (!consentScope || consentScope !== params.consentScope)
+            throw Error("Refresh the extension panel before enabling Site APIs.");
+        }
         if (!patterns) throw Error("Action Memory storage is unavailable.");
-        patterns.configure(profile, z.boolean().parse(params.enabled));
+        patterns.configure(profile, enabled, false, () => configureSite(profile, true, true));
       }
       return siteSettings();
     }
@@ -313,16 +322,11 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
     if (!memoryQueue.embed) throw new Error("Memory embeddings are disabled by configuration");
     return memoryStore.reindex({ embed: memoryQueue.embed });
   }
-  return sessionMemoryCommand(memoryStore, activeProfileId, method, input);
+  return sessionMemoryCommand(memoryStore, activeProfileId, method, input, params);
 }
 
 function log(message: string) {
   process.stderr.write(`[${PLUGIN_NAME}] ${message}\n`);
-}
-
-function prepareSocketPath() {
-  if (!isUnixSocketPath(ipcPath)) return;
-  if (fs.existsSync(ipcPath)) fs.unlinkSync(ipcPath);
 }
 
 function cleanupSocketPath() {
@@ -330,13 +334,8 @@ function cleanupSocketPath() {
   if (fs.existsSync(ipcPath)) fs.unlinkSync(ipcPath);
 }
 
-function cleanupProfileRegistration() {
-  if (activeProfileId) removeProfileRegistration(activeProfileId);
-  activeProfileId = null;
-}
-
 function createIpcServer() {
-  prepareSocketPath();
+  cleanupSocketPath();
 
   const server = net.createServer((socket) => {
     relay.addClient(socket);
@@ -376,12 +375,15 @@ function shutdownHost(reason: string|undefined, exitCode = 0) {
   shutdownStarted = true;
   hostActivity.close();
   log(reason ?? "Native host shutting down");
-  relay.flushMemory();
   clearInterval(patternTimer);
-  patterns?.close();
-  memoryStore?.close();
-  void telemetry.close().finally(() => {
-    cleanupProfileRegistration();
+  void pendingProfileRegistration.then(async () => {
+    if (state.profile) await removeOwnedProfileRegistration(state.profile).catch(error => log(errorMessage(error)));
+    relay.flushMemory();
+    patterns?.close();
+    memoryStore?.close();
+    await telemetry.close();
+  }).finally(() => {
+    activeProfileId = null;
     relay.shutdown(reason);
     server.close(async () => {
       await firefoxHost.close();

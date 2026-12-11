@@ -3,7 +3,6 @@ import { browser } from "wxt/browser";
 import { t } from "../../i18n";
 import { dismissStoreReview, storeReviewInvitation } from "../../store-review";
 import { sendMessage } from "./api";
-import "./repository-star.css";
 
 type Reply = { result?: { state: "added" | "already_starred" | "unavailable" } };
 type Phase = "loading" | "hidden" | "ready" | "saving" | "thanks" | "website";

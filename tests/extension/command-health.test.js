@@ -17,6 +17,31 @@ test("expired queued work cannot execute; a stuck tab does not block another tab
   release(); await first;
 });
 
+test("an expired queue waiter keeps later commands behind the running command", async () => {
+  const health = new CommandHealth();
+  const started = Promise.withResolvers();
+  const press = Promise.withResolvers();
+  const first = health.run(1, () => { started.resolve(); return press.promise; }, Date.now() + 1000, "mousePressed");
+  let successor;
+  try {
+    await started.promise;
+    await assert.rejects(health.run(1, async () => assert.fail("expired waiter ran"), Date.now() + 20), {
+      code: "TIMEOUT", executionState: "not_started",
+    });
+    let ran = false;
+    successor = health.run(1, async () => { ran = true; return "finished"; }, Date.now() + 1000);
+    await Bun.sleep(0);
+    assert.equal(ran, false);
+    assert.equal(health.idle(1), false);
+    assert.equal(health.snapshot([1])[0].pending?.method, "mousePressed");
+  } finally {
+    press.resolve();
+    await first;
+    if (successor) assert.equal(await successor, "finished");
+  }
+  assert.equal(health.idle(1), true);
+});
+
 test("a timed-out mutation stays uncertain and dialog health survives history clearing", async () => {
   const health = new CommandHealth();
   health.event(1, "Page.javascriptDialogOpening", { type: "prompt" });

@@ -17,5 +17,5 @@ export function handleDiagnosticsHostMethod(method: string, input: unknown = {})
 }
 
 export { analyzePerformanceTrace,performanceInsightById } from "./performance-insights.ts";
-export { traceChunksToJson,traceEventsFromChunks,traceEventsFromJson } from "./trace-capture.ts";
+export { traceEventsFromChunks,traceEventsFromJson } from "./trace-capture.ts";
 export { parseTrace } from "./trace-parser.ts";

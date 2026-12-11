@@ -30,6 +30,11 @@ test("custom executable discovery distinguishes installations from stale configu
     expect(rows.find(row => row.id === "claude-desktop")).toMatchObject({
       installed: process.platform !== "linux", supported: process.platform !== "linux",
     });
+    process.env[harnessEnv("antigravity", "EXECUTABLE")] = desktop;
+    fs.writeFileSync(harnessConfigPath("antigravity"), '{"mcpServers":{"opencode-browser-plugin":{"command":"node"}}}');
+    expect(detectHarnesses(root, { versions: false }).find(row => row.id === "antigravity")).toMatchObject({
+      installed: true, detected: true, supported: true, managed: true, restart: "desktop",
+    });
     expect(rows.find(row => row.id === "claude-code")?.installed).toBe(false);
     set("OPENCODE_BROWSER_BRAVE_EXECUTABLE", binary);
     set("OPENCODE_BROWSER_BRAVE_USER_DATA_DIR", path.join(root, "browser-profile"));

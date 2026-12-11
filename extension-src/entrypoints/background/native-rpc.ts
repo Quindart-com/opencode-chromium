@@ -3,6 +3,7 @@ import { beforeDeadline } from "../../../src/shared/deadline.ts";
 import { record } from "../../../src/shared/values.ts";
 import type { ConnectionVersionStatus } from "../../version-status.ts";
 import { commandParamsSchema,type CommandParams } from "./command-schema.ts";
+import { GESTURE_CLEANUP_TIMEOUT_MS } from "./gesture-cleanup.ts";
 
 interface Pending {
   resolve(result: unknown): void;
@@ -137,7 +138,7 @@ export class NativeRpc {
           if (!observer) this.#activeHandlers++;
           try { return await handler(params); }
           finally { if (!observer) this.#activeHandlers--; }
-        }, (params.deadlineAt ?? Date.now() + 120000) + 100, { method: message.method, tabId: params.tabId ?? params.target?.tabId, phase: "extension handler" });
+        }, (params.deadlineAt ?? Date.now() + 120000) + 100 + (message.method === "inputGesture" ? GESTURE_CLEANUP_TIMEOUT_MS : 0), { method: message.method, tabId: params.tabId ?? params.target?.tabId, phase: "extension handler" });
         if (id !== undefined) this.#post({ jsonrpc: "2.0", id, result });
       } catch (error) {
         const fields = record(error);

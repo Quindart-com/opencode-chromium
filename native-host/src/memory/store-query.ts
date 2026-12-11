@@ -19,10 +19,19 @@ import {
 
 import { MemoryStoreFoundation,canonicalV2Steps,isoNow,type LegacyChainProjection,type LegacySignatureProjection,type MemoryCandidateWithEmbedding,type SearchOptions,type SignatureRow } from "./store-foundation.ts";
 
+const signatureProjection = sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "embedding", "model_id", "confirmed_count", "failed_count", "source_session", "first_seen", "last_seen");
+const chainProjection = sqlProjection("id", "fingerprint", "intent", "embedding", "model_id", "steps_json", "confirmed_count", "failed_count", "source_sessions", "merged_of", "replaced_by", "supersedes", "first_seen", "last_seen");
+
+function lookupColumn(identity: unknown) {
+  if (typeof identity === "string") return "fingerprint";
+  if (typeof identity === "number" && Number.isInteger(identity) && identity >= 1) return "id";
+  return null;
+}
+
 export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
   list({ limit = DEFAULT_QUERY_EVENTS } = {}) {
     const bound = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), MAX_QUERY_EVENTS) : DEFAULT_QUERY_EVENTS;
-    const rows = prepareRows(this.db, "SELECT * FROM signatures ORDER BY id DESC LIMIT ?", sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "embedding", "model_id", "confirmed_count", "failed_count", "source_session", "first_seen", "last_seen")).all(bound);
+    const rows = prepareRows(this.db, "SELECT * FROM signatures ORDER BY id DESC LIMIT ?", signatureProjection).all(bound);
     return { events: rows.map((row) => this._shapeSignature(row)), metadata_only: true };
   }
 
@@ -36,7 +45,7 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
     if (sinceId != null) { conditions.push("id >= ?"); params.push(sinceId); }
     if (untilId != null) { conditions.push("id <= ?"); params.push(untilId); }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const rows = prepareRows(this.db, `SELECT * FROM signatures ${where} ORDER BY id DESC LIMIT ?`, sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "embedding", "model_id", "confirmed_count", "failed_count", "source_session", "first_seen", "last_seen")).all(...params, bound);
+    const rows = prepareRows(this.db, `SELECT * FROM signatures ${where} ORDER BY id DESC LIMIT ?`, signatureProjection).all(...params, bound);
     return { events: rows.map((row) => this._shapeSignature(row)), metadata_only: true, model_context_disclosure: true };
   }
 
@@ -58,13 +67,9 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
     };
   }
 
-  showSignature(fingerprintOrId: unknown) {
-    let row = null;
-    if (typeof fingerprintOrId === "string") {
-      row = prepareRows(this.db, "SELECT * FROM signatures WHERE fingerprint = ?", sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "embedding", "model_id", "confirmed_count", "failed_count", "source_session", "first_seen", "last_seen")).get(fingerprintOrId);
-    } else if (typeof fingerprintOrId === "number" && Number.isInteger(fingerprintOrId) && fingerprintOrId >= 1) {
-      row = prepareRows(this.db, "SELECT * FROM signatures WHERE id = ?", sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "embedding", "model_id", "confirmed_count", "failed_count", "source_session", "first_seen", "last_seen")).get(fingerprintOrId);
-    }
+  showSignature(identity: unknown) {
+    const column = lookupColumn(identity);
+    const row = column && prepareRows(this.db, `SELECT * FROM signatures WHERE ${column} = ?`, signatureProjection).get(identity as string | number);
     if (!row) return { event: null };
     const contexts = prepareRows(this.db, "SELECT * FROM failure_contexts WHERE signature_id = ? ORDER BY occurred_at DESC", sqlProjection("id", "signature_id", "error_code", "step_index", "chain_id", "count", "occurred_at", "last_hit_at")).all(row.id);
     return { event: this._shapeSignature(row), failure_contexts: contexts };
@@ -75,13 +80,9 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
     return { chains: rows.map((row) => ({ id: row.id, fingerprint: row.fingerprint, intent: row.intent, head: row.replaced_by == null, replaced_by: row.replaced_by, confirmed_count: row.confirmed_count, failed_count: row.failed_count, first_seen: row.first_seen, last_seen: row.last_seen, steps: (JSON.parse(row.steps_json ?? "[]") as unknown) })) };
   }
 
-  chainShow(fingerprintOrId: unknown) {
-    let row = null;
-    if (typeof fingerprintOrId === "string") {
-      row = prepareRows(this.db, "SELECT * FROM chains WHERE fingerprint = ?", sqlProjection("id", "fingerprint", "intent", "embedding", "model_id", "steps_json", "confirmed_count", "failed_count", "source_sessions", "merged_of", "replaced_by", "supersedes", "first_seen", "last_seen")).get(fingerprintOrId);
-    } else if (typeof fingerprintOrId === "number" && Number.isInteger(fingerprintOrId) && fingerprintOrId >= 1) {
-      row = prepareRows(this.db, "SELECT * FROM chains WHERE id = ?", sqlProjection("id", "fingerprint", "intent", "embedding", "model_id", "steps_json", "confirmed_count", "failed_count", "source_sessions", "merged_of", "replaced_by", "supersedes", "first_seen", "last_seen")).get(fingerprintOrId);
-    }
+  chainShow(identity: unknown) {
+    const column = lookupColumn(identity);
+    const row = column && prepareRows(this.db, `SELECT * FROM chains WHERE ${column} = ?`, chainProjection).get(identity as string | number);
     if (!row) return { chain: null };
     return {
       chain: {

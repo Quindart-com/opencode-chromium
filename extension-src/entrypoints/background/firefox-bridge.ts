@@ -37,7 +37,7 @@ export function createFirefoxAttacher({ withTabLock, getTab, isBrowserInternalUr
 export function registerDecisionImageCapture({ rpc, tabIdFromParams, ensureControlledTab, getTab, isBrowserInternalUrl, attachTab, requiredSessionId, sendCdpCommand }: {
   rpc: Pick<NativeRpc, "register" | "request">;
   tabIdFromParams(params: CommandParams): number;
-  ensureControlledTab(params: CommandParams, tabId: number): TabOwner;
+  ensureControlledTab(params: CommandParams, tabId: number): Promise<TabOwner>;
   getTab: AttachDependencies["getTab"];
   isBrowserInternalUrl: AttachDependencies["isBrowserInternalUrl"];
   attachTab(tabId: number, sessionId: string): Promise<unknown>;
@@ -45,20 +45,26 @@ export function registerDecisionImageCapture({ rpc, tabIdFromParams, ensureContr
   sendCdpCommand: TabCdpRequest;
 }) {
   rpc.register("decisionImage", async params => {
-    const tabId = tabIdFromParams(params); ensureControlledTab(params, tabId);
+    const tabId = tabIdFromParams(params); await ensureControlledTab(params, tabId);
     const before = await getTab(tabId);
     if (before.url !== params.pageUrl || isBrowserInternalUrl(before.url)) return {};
     const settings = record(await rpc.request("decision.status", {}));
     if (!settings.ready || (settings.provider !== "openai-decisions" && settings.provider !== "jev") || !settings.shareImages) return {};
+    await ensureControlledTab(params, tabId);
     await attachTab(tabId, requiredSessionId(params));
     const stateExpression = "(()=>{let h=2166136261;for(const c of (document.body?.innerText??'').slice(0,32000))h=Math.imul(h^c.charCodeAt(0),16777619);return JSON.stringify([performance.timeOrigin,location.href,innerWidth,innerHeight,scrollX,scrollY,h])})()";
-    const state = async () => (await sendCdpCommand(tabId, "Runtime.evaluate", { expression: stateExpression, returnByValue: true }, 250)).result?.value;
+    const state = async () => {
+      await ensureControlledTab(params, tabId);
+      return (await sendCdpCommand(tabId, "Runtime.evaluate", { expression: stateExpression, returnByValue: true }, 250)).result?.value;
+    };
     if (!params.decisionState || await state() !== params.decisionState) return {};
+    await ensureControlledTab(params, tabId);
     const capture = await sendCdpCommand(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 45 }, 750);
     const image = settings.provider === "jev" ? await prepareJevScreenshot(capture.data ?? "").catch(() => undefined) :
       capture.data && capture.data.length <= 399970 ? `data:image/jpeg;base64,${capture.data}` : undefined;
     const afterSettings = record(await rpc.request("decision.status", {}));
     if (!image || !afterSettings.ready || afterSettings.provider !== settings.provider || afterSettings.route !== settings.route || !afterSettings.shareImages || await state() !== params.decisionState || (await getTab(tabId)).url !== before.url) return {};
+    await ensureControlledTab(params, tabId);
     return { image };
   });
 }

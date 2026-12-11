@@ -1,4 +1,4 @@
-import type { PreTrainedTokenizer,Tensor } from "@huggingface/transformers";
+import type { Tensor } from "@huggingface/transformers";
 import { createHash } from "node:crypto";
 import { DEFAULT_MODEL_ID } from "./semantic-models.ts";
 import { pageUnitSchema,type BaseRanking,type Extractor,type NormalizedUnit,type PageUnit,type RankedItem,type RankingOptions,type RankInput,type Reranker,type SemanticModel } from "./semantic-types.ts";
@@ -194,19 +194,6 @@ export async function semanticScores(model: SemanticModel, query: string, docume
   return { scores, queryCacheHit, documentCacheHits };
 }
 
-export function tokenId(tokenizer: PreTrainedTokenizer, token: string): number {
-  if (typeof tokenizer.convert_tokens_to_ids === "function") {
-    const id: unknown = tokenizer.convert_tokens_to_ids(token);
-    if (typeof id === "number" && Number.isInteger(id) && id >= 0) return id;
-  }
-  const encoded = tokenizer(token, { add_special_tokens: false });
-  const data = encoded?.input_ids?.data ?? encoded?.input_ids;
-  const value = Array.from(data ?? [])[0];
-  const number = Number(value);
-  if (Number.isInteger(number) && number >= 0) return number;
-  throw new Error(`Could not resolve reranker token id for ${token}`);
-}
-
 export function rerankerPrompt(model: SemanticModel, query: string, document: string) {
   if (!model.reranker) throw new Error("No reranker is configured");
   const system = "Judge whether the Document meets the requirements based on the Query and the Instruct provided. Note that the answer can only be \"yes\" or \"no\".";
@@ -368,39 +355,19 @@ export async function rankPageUnitsLocal(input: RankInput = {}) {
   }
 
   const model = semanticModelFor(requestedStrategy === "deep" ? settings.deepModelId : settings.modelId, settings);
+  const fallback = (degradationReason: string, modelError: string | null) => formatRanking(base, {
+    enabled: settings.enabled, mode: "lexical", searchStrategy: requestedStrategy,
+    degraded: true, degradationReason, model, modelError,
+  });
   if (requestedStrategy === "semantic" && !settings.enabled) {
-    return formatRanking(base, {
-      enabled: settings.enabled,
-      mode: "lexical",
-      searchStrategy: requestedStrategy,
-      degraded: true,
-      degradationReason: "model-disabled",
-      model,
-      modelError: "Semantic retrieval is disabled; pass searchStrategy=\"lexical\" or enable semantic search",
-    });
+    return fallback("model-disabled", "Semantic retrieval is disabled; pass searchStrategy=\"lexical\" or enable semantic search");
   }
   if ((process.env[DISABLE_MODEL_ENV] ?? process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL) === "1") {
-    return formatRanking(base, {
-      enabled: settings.enabled,
-      mode: "lexical",
-      searchStrategy: requestedStrategy,
-      degraded: true,
-      degradationReason: "model-unavailable",
-      model,
-      modelError: "Semantic model loading is disabled",
-    });
+    return fallback("model-unavailable", "Semantic model loading is disabled");
   }
   if (requestedStrategy === "auto" && !embeddingPipelines.has(model.id)) {
     void prepareSemanticModelLocal(model.id).catch(() => {});
-    return formatRanking(base, {
-      enabled: settings.enabled,
-      mode: "lexical",
-      searchStrategy: "auto",
-      degraded: true,
-      degradationReason: loadState.state === "error" ? "model-unavailable" : "model-preparing",
-      model,
-      modelError: loadState.error,
-    });
+    return fallback(loadState.state === "error" ? "model-unavailable" : "model-preparing", loadState.error);
   }
 
   let embeddingResult;
@@ -412,15 +379,7 @@ export async function rankPageUnitsLocal(input: RankInput = {}) {
     });
     embeddingResult = await semanticScores(model, base.query, base.documents, indexes, input.pageFingerprint ?? "");
   } catch (error) {
-    return formatRanking(base, {
-      enabled: settings.enabled,
-      mode: "lexical",
-      searchStrategy: requestedStrategy,
-      degraded: true,
-      degradationReason: "model-failure",
-      model,
-      modelError: error instanceof Error ? error.message : String(error),
-    });
+    return fallback("model-failure", error instanceof Error ? error.message : String(error));
   }
 
   const preliminary: RankedItem[] = base.units.map((unit, index) => {

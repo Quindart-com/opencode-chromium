@@ -109,3 +109,29 @@ test("repository stars use the signed-in account from the top-level extension po
   expect(calls).toEqual([["repositoryStar.confirm", {}]]);
   expect(confirmed).toBe(1);
 });
+
+test("the site generation request is restricted to the top-level extension popup", async () => {
+  const calls: [string, unknown][] = [];
+  const rpc = { request: async (method: string, params: unknown) => { calls.push([method, params]); } } as unknown as NativeRpc;
+  const panelUrl = "chrome-extension://fixture/popup.html";
+  const dependencies = { rpc, extensionId: "fixture", panelUrl, idle: () => true };
+  const message = { type: "REQUEST_SITE_GENERATION", params: { site: "catalog.example", scope: "fixture" } };
+  await expect(connectionPanelMessage(message, { id: "fixture", url: panelUrl, frameId: 2 }, dependencies)).rejects.toThrow("extension panel");
+  await expect(connectionPanelMessage(message, { id: "fixture" }, dependencies)).rejects.toThrow("extension panel");
+  expect(calls).toEqual([]);
+  const sender = { id: "fixture", url: panelUrl, frameId: 0 };
+  await connectionPanelMessage({ type: "GET_GENERATION_SITES" }, sender, dependencies);
+  await connectionPanelMessage(message, sender, dependencies);
+  expect(calls).toEqual([["siteSettings.generationSites", {}], ["siteSettings.requestGeneration", message.params]]);
+});
+
+test("the controller supplies installed Antigravity to the popup before it connects", async () => {
+  const antigravity = { harness: "antigravity", installed: true, configured: false, version: null };
+  const rpc = { request: async (method: string) => {
+    if (method === "control.capabilities") return { protocolVersion: 2, methods: ["control.harnesses"] };
+    return method === "control.harnesses" ? [antigravity] : { clients: [] };
+  } } as unknown as NativeRpc;
+  const dependencies = { rpc, extensionId: "fixture", idle: () => true };
+  expect(await connectionPanelMessage({ type: "GET_HARNESS_CONNECTIONS" }, { id: "fixture" }, dependencies))
+    .toEqual({ clients: [], controllerSupported: true, harnesses: [antigravity] });
+});

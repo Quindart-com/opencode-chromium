@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import readline from "node:readline/promises";
 
-type DesktopApp = "Codex" | "Claude";
+const desktopTargets = { Codex: "codex", Claude: "claude-desktop", Antigravity: "antigravity" } as const;
+type DesktopApp = keyof typeof desktopTargets;
+const desktopApps = Object.keys(desktopTargets) as DesktopApp[];
 function command(command: string, args: string[]) {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 15000, windowsHide: true });
   return { ok: result.status === 0, output: result.stdout?.trim() ?? "" };
@@ -9,12 +11,12 @@ function command(command: string, args: string[]) {
 export function runningDesktopApps(): DesktopApp[] {
   if (process.platform === "win32") {
     const result = command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "Get-Process -Name Codex,Claude -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -ExpandProperty ProcessName"]);
-    return (["Codex", "Claude"] as const).filter(name => result.output.split(/\r?\n/).some(line => line.toLowerCase() === name.toLowerCase()));
+      `Get-Process -Name ${desktopApps.join(",")} -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -ExpandProperty ProcessName`]);
+    return desktopApps.filter(name => result.output.split(/\r?\n/).some(line => line.toLowerCase() === name.toLowerCase()));
   }
   if (process.platform === "darwin") {
     const result = command("ps", ["-axo", "comm="]);
-    return (["Codex", "Claude"] as const).filter(name => result.output.includes(`/Applications/${name}.app/Contents/`));
+    return desktopApps.filter(name => result.output.includes(`/Applications/${name}.app/Contents/`));
   }
   return [];
 }
@@ -33,7 +35,7 @@ export function restartDesktop(app: DesktopApp) {
   return { app, restarted: false, reason: "Automatic desktop restart unsupported on this platform" };
 }
 export async function offerRestart(targets: string[], explicit = false, interactive = true) {
-  const running = runningDesktopApps().filter(app => app === "Codex" ? targets.includes("codex") : targets.includes("claude-desktop"));
+  const running = runningDesktopApps().filter(app => targets.includes(desktopTargets[app]));
   if (!running.length) return [];
   let approved = explicit;
   if (!approved && interactive && process.stdin.isTTY && process.stdout.isTTY) {

@@ -1,10 +1,11 @@
-import { record } from "../shared/values.ts";
+import { record,valueAfter } from "../shared/values.ts";
 import type { ClientInstallOptions } from "./install.ts";
 import { formatRuntimeStatus } from "./status-format.ts";
 
 import path from "node:path";
 import process from "node:process";
 import { runtimeDirectory as runtimeDir } from "../control/state.ts";
+import { harnessTargets } from "../shared/harnesses.ts";
 import { readProfileRegistrations } from "../shared/profile-registry.ts";
 import type { DecisionRoute } from "../shared/decision-catalog.ts";
 
@@ -24,11 +25,6 @@ async function runtimeBusy() {
     } finally { client.close(); }
   }
   return false;
-}
-
-function valueAfter(argv: string[], flag: string) {
-  const index = argv.indexOf(flag);
-  return index === -1 ? undefined : argv[index + 1];
 }
 
 function has(argv: string[], flag: string) {
@@ -131,7 +127,7 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   if (command === "ladybird") { const { runLadybirdCommand } = await import("./ladybird.ts"); console.log(JSON.stringify(await runLadybirdCommand(rest), null, 2)); return; }
   if (["setup", "manage", "update"].includes(command) || command === "uninstall" && !has(rest, "--client")) {
     if (has(rest, "--help") || has(rest, "-h")) {
-      console.log("Connect your browser to agent apps:\n  opencode-chromium setup --all\n  opencode-chromium setup --targets codex,opencode\n  opencode-chromium setup --all --dry-run --json\n\nOptions:\n  --all           Connect all detected, supported apps\n  --targets       Choose apps: codex,opencode,claude-code,claude-desktop,dsh\n  --config        Override a file: harness-id=/absolute/path\n  --dry-run       Preview changes without writing files\n  --json          Print a machine-readable result\n  --production    Switch from a linked development runtime to this release\n  --restart       Gracefully restart selected desktop apps\n  --no-auto-update  Disable managed runtime updates\n  --auto-update     Enable managed runtime updates\n\nUpdate controls: opencode-chromium updates <status|on|off>");
+      console.log(`Connect your browser to agent apps:\n  opencode-chromium setup --all\n  opencode-chromium setup --targets codex,opencode\n  opencode-chromium setup --all --dry-run --json\n\nOptions:\n  --all           Connect all detected, supported apps\n  --targets       Choose apps: ${harnessTargets.join(",")}\n  --config        Override a file: harness-id=/absolute/path\n  --dry-run       Preview changes without writing files\n  --json          Print a machine-readable result\n  --production    Switch from a linked development runtime to this release\n  --restart       Gracefully restart selected desktop apps\n  --no-auto-update  Disable managed runtime updates\n  --auto-update     Enable managed runtime updates\n\nUpdate controls: opencode-chromium updates <status|on|off>`);
       return;
     }
     const { formatSetupResult,manageSetup } = await import("../management/setup.ts");
@@ -143,13 +139,10 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   if (command === "memory" || command === "history") return (await import("./memory.ts")).runMemoryCommand(rest);
 
   if (command === "doctor") {
-    if (has(rest, "--connection-only")) {
-      const result = await (await import("./connection-doctor.ts")).connectionDoctor({ profileId: valueAfter(rest, "--profile"), repairRuntime: has(rest, "--repair-runtime") });
-      console.log(JSON.stringify(result, null, 2));
-      if (!result.ok) process.exitCode = 1;
-      return;
-    }
-    const result = await (await import("./doctor.ts")).runDoctor({ json: has(rest, "--json"), repairRuntime: has(rest, "--repair-runtime") });
+    const repairRuntime = has(rest, "--repair-runtime");
+    const result = has(rest, "--connection-only")
+      ? await (await import("./connection-doctor.ts")).connectionDoctor({ profileId: valueAfter(rest, "--profile"), repairRuntime })
+      : await (await import("./doctor.ts")).runDoctor({ json: has(rest, "--json"), repairRuntime });
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
     return;
@@ -167,8 +160,8 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   }
   if (["install", "configure", "uninstall"].includes(command)) {
     const client = valueAfter(rest, "--client");
-    if (!client) throw new Error(`${command} requires --client opencode|opencode-mcp|codex|skills`);
     const { installClient,SUPPORTED_CLIENTS,uninstallClient } = await import("./install.ts");
+    if (!client) throw new Error(`${command} requires --client ${SUPPORTED_CLIENTS.join("|")}`);
     if (!SUPPORTED_CLIENTS.includes(client)) throw new Error("Unsupported client");
     const options: ClientInstallOptions = { client: client as ClientInstallOptions["client"], config: valueAfter(rest, "--config"), dryRun: has(rest, "--dry-run"), serverPath: valueAfter(rest, "--server") };
     const result = command === "install" || command === "configure" ? installClient(options) : uninstallClient(options);

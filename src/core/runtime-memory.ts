@@ -122,6 +122,8 @@ export class RuntimeMemory extends RuntimeInteraction {
         case "close": {
           const result = await this.invoke("browser_close_tab", ({ tabId }), session.sessionId);
           session.configuredTabs?.delete(`${session.profileId}:${tabId}`);
+          const owner = this.sessions.get(session.sessionId);
+          if (owner?.profileId === session.profileId && owner.activeTabId === tabId) owner.activeTabId = null;
           session.activeTabId = null;
           return result;
         }
@@ -184,27 +186,19 @@ export class RuntimeMemory extends RuntimeInteraction {
     // Deterministic recall first: repeating a chain on the same host is an exact
     // recipe match and needs no embedding call. The semantic path stays an
     // explicit, bounded fallback for a caller-supplied transient intent.
-    let match;
-    try {
-      const found = await this.requestHost("memory.recipe", { steps: request.steps, hostname }, session);
-      match = memoryMatchSchema.nullable().parse(record(found).match ?? null);
-    } catch {
-      match = null;
-    }
+    const parseMatch = (result: unknown) => {
+      const match = record(result).match;
+      return match == null ? null : memoryMatchSchema.parse(match);
+    };
+    let match = await this.requestHost("memory.recipe", { steps: request.steps, hostname }, session).then(parseMatch).catch(() => null);
     if (!match && typeof request.memoryIntent === "string" && request.memoryIntent.length > 0) {
-      try {
-        const selected = await this.requestHost("memory.selectRecipe", { intent: request.memoryIntent, hostname, stepCount: request.steps?.length }, session);
-        match = memoryMatchSchema.nullable().parse(record(selected).match ?? null);
-      } catch { /* Provider absence keeps ordinary memory recall available. */ }
-    }
-    if (!match && typeof request.memoryIntent === "string" && request.memoryIntent.length > 0) {
-      try {
-        const search = await this.requestHost("memory.search", { query: request.memoryIntent, limit: 1, kind: "chain", hostname }, session);
-        const rows = record(search).results;
-        match = z.array(memoryMatchSchema).parse(Array.isArray(rows) ? rows : []).find(item => item.kind === "chain_v2") ?? null;
-      } catch {
-        match = null;
-      }
+      // Provider absence keeps ordinary memory recall available.
+      match = await this.requestHost("memory.selectRecipe", { intent: request.memoryIntent, hostname, stepCount: request.steps?.length }, session).then(parseMatch).catch(() => null);
+      if (!match) match = await this.requestHost("memory.search", { query: request.memoryIntent, limit: 1, kind: "chain", hostname }, session)
+        .then(search => {
+          const rows = record(search).results;
+          return z.array(memoryMatchSchema).parse(Array.isArray(rows) ? rows : []).find(item => item.kind === "chain_v2") ?? null;
+        }).catch(() => null);
     }
     if (!match) return null;
     const rememberedChainId = match.id ?? null;
@@ -276,18 +270,16 @@ export class RuntimeMemory extends RuntimeInteraction {
       }
     }
     await this.requestHost("memory.finalizeChain", { chainId: replayChainId, success: allOk, supersedes: allOk ? rememberedChainId : null }, session).catch(() => {});
-    if (!allOk) {
-      const stepsReused = completedStepCount(results);
-      noteMemoryReuse(stepsReused);
-      await this.requestHost("memory.usageEvent", { eventType: "replay_failed", chainId: rememberedChainId, success: false, stepsReused, reason: "stale_step" }, session).catch(() => {});
-      if (stopped || completedMutation || uncertainMutation) {
-        return { used: true, stepsReused, results, failed: true };
-      }
-      return { fallback: true, supersedes: rememberedChainId };
-    }
-    noteMemoryReuse(results.length);
-    await this.requestHost("memory.usageEvent", { eventType: "replay_succeeded", chainId: rememberedChainId, success: true, stepsReused: results.length }, session).catch(() => {});
-    return { used: true, stepsReused: results.length, results };
+    const stepsReused = allOk ? results.length : completedStepCount(results);
+    noteMemoryReuse(stepsReused);
+    await this.requestHost("memory.usageEvent", {
+      eventType: allOk ? "replay_succeeded" : "replay_failed", chainId: rememberedChainId, success: allOk, stepsReused,
+      ...(allOk ? {} : { reason: "stale_step" }),
+    }, session).catch(() => {});
+    if (allOk) return { used: true, stepsReused, results };
+    return stopped || completedMutation || uncertainMutation
+      ? { used: true, stepsReused, results, failed: true }
+      : { fallback: true, supersedes: rememberedChainId };
   }
 
   // Report a skipped replay with a reason precise enough to diagnose, and fall
@@ -325,20 +317,24 @@ export class RuntimeMemory extends RuntimeInteraction {
     }, session);
   }
 
-  async executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant }: StepExecution): Promise<StepOutcome> {
+  async executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant, reusedTab }: StepExecution): Promise<StepOutcome> {
     const startedAt = Date.now();
     const label = step.target?.query;
     const canShare = patternGrant && memoryEnabled && typeof label === "string" && Object.keys(step.target ?? {}).every(key => key === "query" || key === "role") &&
       (step.action === "find" || (step.action === "assert" && step.condition !== "not-exists"));
     const ticket = canShare ? await this.requestHost("memory.beginPattern", { sessionId: session.sessionId, tabId, patternGrant, query: label }, session).catch(() => null) : null;
     const attempts = READ_ACTIONS.has(step.action) ? (step.retry ?? 0) + 1 : 1;
-    let value;
+    // Reuse skips dispatch and its automatic wait. Explicit conditions and step
+    // references still use the normal policy, including onError and timeouts.
+    let value: unknown = reusedTab && { tabId, url: step.url, reusedTab, note: reusedTab === "settled"
+      ? "Picked up a finished agent tab already on this page; use a reload step for a fresh load."
+      : "This session already had the page open; use a reload step for a fresh load." };
     let lastError = null;
     let settled = null;
     let executionState = "not_started";
     const watchTab = TRANSITION_ACTIONS.has(step.action);
     const tabsBefore = watchTab ? await this.sessionTabs(session) : null;
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
+    for (let attempt = 0; !reusedTab && attempt < attempts; attempt += 1) {
       if (attempt > 0) noteTelemetryRetry();
       try {
         value = await measureTelemetryStage("action", () => this.executeStep(step, tabId, prior, session, chainId, index));
@@ -351,8 +347,8 @@ export class RuntimeMemory extends RuntimeInteraction {
         if (record(error).retryable === false || stopsBrowserChain(error)) break;
       }
     }
-    if (!READ_ACTIONS.has(step.action)) noteTelemetryDispatch(executionState === "completed" ? "acknowledged" : executionState === "unknown" ? "unknown" : "not_started");
-    if (!lastError) {
+    if (!reusedTab && !READ_ACTIONS.has(step.action)) noteTelemetryDispatch(executionState === "completed" ? "acknowledged" : executionState === "unknown" ? "unknown" : "not_started");
+    if (!lastError && (!reusedTab || step.settle)) {
       try {
         settled = await measureTelemetryStage("settle", () => this.settleStep(step, tabId, prior, session));
       } catch (error) {
@@ -398,7 +394,7 @@ export class RuntimeMemory extends RuntimeInteraction {
   async detectTabTransition(step: Step, tabId: number, before: TabSnapshot[] | null, session: RuntimeSession) {
     const warnings: StepWarning[] = [];
     if (!before) return { tabTransition: undefined, warnings };
-    const classified = classifyTabTransition(step.action, tabId, before, await this.sessionTabs(session));
+    const classified = classifyTabTransition(step.action, tabId, before, await this.sessionTabs(session, tabId));
     if (!classified) return { tabTransition: undefined, warnings };
     if (classified.suspected) {
       warnings.push({ ...PAGE_PROTECTION_WARNING });

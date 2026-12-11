@@ -8,21 +8,29 @@ const capabilityCache = new WeakMap<NativeRpc, { generation: number; value: Capa
 export async function connectionPanelMessage(message: { type: string; params?: Record<string, unknown>; enabled?: unknown }, sender: { id?: string; tab?: { url?: string }; url?: string; frameId?: number }, dependencies: {
   extensionId: string; panelUrl?: string; rpc: NativeRpc; idle(): boolean; telemetryAllowed?(): Promise<boolean>; rememberRepositoryStar?(): Promise<void>;
 }) {
-  const ownPanelTab = dependencies.panelUrl && sender.url === dependencies.panelUrl && sender.tab?.url === dependencies.panelUrl && sender.frameId === 0;
+  const fromPanel = dependencies.panelUrl && sender.url === dependencies.panelUrl && (sender.frameId === undefined || sender.frameId === 0);
+  const ownPanelTab = fromPanel && sender.tab?.url === dependencies.panelUrl && sender.frameId === 0;
   if (sender.id !== dependencies.extensionId || sender.tab && !ownPanelTab) throw new Error("Open connection controls from the extension panel");
   if (message.type === "CONFIRM_REPOSITORY_STAR") {
-    if (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)) {
-      throw new Error("Open repository actions from the extension panel");
-    }
+    if (!fromPanel) throw new Error("Open repository actions from the extension panel");
     const result = await dependencies.rpc.request("repositoryStar.confirm", {}, { timeoutMs: 16500 }) as { state?: string } | null;
     if (result?.state === "added" || result?.state === "already_starred") await dependencies.rememberRepositoryStar?.().catch(() => {});
     return result;
   }
-  if (["SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) &&
-      (!dependencies.panelUrl || sender.url !== dependencies.panelUrl || (sender.frameId !== undefined && sender.frameId !== 0)))
+  if (["GET_GENERATION_SITES", "REQUEST_SITE_GENERATION"].includes(message.type)) {
+    if (!fromPanel) throw Error("Open site generation from the extension panel");
+    return message.type === "GET_GENERATION_SITES"
+      ? dependencies.rpc.request("siteSettings.generationSites", {}, { timeoutMs: 6000 })
+      : dependencies.rpc.request("siteSettings.requestGeneration", message.params ?? {}, { timeoutMs: 14000 });
+  }
+  if (["SET_SITE_APIS", "SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) && !fromPanel)
     throw Error("Manage task sharing from the extension panel");
   if(message.type==="GET_SITE_SETTINGS") return dependencies.rpc.request("siteSettings.status",{}, {timeoutMs:2500});
   const consentScope = message.params?.consentScope;
+  if (message.type === "SET_SITE_APIS") {
+    if (typeof message.enabled !== "boolean") throw Error("Invalid Site APIs setting");
+    return dependencies.rpc.request("siteSettings.configureApis", { enabled: message.enabled, consentScope }, { timeoutMs: 2500 });
+  }
   if (message.type === "ENABLE_MEMORY_WITH_PATTERNS")
     return dependencies.rpc.request("siteSettings.enableMemory", { consentScope }, { timeoutMs: 2500 });
   if (message.type === "SET_SITE_SETTINGS" || message.type === "SET_PATTERN_SHARING") {
@@ -49,7 +57,10 @@ export async function connectionPanelMessage(message: { type: string; params?: R
   if (message.type === "GET_HARNESS_CONNECTIONS") {
     const snapshot = await dependencies.rpc.request("connections.list", {}, { timeoutMs: 2500 });
     const supported = await capabilities();
-    return supported?.protocolVersion === 2 && snapshot && typeof snapshot === "object" ? { ...snapshot, controllerSupported: true } : snapshot;
+    if (supported?.protocolVersion !== 2 || !snapshot || typeof snapshot !== "object") return snapshot;
+    const harnesses = supported.methods?.includes("control.harnesses")
+      ? await dependencies.rpc.request("control.harnesses", {}, { timeoutMs: 5000 }).catch(() => null) : null;
+    return { ...snapshot, controllerSupported: true, ...(Array.isArray(harnesses) ? { harnesses } : {}) };
   }
   if (message.type === "GET_RUNTIME_UPDATES") {
     const supported = await capabilities();

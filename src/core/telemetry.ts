@@ -11,6 +11,7 @@ export interface CallMeasurement {
   approval?: ApprovalState;
 }
 interface MeasurementScope extends CallMeasurement {
+  profileId?: string;
   retries: number;
   failedAt?: TelemetryStage;
   failureCode?: TelemetrySample["error_code"];
@@ -19,6 +20,9 @@ interface MeasurementScope extends CallMeasurement {
   memorySteps?: TelemetrySample["memory_steps_bucket"];
 }
 const attempts = new AsyncLocalStorage<MeasurementScope>();
+export function noteTelemetryProfile(profileId: string) {
+  const scope = attempts.getStore(); if (scope) scope.profileId = profileId;
+}
 export function noteCatalogUsage(usage: NonNullable<TelemetrySample["catalog_usage"]>) {
   attempts.getStore()?.catalogUsage.push(usage);
 }
@@ -86,14 +90,15 @@ function sample(tool: TelemetrySample["tool"], input: unknown, context: unknown,
 export async function measureTool<T>(runtime: TelemetryReporter, tool: TelemetrySample["tool"], input: unknown, context: unknown, execute: () => T | Promise<T>): Promise<T> {
   const started = performance.now();
   const scope: MeasurementScope = { at: Date.now(), elapsedMs: 0, retries: 0, stagesMs: {}, catalogUsage: [], ...(tool === "browser_run" ? { dispatch: "not_started" } : {}) };
-  let profileId: string | null | undefined;
-  try { profileId = runtime.telemetryProfile?.(input, context); } catch { /* Never affect execution. */ }
+  let previousProfileId: string | null | undefined;
+  try { previousProfileId = runtime.telemetryProfile?.(input, context); } catch { /* Never affect execution. */ }
   let result: unknown;
   try { result = await attempts.run(scope, execute); return result as T; }
   catch (error) { result = { ok: false, error: { code: record(error).code } }; throw error; }
   finally {
     scope.elapsedMs = performance.now() - started;
     try {
+      const profileId = scope.profileId ?? previousProfileId;
       const terminal = sample(tool, input, context, result, scope);
       runtime.telemetry?.(terminal, result, input, context, profileId, scope);
       for (const usage of scope.catalogUsage) runtime.telemetry?.({

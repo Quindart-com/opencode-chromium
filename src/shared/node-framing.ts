@@ -1,3 +1,4 @@
+import net from "node:net";
 import type { Writable } from "node:stream";
 
 const DEFAULT_MAX_FRAME_BYTES = 32 * 1024 * 1024;
@@ -61,5 +62,34 @@ export function writeFrame(stream: Pick<Writable, "write">, message: unknown): P
       if (error) reject(error);
       else resolve();
     });
+  });
+}
+
+type FrameReply = { kind: "message"; value: unknown } | { kind: "invalid" | "unreachable" };
+
+export function requestFrame(socketPath: string, message: unknown, timeoutMs: number, finishOnClose = false) {
+  return new Promise<FrameReply>(resolve => {
+    const socket = net.createConnection(socketPath);
+    let finished = false;
+    const finish = (reply: FrameReply) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(reply);
+    };
+    const unreachable = () => finish({ kind: "unreachable" });
+    const timer = setTimeout(unreachable, timeoutMs);
+    const decoder = new FrameDecoder({ onMessage: value => finish({ kind: "message", value }) });
+    socket.once("connect", () => { void writeFrame(socket, message).catch(unreachable); });
+    socket.on("data", chunk => {
+      try { decoder.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk); }
+      catch { finish({ kind: "invalid" }); }
+    });
+    socket.on("error", unreachable);
+    if (finishOnClose) {
+      socket.once("end", unreachable);
+      socket.once("close", unreachable);
+    }
   });
 }

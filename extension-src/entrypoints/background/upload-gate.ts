@@ -28,7 +28,7 @@ export async function guardedCdp<T>({ method, commandParams, tabId, consent, get
   send(command: CdpCommandParams): Promise<T>;
   inspectTarget?(method: string, command: CdpCommandParams): Promise<string>;
 }): Promise<T> {
-  if (method.startsWith("Target.") && method !== "Target.getTargets") throw new Error("Direct target control is unavailable to browser agents");
+  if (method.startsWith("Target.")) throw new Error("Direct target control is unavailable to browser agents");
   if (method === "Page.setInterceptFileChooserDialog" && commandParams.enabled !== true) throw new Error("Agents cannot enable the native file picker");
   if (method === "Page.navigate" && !/^(https?:\/\/|about:blank$)/i.test(commandParams.url ?? "")) throw new Error("Agents cannot navigate to browser or extension UI");
   const files = method === "DOM.setFileInputFiles" ? commandParams.files : method === "Input.dispatchDragEvent" ? commandParams.data?.files : null;

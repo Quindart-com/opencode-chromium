@@ -56,6 +56,8 @@ function extension(profileId = profile, rows = [
     requiredSessionId: params => params.session_id, tabIdFromParams: params => params.tabId,
     updateTurn: session => { session.lastActivityAt = now; }, commandHealth: health, uploadConsent: { idle: () => true },
     detachTab: async () => {}, hideCursor: async () => {}, ungroupTab: async () => {}, persistSessions: async () => {},
+    verifyControlledTab: (sessionId, tabId) => assert.equal(findTabOwner(tabId)?.sessionId, sessionId),
+    withSessionGrouping: (_id, action) => action(),
     ensureControlledTab: ({ session_id }, tabId) => {
       transitions.assertIdle(tabId);
       const owner = findTabOwner(tabId);
@@ -184,7 +186,27 @@ test("approval is bound to the caller session, browser session, profile and sele
   } finally { await agent.close(); }
 });
 
-test("a profile selection change during an approved chain leaves identical tab IDs isolated", async () => {
+test("reclaim-tab forwards the exact session and selected profile without requesting claim approval", async () => {
+  const browser = extension(), methods = [];
+  const agent = agentFor({ ...browser, async rpc(method, params) {
+    if (method === "telemetry.record") return {};
+    methods.push(method);
+    if (method !== "reclaimTab") return browser.rpc(method, params);
+    assert.equal(params.session_id, "borrower");
+    assert.equal(params.profile_id, profile);
+    assert.equal(params.tabId, 3);
+    return { id: 3, url: origin + "3", controlled: true };
+  } });
+  try {
+    const result = await session(agent, { action: "reclaim-tab", profile, tabId: 3 });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.activeTabId, 3);
+    assert.equal(result.result.profileId, profile);
+    assert.deepEqual(methods, ["reclaimTab"]);
+  } finally { await agent.close(); }
+});
+
+for (const mode of ["claim", "current"]) test(`a profile change during a ${mode} run leaves identical tab IDs isolated`, async () => {
   const browser = extension(), other = extension("other", [tab(2, -1, { url: "https://other.test/" })]);
   other.sessionState("borrower").tabIds.add(2);
   const agent = agentFor(browser, other), started = Promise.withResolvers(), continueStep = Promise.withResolvers();
@@ -194,13 +216,22 @@ test("a profile selection change during an approved chain leaves identical tab I
     return agent.runtime.invoke("browser_get_tab", { tabId: id }, session.sessionId);
   };
   try {
-    const pending = await runClaim(agent, 2, { profile });
-    const run = resume(agent, pending);
+    if (mode === "current") {
+      const pending = await session(agent, { action: "claim-tab", profile, tabId: 2 });
+      assert.equal((await resume(agent, pending)).ok, true);
+    }
+    const run = mode === "claim" ? resume(agent, await runClaim(agent, 2, { profile })) : agent.call("browser_run", {
+      sessionId: "borrower", memoryMode: "off", steps: [{ action: "hover", target: { selector: "#ready" } }],
+    });
     await Promise.race([started.promise, run.then(result => { throw new Error(JSON.stringify(result)); })]);
+    assert.equal(agent.runtime.getSession("borrower").activeRuns, 1);
     assert.equal((await session(agent, { action: "open", profile: "other", scope: "user" })).ok, true);
     continueStep.resolve();
-    const approved = await run;
-    assert.equal(approved.results[0].result.url, origin + "2");
+    const result = await run;
+    assert.equal(result.results[0].result.url, origin + "2");
+    assert.equal(result.profileId, profile);
+    assert.equal(result.tabId, 2);
+    assert.equal(agent.runtime.getSession("borrower").activeRuns, 0);
     assert.equal(agent.runtime.sessions.get("borrower").profileId, "other");
   } finally { continueStep.resolve(); await agent.close(); }
 });

@@ -6,6 +6,7 @@ import path from "node:path";
 import { chromiumExtensionFixture } from "./fixtures/chromium-extension.js";
 import { MemoryStore } from "../src/memory/index.ts";
 import { createBrowserAgent } from "../src/adapters/sdk/index.ts";
+import { configureSite, siteEnabled } from "../src/site-registry/client.ts";
 process.env.OPENCODE_BROWSER_MEMORY_EMBED = "0";
 const fixture = await chromiumExtensionFixture({ executablePath: process.argv[2] });
 const traffic = [];
@@ -130,32 +131,31 @@ try {
 
   const panel = await context.newPage();
   await panel.goto(base + "/popup.html");
+  await panel.getByRole("button", { name: "Generate API for www.npmjs.com" }).waitFor();
+  assert.deepEqual(traffic, [], "Listing Action Memory sites before consent makes no registry requests");
   await panel.locator("#open-settings").click();
   await panel.locator("#open-assistance").click();
-  const checked = name => panel.locator(`[aria-label="${name}"]`).getAttribute("aria-checked");
   const waitChecked = (selector, value) => panel.waitForFunction(([selector, value]) =>
     document.querySelector(selector)?.getAttribute("aria-checked") === value, [selector, value]);
-  const contribute = '[aria-label="Contribute task patterns"]', memorySwitch = "#memory-enabled";
-  const note = () => panel.locator(".memory-toggle-row small").innerText();
-  await waitChecked(contribute, "false");
+  const siteApis = '[aria-label="Site APIs"]', memorySwitch = "#memory-enabled";
+  await waitChecked(siteApis, "false");
   await waitChecked(memorySwitch, "true");
   assert.deepEqual(traffic, []);
-  assert.equal(await panel.getByRole("switch", { name: "Shared site reads" }).isDisabled(), true, "Shared reads need task patterns");
-  assert.doesNotMatch(await note(), /Also shares/, "No sharing note while Action Memory is already on and sharing is off");
 
-  // Turning Action Memory on beside the note is the agreement.
+  // Action Memory remains a local setting.
   await panel.locator(memorySwitch).click();
   await waitChecked(memorySwitch, "false");
-  await panel.waitForFunction(() => /Also shares/.test(document.querySelector(".memory-toggle-row small")?.textContent ?? ""));
   await panel.locator(memorySwitch).evaluate(button => button.click());
   assert.equal(grants(), 0);
   assert.equal(memory.captureState().enabled, false);
   await panel.locator(memorySwitch).press("Space");
   await waitChecked(memorySwitch, "true");
-  await waitChecked(contribute, "true");
+  assert.equal(grants(), 0);
+  assert.deepEqual(traffic, []);
+  await panel.locator(siteApis).click();
+  await waitChecked(siteApis, "true");
   assert.equal(grants(), 1);
-  assert.equal(await panel.getByRole("switch", { name: "Shared site reads" }).isDisabled(), false);
-  assert.equal(await checked("Shared site reads"), "false", "Shared reads stay opt-in");
+  assert.equal(siteEnabled(profile), true);
 
   await call("browser_run", { steps: [{ action: "navigate", url }] });
   await find(); await find();
@@ -163,9 +163,6 @@ try {
   await observe("version"); await observe("version");
   assert.equal(state(), 2);
 
-  // Turning task patterns off clears the queue and removes shared reads.
-  await panel.getByRole("switch", { name: "Shared site reads" }).click();
-  await waitChecked('[aria-label="Shared site reads"]', "true");
   await context.route("https://" + site + "/**", intercepted =>
     intercepted.fulfill({ contentType: "text/html", body: "<title>Public book</title><main>Library fixture</main>" }));
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + site + "/books/fixture" }] });
@@ -190,11 +187,11 @@ try {
     "Repeated reads queue a coarse site usage signal");
   assert.ok(demands.length <= 1);
   for (const demand of demands) assert.deepEqual(demand, { v: 2, site, window: Math.floor(Date.now() / (7 * 86400000)), weight: 2 });
-  await panel.locator(contribute).evaluate(button => button.click());
+  await panel.locator(siteApis).evaluate(button => button.click());
   assert.equal(grants(), 1);
-  await panel.getByRole("switch", { name: "Contribute task patterns" }).click();
-  await waitChecked(contribute, "false");
-  await waitChecked('[aria-label="Shared site reads"]', "false");
+  await panel.locator(siteApis).click();
+  await waitChecked(siteApis, "false");
+  assert.equal(siteEnabled(profile), false);
   assert.equal(grants(), 0);
   assert.equal(state(), 0);
 
@@ -204,24 +201,32 @@ try {
   await panel.locator(memorySwitch).click();
   await waitChecked(memorySwitch, "true");
   assert.equal(grants(), 0);
-  assert.doesNotMatch(await note(), /Also shares/);
   await call("browser_finalize", { keep: [] });
   await upgrade();
   assert.equal(grants(), 0);
   const recovered = await context.newPage();
-  await recovered.goto(base + "/popup.html");
-  await recovered.locator("#open-settings").click();
-  await recovered.locator("#open-assistance").click();
-  await recovered.locator(contribute).click();
-  await recovered.getByRole("switch", { name: "Shared site reads" }).click();
-  await recovered.waitForFunction(() => document.querySelector('[aria-label="Shared site reads"]')?.getAttribute("aria-checked") === "true");
+  const openAssistance = async () => {
+    await recovered.goto(base + "/popup.html");
+    await recovered.locator("#open-settings").click();
+    await recovered.locator("#open-assistance").click();
+  };
+  const recoveredToggle = recovered.locator(siteApis);
+  memory.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, fs.readFileSync(originFile, "utf8"), "legacy-pattern-grant");
+  await openAssistance();
+  await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
+  assert.equal(siteEnabled(profile), false, "A contribution-only grant never widens to shared reads");
+  assert.equal(grants(), 0);
+
+  configureSite(profile, true);
+  await openAssistance();
+  await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
+  assert.equal(siteEnabled(profile), false, "A reads-only setting never widens to contribution");
+  assert.equal(grants(), 0);
   // A destination change retires the previous grant. Use another loopback origin, not the production default.
   fs.writeFileSync(originFile, "http://127.0.0.1:9");
-  await recovered.reload();
-  await recovered.locator("#open-settings").click();
-  await recovered.locator("#open-assistance").click();
+  await openAssistance();
   await recovered.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
-  await recovered.waitForFunction(() => document.querySelector('[aria-label="Contribute task patterns"]')?.getAttribute("aria-checked") === "false");
+  await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
   assert.equal(grants(), 0);
   console.log("PASS: Chromium surfaced a ranked generation job, recovered a submission by receipt, performed a public read, and preserved opt-out through upgrade.");
 } finally {

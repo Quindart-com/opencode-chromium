@@ -57,44 +57,42 @@ export async function verifyFirefoxPatternControls({ port, runtimeDir, origin, r
       await activate("#open-settings");
       await activate("#open-assistance");
     }
-    const contribute = '[aria-label="Contribute task patterns"]', reads = '[aria-label="Shared site reads"]', memory = "#memory-enabled";
+    const siteApis = '[aria-label="Site APIs"]', memory = "#memory-enabled";
     const checked = (selector, value) => wait("document.querySelector(" + JSON.stringify(selector) + ")?.getAttribute('aria-checked') === '" + value + "'");
     // Keep the test registry local; without this file the host uses the production default.
     fs.writeFileSync(originFile, origin);
     await open();
     await checked(memory, true);
     // Existing Action Memory users start with sharing off.
-    await checked(contribute, false);
+    await checked(siteApis, false);
     await activate(memory);
     await checked(memory, false);
     await evaluate("document.querySelector('#memory-enabled').click()");
     await checked(memory, false);
-    await checked(contribute, false);
+    await checked(siteApis, false);
     await activate(memory);
-    await checked(contribute, true);
-    await activate(reads);
-    await checked(reads, true);
-    await activate(contribute);
-    await checked(reads, false);
+    await checked(memory, true);
+    await checked(siteApis, false);
+    await activate(siteApis);
+    await checked(siteApis, true);
+    await activate(siteApis);
+    await checked(siteApis, false);
     await activate(memory);
     await checked(memory, false);
     await activate(memory);
     await checked(memory, true);
     await open();
-    await checked(contribute, false);
-    await activate(contribute);
-    await checked(contribute, true);
-    await activate(reads);
-    await checked(reads, true);
+    await checked(siteApis, false);
+    await activate(siteApis);
+    await checked(siteApis, true);
     // A destination change retires the grant; use another loopback origin, not the production default.
     fs.writeFileSync(originFile, "http://127.0.0.1:9");
     await open();
     await checked(memory, true);
-    await checked(contribute, false);
+    await checked(siteApis, false);
     fs.writeFileSync(originFile, origin);
     await open();
-    await checked(contribute, false);
-    await checked(reads, false);
+    await checked(siteApis, false);
     report.checks.push("existing local memory, synthetic input ignored, trusted keyboard consent, persistent opt-out, origin change and restoration");
   } finally { driver.kill(); }
 }

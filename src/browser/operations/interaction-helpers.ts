@@ -168,7 +168,10 @@ export function interactionHelpersSource() {
         // A scripted click skips the pointer's default focus step.
         const focusTextControl = options.focusTextControl && ['input', 'textarea'].includes(editableKind(element));
         if (focusTextControl) element.focus({ preventScroll: true });
-        for (let count = 1; count <= clickCount; count += 1) element.click();
+        const activate = typeof element.click === 'function'
+          ? () => element.click()
+          : () => element.dispatchEvent(new MouseEvent('click', { ...eventInit(0), buttons: 0, composed: true }));
+        for (let count = 1; count <= clickCount; count += 1) activate();
         if (clickCount > 1) element.dispatchEvent(new MouseEvent('dblclick', eventInit(clickCount)));
         if (focusTextControl && focusedEditableElement() !== element) {
           agentFail('TARGET_NOT_FOCUSABLE', 'The text control at the requested point did not retain keyboard focus.');
@@ -290,27 +293,24 @@ export function interactionHelpersSource() {
   `;
 }
 
+export function interactionExpression(body: string) {
+  return `(() => { ${interactionHelpersSource()} ${body}\n  })()`;
+}
+
 export function domNodeHoverTargetExpression(nodeId: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));
-  })()`;
+  return interactionExpression(`return hoverTarget(nodeByIdStrict(${JSON.stringify(nodeId)}));`);
 }
 
 export function selectorHoverTargetExpression(selector: string) {
-  return `(() => {
-    ${interactionHelpersSource()}
-    return hoverTarget(querySelectorStrict(${JSON.stringify(selector)}));
-  })()`;
+  return interactionExpression(`return hoverTarget(querySelectorStrict(${JSON.stringify(selector)}));`);
 }
 
 export function focusExpression(target: { nodeId?: string; selector?: string }) {
-  return `(() => { ${interactionHelpersSource()} return prepareFocus(${target.nodeId ? `nodeByIdStrict(${JSON.stringify(target.nodeId)})` : `querySelectorStrict(${JSON.stringify(target.selector)})`}); })()`;
+  return interactionExpression(`return prepareFocus(${target.nodeId ? `nodeByIdStrict(${JSON.stringify(target.nodeId)})` : `querySelectorStrict(${JSON.stringify(target.selector)})`});`);
 }
 
 export function selectionSnapshotExpression(verify = false) {
-  return `(() => {
-    ${interactionHelpersSource()}
+  return interactionExpression(`
     const element = focusedEditableElement(false);
     if (element) {
       const snapshot = editableSnapshot(element, editableKind(element));
@@ -320,5 +320,5 @@ export function selectionSnapshotExpression(verify = false) {
     const selectedText = String(window.getSelection() || '');
     if (${verify} && document.body?.innerText.trim() && !selectedText) agentFail('INPUT_VERIFICATION_FAILED', 'Select-all did not select page text.');
     return { kind: 'document', selectedLength: selectedText.length, verified: ${verify} };
-  })()`;
+  `);
 }

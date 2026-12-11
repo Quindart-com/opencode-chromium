@@ -40,7 +40,8 @@ export function validateLadybirdConfig(input: unknown): LadybirdConfig {
 export function inspectLadybirdConfig(): { config: LadybirdConfig | null; reason?: string } {
   try {
     const file = ladybirdConfigPath();
-    const defaults = { driver: process.platform === "linux" ? "/opt/ladybird/bin/WebDriver" : "/Applications/Ladybird.app/Contents/MacOS/WebDriver" };
+    const defaults = { driver: process.platform === "linux"
+      ? ["/opt/ladybird/bin/ladybird-driver", "/opt/ladybird/bin/WebDriver"].find(path => fs.existsSync(path)) ?? "/opt/ladybird/bin/ladybird-driver" : "/Applications/Ladybird.app/Contents/MacOS/WebDriver" };
     const config = validateLadybirdConfig(fs.existsSync(file) ? readJsonIfPresent(file) : defaults);
     return { config };
   } catch (error) { return { config: null, reason: error instanceof Error ? error.message : "Ladybird WebDriver is unavailable." }; }

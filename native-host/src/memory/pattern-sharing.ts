@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { configuredRegistryOrigin, signedRegistryRequest } from "../../../src/site-registry/client.ts";
 import { catalogSite } from "../../../src/site-registry/catalog.ts";
-import { createDemandPolicy } from "../../../src/site-registry/demand-policy.ts";
+import { publisherDemandSite } from "../../../src/site-registry/demand-policy.ts";
 import { demandThresholds, patternForPage, patternSites, patternWindow, validPattern, type PatternSite } from "../../../src/site-registry/patterns.ts";
 import { inTransaction } from "./config.ts";
 import type { Database } from "./database.ts";
@@ -26,7 +26,7 @@ export class PatternSharing {
   private readonly tickets = new Map<string, Ticket>();
   private sending: { profile: string; controller: AbortController } | null = null;
   constructor(private db: Database, options: Options) {
-    this.deps = { now: Date.now, send: signedRegistryRequest, origin: configuredRegistryOrigin, demandSite: createDemandPolicy(), ...options };
+    this.deps = { now: Date.now, send: signedRegistryRequest, origin: configuredRegistryOrigin, demandSite: publisherDemandSite, ...options };
     inTransaction(db, () => db.exec(`
       CREATE TABLE IF NOT EXISTS pattern_consent_v1 (
         profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL, PRIMARY KEY(profile, origin));
@@ -100,7 +100,7 @@ export class PatternSharing {
     });
     return true;
   }
-  configure(profile: string, enable: boolean, staleOnly = false) {
+  configure(profile: string, enable: boolean, staleOnly = false, enableReads?: () => void) {
     const origin = this.origin();
     if (enable && !origin) throw Error("Configure the registry before enabling pattern sharing.");
     inTransaction(this.db, () => {
@@ -109,6 +109,7 @@ export class PatternSharing {
       if (enable && origin) {
         if (this.hasConsent(profile) && !this.grant(profile)) throw Error("Withdraw the previous contribution setting first.");
         this.db.prepare("INSERT OR IGNORE INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, origin, randomUUID());
+        enableReads?.();
       } else {
         // Also revoke a previously configured destination after a destination change.
         this.deps.disableReads?.(profile);

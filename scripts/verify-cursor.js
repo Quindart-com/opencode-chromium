@@ -37,8 +37,8 @@ const FIXTURE = `<!doctype html><html><head><meta charset="utf-8"><style>html,bo
   #page h1{padding:16px}</style></head>
   <body><div id="page"><h1>Cursor fixture</h1><button id="target" style="margin:40px">Save changes</button></div></body></html>`;
 
-async function openPage(browser, { reducedMotion }) {
-  const context = await browser.newContext({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 1, reducedMotion });
+async function openPage(browser, options) {
+  const context = await browser.newContext({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 1, ...options });
   const page = await context.newPage();
   await page.goto("about:blank");
   await page.setContent(FIXTURE);
@@ -51,6 +51,16 @@ async function openPage(browser, { reducedMotion }) {
 const deliver = (page, update) => page.evaluate((value) => globalThis.__deliverCursor(value), update);
 const inspect = (page) => page.evaluate(() => (globalThis.__opencodeCursorInspect ? globalThis.__opencodeCursorInspect() : null));
 const arrivals = (page) => page.evaluate(() => globalThis.__cursorRuntime.delivered.filter((message) => message.type === "OPENCODE_CURSOR_ARRIVED").length);
+const sampleFrames = (page, key, count) => page.evaluate(({ key, count }) => {
+  const samples = [];
+  globalThis[key] = samples;
+  const record = () => {
+    const entry = globalThis.__opencodeCursorInspect?.()[0];
+    if (entry) samples.push({ x: entry.x, y: entry.y });
+    if (samples.length < count) requestAnimationFrame(record);
+  };
+  requestAnimationFrame(record);
+}, { key, count });
 const translation = (transform) => {
   const match = /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/.exec(transform ?? "");
   return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
@@ -148,16 +158,7 @@ try {
 
     // Sampling runs inside the page on the frame loop the overlay itself uses, so
     // a fast machine cannot finish the glide between two driver round trips.
-    await page.evaluate(() => {
-      const samples = [];
-      globalThis.__cursorSamples = samples;
-      const record = () => {
-        const entry = globalThis.__opencodeCursorInspect?.()[0];
-        if (entry) samples.push({ x: entry.x, y: entry.y });
-        if (samples.length < 90) requestAnimationFrame(record);
-      };
-      requestAnimationFrame(record);
-    });
+    await sampleFrames(page, "__cursorSamples", 90);
 
     await deliver(page, { cursorId: "alpha", label: "Alpha Agent", x: 620, y: 480, moveSequence: 1, action: "navigate" });
     await sleep(700);
@@ -221,16 +222,7 @@ try {
     });
 
     // Watched: the pointer is observed travelling, as before.
-    await page.evaluate(() => {
-      const samples = [];
-      globalThis.__watched = samples;
-      const record = () => {
-        const entry = globalThis.__opencodeCursorInspect?.()[0];
-        if (entry) samples.push({ x: entry.x, y: entry.y });
-        if (samples.length < 60) requestAnimationFrame(record);
-      };
-      requestAnimationFrame(record);
-    });
+    await sampleFrames(page, "__watched", 60);
     await deliver(page, { cursorId: "watched", label: "Watched", x: 700, y: 500, moveSequence: 1, action: "click" });
     await sleep(600);
     const watched = await page.evaluate(() => globalThis.__watched);
@@ -243,16 +235,7 @@ try {
     assert.deepEqual({ x: placed.x, y: placed.y }, { x: 120, y: 90 }, "an unfocused window places the pointer at the target");
     // Sample after delivery. A frame between separate protocol calls can still
     // show the previous target, which is not an animation of the new move.
-    await page.evaluate(() => {
-      const samples = [];
-      globalThis.__unwatched = samples;
-      const record = () => {
-        const entry = globalThis.__opencodeCursorInspect?.()[0];
-        if (entry) samples.push({ x: entry.x, y: entry.y });
-        if (samples.length < 60) requestAnimationFrame(record);
-      };
-      requestAnimationFrame(record);
-    });
+    await sampleFrames(page, "__unwatched", 60);
     await sleep(200);
     const unwatched = await page.evaluate(() => globalThis.__unwatched);
     assert.ok(unwatched.every((sample) => sample.x === 120 && sample.y === 90), "nothing is animated while the window is unfocused");
@@ -275,13 +258,7 @@ try {
   // 42px footprint at deviceScaleFactor 3 gives the same 126px artwork, so the
   // two sets can be compared side by side by eye.
   {
-    const context = await browser.newContext({ viewport: { width: 400, height: 320 }, deviceScaleFactor: 3, reducedMotion: "reduce" });
-    const page = await context.newPage();
-    await page.goto("about:blank");
-    await page.setContent(FIXTURE);
-    await page.addScriptTag({ content: `(${runtimeFixture.toString()})()` });
-    await page.addScriptTag({ content: themeSource });
-    await page.addScriptTag({ content: cursorSource });
+    const { context, page } = await openPage(browser, { viewport: { width: 400, height: 320 }, deviceScaleFactor: 3, reducedMotion: "reduce" });
     for (const action of ["idle", "observe", "click", "drag", "scroll", "text", "key", "navigate", "app", "transfer", "record", "system"]) {
       await deliver(page, { cursorId: "reference", label: "Reference", x: 200, y: 160, moveSequence: 1, action });
       await sleep(60);

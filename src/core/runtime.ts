@@ -21,14 +21,20 @@ function stepExtras(outcome: StepOutcome) {
   return { ...(outcome.tabTransition ? { tabTransition: outcome.tabTransition } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) };
 }
 
+function selectResults(results: RunStepResult[], mode: RunInput["returnMode"]) {
+  if (mode === "all") return results;
+  return (mode ?? "last") === "last" ? results.slice(-1) : results.map(summarizeStepResult);
+}
+
 const UNKNOWN_POST_ACTION_STATE = ". Post-action state is unknown. Check with browser_observe.";
+const DEFAULT_SETTLE_RESULT = JSON.stringify({ condition: "dom-quiet", settled: true });
 
 // Every response is re-read by the model for the rest of the conversation, so step results
 // drop fields that carry no news: an unnamed id, an unchanged tab, a normal settle.
 function leanStepResult(item: RunStepResult) {
   const { id, tabTransition, settle, ...rest } = item;
-  const plainSettle = JSON.stringify(settle) === JSON.stringify({ condition: "dom-quiet", settled: true });
-  return { ...rest, ...(id ? { id } : {}), ...(tabTransition && tabTransition.kind !== "none" ? { tabTransition } : {}), ...(settle && !plainSettle ? { settle } : {}) };
+  return { ...rest, ...(id ? { id } : {}), ...(tabTransition && tabTransition.kind !== "none" ? { tabTransition } : {}),
+    ...(settle && JSON.stringify(settle) !== DEFAULT_SETTLE_RESULT ? { settle } : {}) };
 }
 
 export class AgentBrowserRuntime extends RuntimeMemory {
@@ -51,16 +57,11 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         }
         if (stored.claim) {
           const claim = stored.claim, session = this.getSession(sessionId);
-          return await this.claimScope.run({ sessionId, profileId: claim.profileId }, async () => {
+          const claimed = { ...session, profileId: claim.profileId, activeTabId: claim.tab.id };
+          return await this.runScope.run(claimed, async () => {
             const tab = await this.commitTabClaim(session, claim, stored.expiresAt);
             if (!stored.request) return { ...contractMetadata(), ok: true, status: "ready", sessionId, profileId: claim.profileId, activeTabId: tab.id, environment: session.environment ?? {}, result: tab };
-            // The chain keeps its approved target if another call changes the session selection.
-            const claimed = { ...session, profileId: claim.profileId, activeTabId: tab.id };
-            try {
-              return await this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context.deadlineAt, claimed);
-            } finally {
-              if (session.profileId === claim.profileId && session.activeTabId === tab.id) session.activeTabId = claimed.activeTabId;
-            }
+            return this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context.deadlineAt, claimed);
           });
         }
         if (!stored.request) throw new Error("Approval requires a browser action");
@@ -101,15 +102,21 @@ export class AgentBrowserRuntime extends RuntimeMemory {
   }
 
   private async runRequest(request: RunInput & { steps: Step[] }, sessionId: string, approved: boolean, deadlineAt?: number, claimedSession?: RuntimeSession) {
-      const session = claimedSession ?? this.getSession(sessionId);
-      if (request.inputMode) session.inputMode = request.inputMode;
-      if (request.cursor !== undefined) session.cursor = request.cursor;
-      if (!claimedSession) await this.selectProfile(session, request.profile);
-      const tabId = claimedSession?.activeTabId ?? await this.ensureTab(session, request.tab);
+    const owner = this.getSession(sessionId);
+    const run = async (session: RuntimeSession) => {
+      // A new tab whose first step opens a page an agent tab already shows reuses that tab and skips the
+      // navigation, keeping its state. An explicit reload step still refreshes it.
+      const first = request.steps[0];
+      const reuse = !claimedSession && request.tab?.mode === "new" && first?.action === "navigate"
+        ? await this.reuseTabFor(session, first.url) : undefined;
+      const reused = reuse?.reused;
+      const openElsewhere = reuse?.openElsewhere ? { note: "Another agent still controls this page, so this run opened its own tab. That agent can finalize the tab to let others pick it up." } : undefined;
+      const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab);
+      if (!claimedSession && owner.profileId === session.profileId) owner.activeTabId = tabId;
       let correctiveCandidate: number | null = null;
       // Site capabilities use live consent and receipts. A learned page recipe
       // cannot stand in for their results or replay a proposal.
-      const memoryRequested = request.memoryMode !== "off" &&
+      const memoryRequested = !reused && request.memoryMode !== "off" &&
         !request.steps.some(step => step.action === "capability" && step.capability?.startsWith("site."));
       const memoryState = memoryRequested ? await this.memoryCaptureState(session) : null;
       if (memoryRequested && (request.steps?.length ?? 0) > 0 && !approved) {
@@ -124,8 +131,6 @@ export class AgentBrowserRuntime extends RuntimeMemory {
           const summary = replay.failed === true
             ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
             : `Replayed ${replay.stepsReused} remembered steps`;
-          const mode = request.returnMode ?? "last";
-          const selectedResults = mode === "all" ? replay.results : mode === "last" ? replay.results.slice(-1) : replay.results.map(summarizeStepResult);
           return this.compact({
             ok: !failed,
             status: failed ? "partial" : "memory_replay",
@@ -133,8 +138,9 @@ export class AgentBrowserRuntime extends RuntimeMemory {
             profileId: session.profileId,
             tabId: session.activeTabId,
             memory: { used: true, stepsReused: replay.stepsReused, fallback: false },
+            ...(openElsewhere ? { openElsewhere } : {}),
             summary: summary + (observed?.stateUnknown ? UNKNOWN_POST_ACTION_STATE : ""),
-            results: selectedResults,
+            results: selectResults(replay.results, request.returnMode),
             ...(replay.results.some(item => item.warnings?.length) ? { warnings: replay.results.flatMap(item => item.warnings ?? []).slice(0, 1) } : {}),
             ...(observed?.value !== undefined ? { observation: observed.value } : {}),
           }, sessionId, clamp(request.maxChars, 4096, 512, 20000), "run");
@@ -149,7 +155,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const memoryEnabled = memoryRequested && this.memoryRecordingEnabled(memoryState);
       try {
         for (const [index, step] of request.steps.entries()) {
-          const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant: memoryState?.patternGrant });
+          const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant: memoryState?.patternGrant, reusedTab: index === 0 ? reused : undefined });
           stopped = Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
           if (!outcome.ok) {
             failed = true;
@@ -189,10 +195,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         // so it never needs a screenshot to see what its action did.
         postObservation = await this.readView(session.activeTabId, session, {}).catch(() => undefined);
       }
-      const mode = request.returnMode ?? "last";
-      const selectedResults = (mode === "all" ? results : mode === "last" ? results.slice(-1) : results.map(summarizeStepResult)).map(leanStepResult);
       const authorization = results.map(result => record(result.error).authorization).find(Boolean);
-      const warnings = [...new Map(results.flatMap(result => result.warnings ?? []).map(warning => [warning.code, warning])).values()];
+      const warnings = results.flatMap(result => result.warnings ?? []);
       const unknownDispatch = results.some(result => !READ_ACTIONS.has(result.action) && result.error?.executionState === "unknown");
       return this.compact({
         ok: !failed,
@@ -201,11 +205,26 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         profileId: session.profileId,
         tabId: session.activeTabId,
         summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
-        results: selectedResults,
-        ...(warnings.length ? { warnings } : {}),
+        results: selectResults(results, request.returnMode).map(leanStepResult),
+        ...(warnings.length ? { warnings: [...new Map(warnings.map(warning => [warning.code, warning])).values()] } : {}),
         ...(authorization ? { authorization } : {}),
+        ...(openElsewhere ? { openElsewhere } : {}),
         ...(postObservation !== undefined ? { observation: postObservation } : {}),
       }, sessionId, clamp(request.maxChars, 4096, 512, 20000), "run");
+    };
+    // Count every chain on the shared session, including approved claims. Keep the
+    // selected profile and tab stable through dispatch, replay and post-observation.
+    owner.activeRuns = (owner.activeRuns ?? 0) + 1;
+    try {
+      const selection = claimedSession ?? owner;
+      const profile = claimedSession ? null : await this.selectProfile(owner, request.profile);
+      if (request.inputMode) selection.inputMode = request.inputMode;
+      if (request.cursor !== undefined) selection.cursor = request.cursor;
+      if (claimedSession) return await run(claimedSession);
+      const profileId = profile?.profileId ?? owner.profileId;
+      const session = { ...owner, profileId, activeTabId: owner.profileId === profileId ? owner.activeTabId : null };
+      return await this.runScope.run(session, () => run(session));
+    } finally { owner.activeRuns -= 1; }
   }
 
   async observe(args: ObserveInput, context: BrowserContext = {}) {
@@ -233,10 +252,10 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       if (!tabId) throw new Error("No controlled tab is selected. Create or claim one with browser_session.");
       session.activeTabId = tabId;
       const value = await this.observeWithMemory(args, tabId, session);
-      if (args.mode === "screenshot" && args.delivery === "inline") {
-        return { ...contractMetadata(), ok: true, status: "observed", sessionId, profileId: session.profileId, tabId, result: value };
-      }
       const payload = { ok: true, status: "observed", sessionId, profileId: session.profileId, tabId, result: value };
+      if (args.mode === "screenshot" && args.delivery === "inline") {
+        return { ...contractMetadata(), ...payload };
+      }
       const inlineValue = args.mode === "raw-snapshot" ? summarizeAccessibilitySnapshot(value, clamp(args.limit, 40, 1, 200)) : value;
       return this.compact(payload, sessionId, clamp(args.maxChars, 4096, 512, 20000), "observe", { ...payload, result: inlineValue });
     } catch (error) {
@@ -258,9 +277,11 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       }
       const profile = await this.selectProfile(session, args.profile);
       let value = null;
+      const includeReclaimable = profile.profileId !== LADYBIRD_PROFILE;
       if (args.action === "open") {
         if (args.name) await this.invoke("browser_name_session", { name: args.name }, sessionId);
-        value = await this.invoke("browser_list_tabs", { scope: args.scope ?? "session" }, sessionId);
+        const scope = args.scope ?? "session";
+        value = await this.invoke("browser_list_tabs", { scope, includeReclaimable: includeReclaimable && scope === "session" }, sessionId);
         if (profile.experimental) value = { ...record(value), profileLabel: profile.profileLabel, experimental: true };
       } else if (args.action === "configure") {
         const tabId = args.tabId ?? session.activeTabId ?? (await this.invoke("browser_selected_tab", {}, sessionId))?.id;
@@ -278,13 +299,16 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         session.environment = environment.reset === true ? {} : { ...(session.environment ?? {}), ...environment };
         value = { tabId, environment: session.environment, configured };
       } else if (args.action === "new-tab") {
-        const tab = await this.invoke("browser_new_tab", {}, sessionId);
-        session.activeTabId = tab.id ?? tab.tabId;
-        value = tab;
+        value = await this.createTab(session, { includeReclaimable });
       } else if (args.action === "claim-tab") {
         if (!args.tabId) throw new Error("claim-tab requires tabId");
         const claim = await prepareTabClaim(this.hostRequest, profile, sessionId, args.tabId, this.urlPolicy);
         return this.approvalResult(null, sessionId, ["claim existing tab"], claim, callerSessionId(context));
+      } else if (args.action === "reclaim-tab") {
+        if (!args.tabId) throw new Error("reclaim-tab requires tabId");
+        if (profile.profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("reclaiming finalized tabs");
+        value = await this.invoke("browser_reclaim_tab", { tabId: args.tabId, profileId: profile.profileId }, sessionId);
+        session.activeTabId = args.tabId;
       } else if (args.action === "release-tab") {
         if (!args.tabId) throw new Error("release-tab requires tabId");
         if (profile.profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("releasing tabs for human review");

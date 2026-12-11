@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -129,7 +129,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -161,10 +161,10 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-candidate
           path: candidate
@@ -177,13 +177,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 --max-time 120 https://apt.ladybird.org/pool/main/l/ladybird/ladybird_2026.47.7-1~ubuntu24.04_amd64.deb -o ladybird.deb
-          echo '67e33f0a234b672734b8965ea7dd5c63c8f0b616313b91d43522c53ad686b1d4  ladybird.deb' | sha256sum --check
+          curl --fail --location --retry 3 --max-time 120 https://apt.ladybird.org/pool/main/l/ladybird/ladybird_2026.50.0-1~ubuntu24.04_amd64.deb -o ladybird.deb
+          echo '6374d476059ddd21c97a60adb629127999adc511d43cbff918a42275fef46070  ladybird.deb' | sha256sum --check
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ./ladybird.deb
       - run: node scripts/verify-ladybird.js
         env:
-          LADYBIRD_TEST_DRIVER: /opt/ladybird/bin/WebDriver
+          LADYBIRD_TEST_DRIVER: /opt/ladybird/bin/ladybird-driver
           QT_QPA_PLATFORM: offscreen
 
   ladybird-macos-integration:
@@ -193,10 +193,10 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-candidate
           path: candidate
@@ -226,7 +226,7 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -248,15 +248,15 @@ jobs:
       - run: bun run check:package
       - run: bun run check:schemas
       - run: bun run check:release
-      - name: Cache Chromium headless shell
+      - name: Cache Playwright Chromium
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: chromium-cache
         with:
           path: .cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-chromium-shell-${{ hashFiles('bun.lock') }}
-      - name: Install Chromium headless shell on cache miss
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('bun.lock') }}
+      - name: Install Chromium on cache miss
         if: steps.chromium-cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
+        run: bunx playwright install chromium
       - run: node scripts/verify-popup.js
       - run: node scripts/verify-onboarding.js && node scripts/verify-browsing-capabilities.js
       - run: bun scripts/build-extension-zip.js --firefox
@@ -280,7 +280,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 2
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2

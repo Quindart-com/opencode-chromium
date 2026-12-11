@@ -78,6 +78,11 @@ async function execute(job: Job, dir: string): Promise<{ state: Job["state"]; co
   }
   if (job.kind === "reconnect") {
     const link = harnessControls(dir).find(row => row.harness === job.target);
+    if (!link && job.target === "antigravity") {
+      const { reconnectHarness } = await import("../management/harness-reconnect.ts");
+      const result = await reconnectHarness(job.target, dir);
+      return { state: result.ok ? result.refreshed ? "succeeded" : "waiting" : "failed", code: result.code };
+    }
     if (!link) return { state: "waiting",code: "waiting_for_harness" };
     const result = await refreshHarnessControl(link);
     return { state: result.ok ? "succeeded" : result.code === "busy" ? "waiting" : "failed",code: result.code };

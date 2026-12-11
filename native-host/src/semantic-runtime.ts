@@ -223,18 +223,18 @@ export async function loadEmbedding(model: SemanticModel, source: EmbeddingObser
 
 async function createEmbedding(model: SemanticModel) {
   await unloadModelsExcept(model.id);
-  await configureTransformersCache();
   const { AutoTokenizer, AutoModel, pipeline, Tensor } = await configureTransformersCache();
+  const options = {
+    dtype: model.embedding.dtype,
+    session_options: ONNX_SESSION_OPTIONS,
+    progress_callback: progressFor(model, "embedding"),
+  };
   let extractor: Extractor;
   if (model.embedding.adapter === "embeddinggemma") {
     const tokenizer = await AutoTokenizer.from_pretrained(model.embedding.id, {
       progress_callback: progressFor(model, "embedding-tokenizer"),
     });
-    const embeddingModel = await AutoModel.from_pretrained(model.embedding.id, {
-      dtype: model.embedding.dtype,
-      session_options: ONNX_SESSION_OPTIONS,
-      progress_callback: progressFor(model, "embedding"),
-    });
+    const embeddingModel = await AutoModel.from_pretrained(model.embedding.id, options);
     extractor = async (texts: string[]) => {
       const inputs = tokenizer(texts, { padding: true, truncation: true });
       const outputs = await embeddingModel(inputs);
@@ -245,11 +245,7 @@ async function createEmbedding(model: SemanticModel) {
     };
     extractor.dispose = async () => disposeMaybe(embeddingModel);
   } else {
-    const featureExtractor = await pipeline("feature-extraction", model.embedding.id, {
-      dtype: model.embedding.dtype,
-      session_options: ONNX_SESSION_OPTIONS,
-      progress_callback: progressFor(model, "embedding"),
-    });
+    const featureExtractor = await pipeline("feature-extraction", model.embedding.id, options);
     extractor = async (texts, options) => { const tensor = await featureExtractor(texts, options); if (!(tensor instanceof Tensor)) throw new Error("Invalid feature tensor"); return tensor; };
     extractor.dispose = () => featureExtractor.dispose();
   }
@@ -259,31 +255,25 @@ async function createEmbedding(model: SemanticModel) {
 }
 
 export async function loadReranker(model: SemanticModel) {
-  if (!model.reranker) return null;
+  const config = model.reranker;
+  if (!config) return null;
   const existing = rerankers.get(model.id);
   if (existing) return existing;
-  configureTransformersCache();
   const { AutoTokenizer, AutoModelForCausalLM } = await configureTransformersCache();
-  const tokenizer = await AutoTokenizer.from_pretrained(model.reranker.id, {
+  const tokenizer = await AutoTokenizer.from_pretrained(config.id, {
     progress_callback: progressFor(model, "reranker-tokenizer"),
   });
-
+  const load = (dtype: typeof config.dtype) => AutoModelForCausalLM.from_pretrained(config.id, {
+    dtype, session_options: ONNX_SESSION_OPTIONS, progress_callback: progressFor(model, "reranker"),
+  });
   let causalModel;
-  let dtype = model.reranker.dtype;
+  let dtype = config.dtype;
   try {
-    causalModel = await AutoModelForCausalLM.from_pretrained(model.reranker.id, {
-      dtype,
-      session_options: ONNX_SESSION_OPTIONS,
-      progress_callback: progressFor(model, "reranker"),
-    });
+    causalModel = await load(dtype);
   } catch (error) {
-    if (!model.reranker.fallbackDtype || model.reranker.fallbackDtype === dtype) throw error;
-    dtype = model.reranker.fallbackDtype;
-    causalModel = await AutoModelForCausalLM.from_pretrained(model.reranker.id, {
-      dtype,
-      session_options: ONNX_SESSION_OPTIONS,
-      progress_callback: progressFor(model, "reranker"),
-    });
+    if (!config.fallbackDtype || config.fallbackDtype === dtype) throw error;
+    dtype = config.fallbackDtype;
+    causalModel = await load(dtype);
   }
 
   const yesTokenId = tokenId(tokenizer, "yes");

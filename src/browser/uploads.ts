@@ -63,7 +63,7 @@ export function fileInputExpression(nodeId: string | undefined, selector = "inpu
   })()`;
 }
 
-export function createFileInputOperation({ cdp, enableCdpDomains, stringify, agentContextId }: { cdp: PageCdpRequest<BrowserContext>; agentContextId?(context: BrowserContext, tabId: number): Promise<number | null>; enableCdpDomains(context: BrowserContext, tabId: number, domains: "DOM"[], options: { optional: boolean }): Promise<void>; stringify(value: unknown): string }) {
+export function createFileInputOperation({ cdp, enableCdpDomains, agentContextId }: { cdp: PageCdpRequest<BrowserContext>; agentContextId?(context: BrowserContext, tabId: number): Promise<number | null>; enableCdpDomains(context: BrowserContext, tabId: number, domains: "DOM"[], options: { optional: boolean }): Promise<void> }) {
   return defineBrowserOperation({
     description: "Set files on a specific file input by page node ID or CSS selector using CDP.",
     args: {
@@ -98,7 +98,7 @@ export function createFileInputOperation({ cdp, enableCdpDomains, stringify, age
         } catch (error) {
           throw fileUploadError(error);
         }
-        return stringify({ set: true, tabId: args.tabId, files: args.files.length });
+        return { set: true, tabId: args.tabId, files: args.files.length };
       } finally {
         await cdp(context, args.tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
       }

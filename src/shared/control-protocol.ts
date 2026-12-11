@@ -8,7 +8,7 @@ export interface LocalAction {
   details?: { component?: string; blockerCount?: number; targetVersion?: string };
 }
 
-export const CONTROL_METHODS = ["control.capabilities", "control.status", "control.update", "control.job", "control.rollback", "control.reconcile"] as const;
+export const CONTROL_METHODS = ["control.capabilities", "control.status", "control.update", "control.job", "control.rollback", "control.reconcile", "control.harnesses"] as const;
 export type ControlMethod = typeof CONTROL_METHODS[number];
 
 export interface ControlCapabilities {

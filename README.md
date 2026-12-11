@@ -5,6 +5,7 @@
 <a href="https://www.npmjs.com/package/opencode-chromium"><img alt="npm version" src="assets/npm-version.svg"></a>
 <a href="https://www.npmjs.com/package/opencode-chromium"><img alt="npm downloads" src="https://img.shields.io/npm/dw/opencode-chromium?color=2563eb"></a>
 <a href="https://github.com/Quindart-com/opencode-chromium/discussions"><img alt="Community" src="https://img.shields.io/badge/community-discussions-2563eb?logo=github"></a>
+<a href="https://glama.ai/mcp/servers/Quindart-com/opencode-chromium"><img alt="Glama MCP server listing" src="https://glama.ai/mcp/servers/Quindart-com/opencode-chromium/badges/score.svg"></a>
 </p>
 <p align="center">
 <a href="https://chromewebstore.google.com/detail/opencode-chromium/hdljmmpfnhojebplbbgdgejoobmjcbml"><img alt="Install for Chromium" src="https://img.shields.io/badge/Chrome_Web_Store-Install-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
@@ -13,7 +14,7 @@
 
 ## Highlights
 
-- **One small toolset for every agent.** `browser_run`, `browser_observe`, `browser_session` and `browser_finalize` work the same way in Codex, Claude Code, Claude Desktop, OpenCode 1.x and 2.x, DeepSeek Harness, any MCP client and the JavaScript SDK.
+- **One small toolset for every agent.** `browser_run`, `browser_observe`, `browser_session` and `browser_finalize` work the same way in Codex, Claude Code, Claude Desktop, OpenCode 1.x and 2.x, DeepSeek Harness, Google Antigravity, any MCP client and the JavaScript SDK.
 - **Pages read as compact text** *(new in 2.0.5)*. `browser_observe` mode `read` returns the page as short lines with `[ref]` targets, using far fewer tokens than a screenshot. A repeat read returns only what changed. Act on a ref directly with `target: { "ref": … }`.
 - **Background tabs and guarded sites** *(new in 2.0.5)*. Agent tabs keep rendering without being brought forward, so several agents can work in parallel. Input uses genuine pointer and keyboard events, so sites that block devtools still work.
 - **Your tabs stay yours** *(2.0.1)*. A session controls only the tabs it opened or that you let it claim. With the browser extension, finished work stays open in a blue group for your review.
@@ -55,6 +56,15 @@ npx -y opencode-chromium@latest setup --targets claude-desktop
 
 Supported setup targets: Windows and macOS.
 </details>
+<details><summary><strong>Google Antigravity</strong></summary>
+
+```sh
+npx -y opencode-chromium@latest setup --targets antigravity
+```
+
+Setup uses `~/.gemini/config/mcp_config.json` or the existing legacy file at `~/.gemini/antigravity/mcp_config.json`. Reopen Antigravity to load the browser tools after setup.
+</details>
+
 <details><summary><strong>OpenCode</strong></summary>
 
 ```sh
@@ -101,6 +111,29 @@ import { createBrowserAgent } from "opencode-chromium/sdk";
 [SDK examples and lifecycle](docs/direct-sdk.md).
 </details>
 
+## Choose your harness
+
+<p>
+<a href="https://developers.openai.com/codex"><img alt="Codex" src="https://img.shields.io/badge/Codex-111827?logo=openai&logoColor=white"></a>
+<a href="https://claude.com/product/claude-code"><img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=white"></a>
+<a href="https://claude.ai/download"><img alt="Claude Desktop" src="https://img.shields.io/badge/Claude_Desktop-D97757?logo=claude&logoColor=white"></a>
+<a href="https://opencode.ai"><img alt="OpenCode" src="https://img.shields.io/badge/OpenCode-211E1E"></a>
+<a href="https://antigravity.google"><img alt="Google Antigravity" src="https://img.shields.io/badge/Google_Antigravity-4285F4?logo=google&logoColor=white"></a>
+<a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek_Harness-4D6BFE"></a>
+<a href="https://modelcontextprotocol.io/clients"><img alt="Any MCP client" src="https://img.shields.io/badge/Any_MCP_client-2563eb?logo=modelcontextprotocol&logoColor=white"></a>
+</p>
+
+| Harness | Setup target |
+| --- | --- |
+| Codex | `--targets codex` |
+| Claude Code · Claude Desktop | `--targets claude-code` · `--targets claude-desktop` |
+| OpenCode 1.x and 2.x | `--targets opencode` |
+| Google Antigravity | `--targets antigravity` |
+| DeepSeek Harness | `--targets dsh` |
+| Any MCP client · JavaScript SDK | [Universal clients](docs/universal-clients.md) · [SDK](docs/direct-sdk.md) |
+
+Run `npx -y opencode-chromium@latest setup --targets <target>`, or `setup --all` for every harness found on this machine.
+
 ## Choose your browser
 
 <p>
@@ -123,7 +156,7 @@ Firefox 140+ and LibreWolf have desktop discovery on Windows, macOS and Linux. D
 
 Named profiles choose the browser. Agents keep the same four tools: `browser_run`, `browser_observe`, `browser_session`, and `browser_finalize`. Sessions own their tabs, targets are checked against the live page, and uploads require confirmation by default. [Runtime operations](docs/runtime-updates.md#profiles-and-sessions) · [Security](docs/security.md).
 
-Extension browsers leave finished tabs open in a blue group for human review. With permission for a specific tab, an agent can claim an eligible personal or review tab and preserve its existing group. The runtime protects restricted pages and tabs owned by a live session. Finalization closes the managed Ladybird browser.
+Chromium leaves finished tabs open in a blue group for human review. With approval, an agent can move an eligible personal or review tab into its green session group. Releasing a claimed tab restores its original group. The same session can reclaim an unchanged finalized tab. Finalization closes the managed Ladybird browser.
 
 <details><summary><strong>Visual checks, frames and debugging</strong></summary>
 

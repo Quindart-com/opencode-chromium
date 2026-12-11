@@ -23,14 +23,23 @@ export interface Harness {
   executable: string | null;
   managed: boolean;
 }
+
+export function* adjacentHarnessPackages(binary: string, packages: readonly string[]) {
+  for (const name of packages) {
+    const root = path.join(path.dirname(binary), "node_modules", name);
+    try {
+      const manifest = record(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")));
+      yield { root, manifest };
+    } catch { /* Try the supported legacy package. */ }
+  }
+}
+
 export function harnessVersion(binary: string | null): string | null {
   if (!binary) return null;
   if (/\.(cmd|ps1)$/.test(binary)) {
     const command = path.basename(binary).replace(/\.(cmd|ps1)$/, "");
     const packages = Object.values(harnessDefinitions).find(row => row.command === command)?.packages ?? [];
-    for (const packageName of packages) {
-      try { return record(JSON.parse(fs.readFileSync(path.join(path.dirname(binary), "node_modules", packageName, "package.json"), "utf8")) as unknown).version as string; } catch { /* Try the supported legacy package. */ }
-    }
+    for (const { manifest } of adjacentHarnessPackages(binary, packages)) return manifest.version as string;
     return null;
   }
   const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 3000, windowsHide: true });
@@ -58,9 +67,15 @@ export function detectHarnesses(home = os.homedir(), { versions = true } = {}): 
     }
     const config = fs.existsSync(filePath), installed = supported && !!(binary || guiInstalled);
     return { id, label: definition.label, configPath: filePath, supported, installed, detected: Boolean(installed || config),
-      version: versions || /\.(cmd|ps1)$/i.test(binary ?? "") ? harnessVersion(binary) : null, executable: binary, restart: id === "claude-desktop" ? "desktop" as const : "terminal" as const,
+      version: id !== "antigravity" && (versions || /\.(cmd|ps1)$/i.test(binary ?? "")) ? harnessVersion(binary) : null,
+      executable: binary, restart: id === "claude-desktop" || id === "antigravity" ? "desktop" as const : "terminal" as const,
       managed: config && managedConfiguration(fs.readFileSync(filePath, "utf8"), id, path.join(runtimeDir(), "plugin.mjs")) };
   });
+}
+
+export function harnessAvailability() {
+  return detectHarnesses(undefined, { versions: false }).filter(row => row.supported && (row.installed || row.managed))
+    .map(row => ({ harness: row.id, installed: row.installed, configured: row.managed, version: row.version }));
 }
 
 export function planHarness(harness: Harness, runtimeDir: string, action: "install" | "uninstall" = "install", interpreter?: string): FileChange {

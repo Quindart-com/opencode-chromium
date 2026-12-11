@@ -45,8 +45,9 @@ function withoutHash(url: string | null | undefined) {
   return (url ?? "").split("#")[0];
 }
 
-export function snapshotTabs(result: unknown): TabSnapshot[] | null {
-  const tabs = record(result).tabs;
+export function snapshotTabs(result: unknown, watchedTabId?: number): TabSnapshot[] | null {
+  const { tabs, busyTabIds } = record(result);
+  if (Array.isArray(busyTabIds) && busyTabIds.includes(watchedTabId)) return null;
   if (!Array.isArray(tabs)) return null;
   return tabs.flatMap(value => {
     const tab = record(value);

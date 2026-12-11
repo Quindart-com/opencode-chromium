@@ -1,12 +1,11 @@
 import { execFile } from "node:child_process";
 import { createHash,randomUUID } from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { isFile } from "../shared/node-files.ts";
-import { FrameDecoder,writeFrame } from "../shared/node-framing.ts";
+import { requestFrame } from "../shared/node-framing.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { desiredRuntime,type RuntimeActivation } from "../shared/runtime-config.ts";
 import { isMajorUpgrade,isNewerVersion,validVersion } from "../shared/semver.ts";
@@ -50,19 +49,10 @@ const updateAt = (file: string): UpdateState => {
     checkedAt: typeof value?.checkedAt === "number" ? value.checkedAt : undefined,
     failurePhase: value?.failurePhase === "install" || value?.failurePhase === "validation" || value?.failurePhase === "activation" ? value.failurePhase : undefined };
 };
-export function queryRuntimeActivity(profile: Pick<ProfileRegistration, "ipcPath" | "hostPid">) {
-  return new Promise<Record<string, unknown> | null>(resolve => {
-    const socket = net.createConnection(profile.ipcPath);
-    const finish = (value: Record<string, unknown> | null): void => { clearTimeout(timer); socket.destroy(); resolve(value); };
-    const timer = setTimeout(() => finish(null), 1500);
-    const decoder = new FrameDecoder({ onMessage: message => finish(record(record(message).result)) });
-    socket.on("connect", () => { void writeFrame(socket, { jsonrpc: "2.0", id: 1, method: "runtime.activity", params: {} }).catch(() => finish(null)); });
-    socket.on("data", chunk => { try { decoder.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk); } catch { finish(null); } });
-    socket.on("error", () => {
-      // A dead host alone does not prove that its extension has no retained tabs.
-      finish(null);
-    });
-  });
+export async function queryRuntimeActivity(profile: Pick<ProfileRegistration, "ipcPath" | "hostPid">) {
+  const reply = await requestFrame(profile.ipcPath, { jsonrpc: "2.0", id: 1, method: "runtime.activity", params: {} }, 1500);
+  // A dead host alone does not prove that its extension has no retained tabs.
+  return reply.kind === "message" ? record(record(reply.value).result) : null;
 }
 function write(file: string, value: object) {
   atomicJson(file, value);
