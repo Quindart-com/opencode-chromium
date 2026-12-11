@@ -251,6 +251,13 @@ export class RuntimeMemory extends RuntimeInteraction {
     let uncertainMutation = false;
     let stopped = false;
     for (const [index, step] of bound.entries()) {
+      if (match.mergedFragment && (
+        (index > 0 && await this.memoryHostname(step, tabId, session) !== hostname) ||
+        await this.invoke("browser_locator_count", { tabId, selector: step.target.selector }, session.sessionId).then(result => result.count !== 1).catch(() => true)
+      )) {
+        allOk = false;
+        break;
+      }
       const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId: replayChainId, memoryEnabled: true, patternGrant: state?.patternGrant });
       if (outcome.ok) {
         if (outcome.warnings?.some(stopsBrowserChain)) stopped = true;

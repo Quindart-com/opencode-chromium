@@ -6,13 +6,62 @@ import { test as bunTest } from "bun:test";
 import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
 import { targetSchema } from "../../src/core/registry.ts";
 import { MemoryStore } from "../../native-host/src/memory/index.ts";
+import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
 
 const test = (name, run) => bunTest(name, async () => {
   const cleanup = [];
   try { return await run({ after: callback => cleanup.push(callback) }); }
   finally { for (const callback of cleanup.reverse()) await callback(); }
 });
-import { memoryCommandSchema } from "../../native-host/src/memory/session-commands.ts";
+import { memoryCommandSchema,sessionMemoryCommand } from "../../native-host/src/memory/session-commands.ts";
+
+test("merged fragments verify each live target and never repeat a dispatched mutation", async (t) => {
+  const root = createMemoryRoot(), store = new MemoryStore({ root });
+  t.after(() => { store.close(); removeMemoryRoot(root); });
+  store.enable();
+  const profileId = "fixture-profile";
+  const clickSteps = selectors => selectors.map(selector => ({ action: "click", target: { selector } }));
+  const steps = clickSteps(["#first", "#second", "#third"]);
+  for (const [chainId, fragment] of [["first", steps], ["second", clickSteps(["#second", "#third", "#fourth"])]]) {
+    fragment.forEach((step, position) => store.recordStep({ ...step, chainId, position, hostname: "fixture.test", profileId }));
+    store.finalizeChain({ chainId, profileId });
+  }
+  let hostname = "fixture.test";
+  let ambiguous = "#first";
+  let uncertain = false;
+  const dispatched = [];
+  const runtime = new AgentBrowserRuntime({
+    artifactStore: { close() {} },
+    operationFactory: async () => ({ tool: {} }),
+    hostRequest: async (method, params, options) => method.startsWith("memory.") ? sessionMemoryCommand(store, options.profileId, method, params) : {},
+  });
+  t.after(() => runtime.close());
+  runtime.invoke = async (method, input) => method === "browser_get_tab" ? { url: `https://${hostname}/` }
+    : method === "browser_locator_count" ? { count: input.selector === ambiguous ? 2 : 1 } : {};
+  runtime.settleStep = async () => null;
+  runtime.executeStep = async step => {
+    dispatched.push(step.target.selector);
+    if (uncertain) throw new Error("Browser host connection closed");
+    hostname = "other.test";
+    return {};
+  };
+  const session = runtime.getSession("merged-fragment");
+  session.profileId = profileId;
+  const replay = () => runtime.tryMemoryReplay({ steps }, session, 42);
+  assert.equal((await replay()).fallback, true);
+  assert.deepEqual(dispatched, []);
+  ambiguous = null;
+  runtime.selectProfile = async () => {};
+  runtime.ensureTab = async () => 42;
+  const changedHost = await runtime.run({ steps, sessionId: session.sessionId });
+  assert.equal(changedHost.status, "partial");
+  assert.equal(changedHost.memory.stepsReused, 1);
+  assert.deepEqual(dispatched, ["#first"]);
+  hostname = "fixture.test";
+  uncertain = true;
+  assert.equal((await replay()).failed, true);
+  assert.deepEqual(dispatched, ["#first", "#first"]);
+});
 
 function fixture(t, steps) {
   const runtime = new AgentBrowserRuntime({

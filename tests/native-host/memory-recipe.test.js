@@ -106,6 +106,39 @@ test("deterministic recall never serves failed or superseded recipes", () => {
   removeMemoryRoot(root);
 });
 
+test("exact selector fragments survive nested merges in their own profile until the head is corrected", () => {
+  const { store, root } = openStore();
+  const hostname = "fixture.test", profileId = "fixture-profile";
+  const selectors = ids => ids.map(id => ({ action: "click", target: { selector: `#${id}` } }));
+  const save = (chainId, steps, supersedes) => {
+    steps.forEach((step, position) => store.recordStep({ ...step, chainId, position, hostname, profileId }));
+    return store.finalizeChain({ chainId, supersedes, profileId }).chainId;
+  };
+  try {
+    const steps = selectors(["a", "b", "c"]);
+    const original = save("first", steps);
+    save("second", selectors(["b", "c", "d"]));
+    const head = save("third", selectors(["c", "d", "e"]));
+    assert.notEqual(head, original);
+    const request = { steps, hostname, profileId };
+    const recalled = store.findRecipe(request).match;
+    assert.equal(recalled?.id, original);
+    assert.equal(recalled?.mergedFragment, true);
+    assert.equal(store.findRecipe({ ...request, profileId: "other" }).match, null);
+    assert.equal(store.findRecipe({ ...request, hostname: "other.test" }).match, null);
+    assert.equal(store.findRecipe({ ...request, steps: selectors(["a", "b", "e"]) }).match, null);
+    assert.equal(store.findRecipe({ ...request, steps: [{ action: "click", target: { selector: "#a", frameId: "other" } }, ...steps.slice(1)] }).match, null);
+    store.db.prepare("UPDATE memory_chains_v2 SET failed_count = 1 WHERE id = ?").run(head);
+    assert.equal(store.findRecipe(request).match, null);
+    store.db.prepare("UPDATE memory_chains_v2 SET failed_count = 0 WHERE id = ?").run(head);
+    save("correction", selectors(["x", "y", "z"]), head);
+    assert.equal(store.findRecipe(request).match, null);
+  } finally {
+    store.close();
+    removeMemoryRoot(root);
+  }
+});
+
 test("deterministic recall rejects any step-level difference", () => {
   const { store, root } = openStore();
   store.recordStep({ chainId: "workflow", position: 0, action: "click", hostname: "example.com", target: { query: "Open menu" }, success: true });
