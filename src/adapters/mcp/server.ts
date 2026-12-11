@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import type { AgentBrowserRuntime } from "../../core/runtime.ts";
-import type { RuntimeTool } from "../../core/tool-definition.ts";
 import { record } from "../../shared/values.ts";
 import { artifactResultText,collectImageContent,sanitizeImages } from "../image-content.ts";
 
@@ -18,7 +17,7 @@ import { announceBrowserClient,resetBrowserClientConnections } from "../../brows
 import { startHarnessControl } from "../../control/harness-control.ts";
 import { artifactUriTemplate } from "../../core/artifacts.ts";
 import { errorMessage } from "../../core/errors.ts";
-import { createCoreRegistry,createMemoryRegistry } from "../../core/registry.ts";
+import { createToolRegistry } from "../../core/registry.ts";
 import { createAgentBrowserRuntime } from "../../core/runtime.ts";
 import { agentInputSchema } from "../../core/schema-adapters.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
@@ -122,13 +121,10 @@ function mcpSchema(name: string, schema: z.ZodType) {
 }
 export async function registerCoreTools(server: McpServer, runtime: AgentBrowserRuntime, fallbackSessionId: string, { memory = false }: { memory?: boolean } = {}) {
   const activity = trackRuntime(runtime);
-  const registries: Record<string, RuntimeTool>[] = [createCoreRegistry(runtime)];
-  if (memory) registries.push(createMemoryRegistry(runtime));
-  for (const registry of registries) {
-    for (const [name, definition] of Object.entries(registry)) {
-      server.registerTool(name, {
-        description: definition.description,
-        inputSchema: mcpSchema(name, definition.inputSchema),
+  for (const [name, definition] of Object.entries(createToolRegistry(runtime, () => memory))) {
+    server.registerTool(name, {
+      description: definition.description,
+      inputSchema: mcpSchema(name, definition.inputSchema),
       annotations: definition.annotations,
     }, async (args: unknown) => activity.call(async () => {
       markBrowserClientUsed();
@@ -151,7 +147,6 @@ export async function registerCoreTools(server: McpServer, runtime: AgentBrowser
         };
       }
     }));
-  }
   }
 
   server.registerResource(

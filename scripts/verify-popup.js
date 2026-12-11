@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { chromiumExtensionFixture } from "./fixtures/chromium-extension.js";
+import { readLocaleMessages } from "./fixtures/extension-locales.js";
 import { verifyRepositoryStar } from "./verify-repository-star.js";
 import { versionNotice } from "../extension-src/version-status.ts";
 import { MemoryStore } from "../native-host/dist/memory/index.js";
@@ -15,9 +16,7 @@ import { decisionUsage } from "../native-host/dist/decisions/usage.js";
 import { SEMANTIC_MODELS } from "../native-host/dist/semantic-models.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const messagesFor = (locale) => Object.fromEntries(Object.entries(JSON.parse(
-  fs.readFileSync(path.join(root, "extension", "_locales", locale, "messages.json"), "utf8"),
-)).map(([key, value]) => [key, value.message]));
+const messagesFor = (locale) => readLocaleMessages(path.join(root, "extension", "_locales", locale, "messages.json"));
 const fixtureMessages = messagesFor("en");
 const storeFixture = process.argv.includes("--store-fixture");
 const currentVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
@@ -709,6 +708,19 @@ try {
   await page.locator(".home-decision").getByText(new RegExp(fixtureMessages.captureSharingOff)).waitFor();
 
   await section("Updates");
+  const installUpdate = page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true });
+  async function verifyMajorUpdateApproval(button, scope) {
+    updateStartCode = "major_approval_required";
+    await button.click();
+    await scope.getByText(fixtureMessages.runtimeApprovalRequired, { exact: true }).waitFor();
+    const before = updateParams.length;
+    page.once("dialog", dialog => dialog.dismiss());
+    await button.click();
+    assert.equal(updateParams.length, before);
+    page.once("dialog", dialog => dialog.accept());
+    await button.click();
+    await scope.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
+  }
   const automatic = page.getByLabel(fixtureMessages.keepUpdated, { exact: false });
   await page.waitForSelector('[aria-labelledby="runtime-updates-title"] input:not(:disabled)');
   await page.getByText(fixtureMessages.componentWorker, { exact: true }).waitFor();
@@ -733,7 +745,7 @@ try {
     await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
     assert.equal(runtimeUpdates.enabled, false);
     assert.deepEqual(await components.allTextContents(), installed, "a partial save reply must not remove installed components");
-    assert.equal(await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).isEnabled(), true);
+    assert.equal(await installUpdate.isEnabled(), true);
     runtimeUpdates = { ...runtimeUpdates, components: runtimeUpdates.components.map(component =>
       component.component === "active-worker" ? { ...component, version: "1.9.2" } : component) };
   } finally {
@@ -764,24 +776,15 @@ try {
   assert.equal(await components.count(), installed.length);
   rejectUpdatePreference = false;
 
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
+  await installUpdate.click();
   await page.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
-  updateStartCode = "major_approval_required";
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
-  await page.getByText(fixtureMessages.runtimeApprovalRequired, { exact: true }).waitFor();
-  const beforeApproval = updateParams.length;
-  page.once("dialog", dialog => dialog.dismiss());
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
-  assert.equal(updateParams.length, beforeApproval);
-  page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
-  await page.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
+  await verifyMajorUpdateApproval(installUpdate, page);
   assert.equal(updateParams.at(-1).approvedMajor, true);
   updateStartCode = null;
   runtimeUpdates = { ...runtimeUpdates, supported: false, controllerSupported: false, state: "bridge_required" };
   await section("Updates");
   await page.locator(".runtime-setup").waitFor();
-  assert.equal(await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).count(), 0);
+  assert.equal(await installUpdate.count(), 0);
   await page.getByRole("button", { name: fixtureMessages.copySetup, exact: true }).click();
   assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), "npx -y opencode-chromium@latest setup --all");
 
@@ -804,16 +807,7 @@ try {
   await copyFromHome.click();
   await banner.getByText(fixtureMessages.welcomeCopied, { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), "npx -y opencode-chromium@latest setup --all");
-  updateStartCode = "major_approval_required";
-  await installFromHome.click();
-  await banner.getByText(fixtureMessages.runtimeApprovalRequired, { exact: true }).waitFor();
-  const beforeHomeApproval = updateParams.length;
-  page.once("dialog", dialog => dialog.dismiss());
-  await installFromHome.click();
-  assert.equal(updateParams.length, beforeHomeApproval);
-  page.once("dialog", dialog => dialog.accept());
-  await installFromHome.click();
-  await banner.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
+  await verifyMajorUpdateApproval(installFromHome, banner);
   assert.deepEqual(updateParams.at(-1), { approvedMajor: true });
 
   updateStartCode = null;
@@ -906,6 +900,14 @@ try {
         assert.ok(measured.contentWidth <= measured.availableWidth, locale + " " + route + " fits " + width + "px");
         layouts.push({ locale, width, route, ...measured });
       }
+      async function fitScreens(screens, prefix = "") {
+        for (const [trail, selector] of screens) {
+          for (const id of trail) await page.locator("#" + prefix + id).click();
+          await page.locator(selector).first().waitFor();
+          await fits(trail.join("/"));
+          for (const _ of trail) await page.locator(".back-button").click();
+        }
+      }
       const screens = [
         [["uploads"], ".policy-choices"], [["capture"], "#open-sharing"],
         [["assistance"], "#memory-enabled:not(:disabled)"], [["maintenance"], "#diagnostics-title"],
@@ -915,12 +917,7 @@ try {
         [["maintenance", "storage"], "#purge-days:not(:disabled)"], [["maintenance", "updates"], ".release-notes-link"],
         [["maintenance", "connection"], ".bridge-details"],
       ];
-      for (const [trail, selector] of screens) {
-        for (const screen of trail) await page.locator("#open-" + screen).click();
-        await page.locator(selector).first().waitFor();
-        await fits(trail.join("/"));
-        for (const _ of trail) await page.locator(".back-button").click();
-      }
+      await fitScreens(screens, "open-");
       if (locale === "en") {
         await page.locator("main").evaluate(el => { el.style.zoom = "1.25"; el.style.width = "80%"; });
         await fits("125% settings");
@@ -934,12 +931,7 @@ try {
         [["open-activity", "open-statistics"], "#statistics-scope"],
       ];
       if (width === 320) homeScreens.push([["open-connections"], ".agent-row"]);
-      for (const [trail, selector] of homeScreens) {
-        for (const id of trail) await page.locator("#" + id).click();
-        await page.locator(selector).first().waitFor();
-        await fits(trail.join("/"));
-        for (const _ of trail) await page.locator(".back-button").click();
-      }
+      await fitScreens(homeScreens);
     }
   }
   assert.deepEqual(errors, []);

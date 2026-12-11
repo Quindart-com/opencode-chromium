@@ -145,7 +145,6 @@ export class RuntimeMemory extends RuntimeInteraction {
       const state = record(await this.requestHost("memory.captureState", {}, session).catch(() => null));
       if (typeof state.enabled === "boolean") return { patternGrant: typeof state.patternGrant === "string" ? state.patternGrant : undefined, enabled: state.enabled, paused: state.paused === true, embedding_profile: typeof state.embedding_profile === "string" ? state.embedding_profile : null };
       const status = record(await this.requestHost("memory.stats", {}, session).catch(() => null));
-      if (!status) return null;
       return { enabled: status.enabled === true, paused: status.paused === true, embedding_profile: typeof status.embedding_profile === "string" ? status.embedding_profile : null };
     } catch {
       return null;

@@ -1,7 +1,6 @@
-import { z } from "zod";
 import { authorizationForError } from "../shared/authorization.ts";
 import { record } from "../shared/values.ts";
-import { errorMessage } from "./errors.ts";
+import { classifyError,errorFlags,errorRecoveryFields } from "./errors.ts";
 
 // A failure has to say what went wrong and what to try next, and little else:
 // the code, a bounded message, and one actionable hint. Provider messages can be
@@ -74,21 +73,15 @@ export function shouldReobservePage({ uncertain, readOnly, hasTarget }: { uncert
 
 export function errorDetails(error: unknown) {
   const fields = record(error);
-  const message = errorMessage(error);
-  const timeout = /timed?\s*out|timeout/i.test(message);
-  const disconnected = /disconnect|closed target|(?:session|connection|socket|host).+(?:closed|ended)|websocket/i.test(message);
-  const validation = error instanceof z.ZodError || /requires |invalid |unsupported |must |missing/i.test(message);
-  const code = String(fields.code ?? (timeout ? "TIMEOUT" : validation ? "INVALID_REQUEST" : "BROWSER_OPERATION_FAILED"));
+  const { code, message, interrupted } = classifyError(error, fields,
+    /disconnect|closed target|(?:session|connection|socket|host).+(?:closed|ended)|websocket/i);
   const authorization = authorizationForError(code);
   return {
     code,
     message: clip(message, FAILURE_MESSAGE_LIMIT),
     hint: fields.recovery ? "Read recovery results from the automatic CLI doctor. If unhealthy, run opencode-chromium doctor --repair-runtime --json and repair the reported layer; inspect uncertain actions before retrying." : failureHint(code),
-    retryable: Boolean(fields.retryable ?? (timeout || disconnected)),
-    uncertain: Boolean(fields.uncertain ?? (timeout || disconnected)),
+    ...errorFlags(fields, interrupted),
     ...(authorization ? { authorization } : {}),
-    ...(typeof fields.executionState === "string" ? { executionState: fields.executionState } : {}),
-    ...(fields.details ? { details: fields.details } : {}),
-    ...(fields.recovery ? { recovery: fields.recovery } : {}),
+    ...errorRecoveryFields(fields),
   };
 }

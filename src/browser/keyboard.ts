@@ -36,16 +36,6 @@ const SPECIAL_KEY_DEFINITIONS: Partial<Record<string, KeyDefinition>> = {
 };
 
 const PRINTABLE_CODE_BY_KEY: Partial<Record<string, string>> = {
-  "0": "Digit0",
-  "1": "Digit1",
-  "2": "Digit2",
-  "3": "Digit3",
-  "4": "Digit4",
-  "5": "Digit5",
-  "6": "Digit6",
-  "7": "Digit7",
-  "8": "Digit8",
-  "9": "Digit9",
   "-": "Minus",
   "=": "Equal",
   "[": "BracketLeft",
@@ -93,7 +83,7 @@ function keyDefinition(key: string, modifiers: Set<string> = new Set(), rawPrima
   }
 
   if (normalized.length === 1) {
-    const code = PRINTABLE_CODE_BY_KEY[normalized];
+    const code = /^[0-9]$/.test(normalized) ? `Digit${normalized}` : PRINTABLE_CODE_BY_KEY[normalized];
     if (!code) throw new Error(`Unsupported key: ${rawPrimary}`);
     return { key: normalized, code, windowsVirtualKeyCode: normalized.toUpperCase().charCodeAt(0), text: modifiers.size ? undefined : normalized };
   }
@@ -140,8 +130,8 @@ export function keyDispatchEvents(parsed: ReturnType<typeof parseKeyPress>): Cdp
   let activeModifierBits = 0;
 
   for (const modifier of parsed.modifiers) {
-    const { bit: _bit, ...definition } = MODIFIER_DEFINITIONS[modifier];
-    activeModifierBits |= MODIFIER_DEFINITIONS[modifier].bit;
+    const { bit, ...definition } = MODIFIER_DEFINITIONS[modifier];
+    activeModifierBits |= bit;
     events.push({ type: "rawKeyDown", modifiers: activeModifierBits, ...definition });
   }
 
@@ -157,8 +147,8 @@ export function keyDispatchEvents(parsed: ReturnType<typeof parseKeyPress>): Cdp
   events.push({ type: "keyUp", modifiers: parsed.modifierBits, ...parsed.primary, text: undefined, unmodifiedText: undefined, commands: undefined });
 
   for (const modifier of [...parsed.modifiers].reverse()) {
-    const { bit: _bit, ...definition } = MODIFIER_DEFINITIONS[modifier];
-    activeModifierBits &= ~MODIFIER_DEFINITIONS[modifier].bit;
+    const { bit, ...definition } = MODIFIER_DEFINITIONS[modifier];
+    activeModifierBits &= ~bit;
     events.push({ type: "keyUp", modifiers: activeModifierBits, ...definition, text: undefined, unmodifiedText: undefined });
   }
 

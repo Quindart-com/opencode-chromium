@@ -10,6 +10,14 @@ import { ArtifactStore } from "../../src/core/artifacts.ts";
 import { resultSchema, createCoreRegistry } from "../../src/core/registry.ts";
 import { MemoryStore } from "../../native-host/src/memory/index.ts";
 
+async function withRuntime(runtime, run) {
+  try {
+    await run();
+  } finally {
+    runtime.close();
+  }
+}
+
 function runtimeFixture(prefix, options, stepResult = step => ({ done: step.action })) {
   const runtime = new AgentBrowserRuntime({
     artifactStore: new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), prefix)) }),
@@ -86,7 +94,7 @@ test("Ladybird sessions read the shared local memory preferences and attribute r
 
 test("schema-parsed token-only follow-up executes an approved upload", async () => {
   const runtime = fakeRuntime();
-  try {
+  await withRuntime(runtime, async () => {
     const tool = createCoreRegistry(runtime).browser_run;
     const first = await tool.execute(tool.inputSchema.parse({ sessionId: "upload-schema", steps: [
       { action: "upload", target: { nodeId: "node-logo" }, files: [path.resolve("logo.png")] },
@@ -97,21 +105,21 @@ test("schema-parsed token-only follow-up executes an approved upload", async () 
     const second = await tool.execute(followup);
     assert.equal(second.status, "completed");
     assert.deepEqual(runtime.executed, ["upload"]);
-  } finally { runtime.close(); }
+  });
 });
 
 test("upload dispatch preserves the selected page node rather than the first input", async () => {
   const runtime = fakeRuntime();
   let called;
   runtime.invoke = async (name, args) => { called = { name, args }; return { set: true }; };
-  try {
+  await withRuntime(runtime, async () => {
     await AgentBrowserRuntime.prototype.executeStep.call(runtime,
       { action: "upload", target: { nodeId: "node-logo" }, files: ["logo.png"] },
       42, new Map(), runtime.getSession("upload-target"));
     assert.equal(called.name, "browser_set_file_input");
     assert.equal(called.args.nodeId, "node-logo");
     assert.equal(called.args.selector, undefined);
-  } finally { runtime.close(); }
+  });
 });
 
 test("a mutating query asks for a specific target when two controls tie", async () => {
@@ -126,7 +134,7 @@ test("a mutating query asks for a specific target when two controls tie", async 
     if (name === "browser_dom_click") clicks.push(args.nodeId);
     return {};
   };
-  try {
+  await withRuntime(runtime, async () => {
     const target = { query: "Review invoice" };
     const refused = await runtime.run({ memoryMode: "off", steps: [{ action: "click", target }] });
     assert.equal(refused.results[0].error.code, "AMBIGUOUS_TARGET");
@@ -135,7 +143,7 @@ test("a mutating query asks for a specific target when two controls tie", async 
     const selected = await runtime.run({ memoryMode: "off", steps: [{ action: "click", target: { ...target, index: 1 } }] });
     assert.equal(selected.ok, true);
     assert.deepEqual(clicks, ["invoice-b"]);
-  } finally { runtime.close(); }
+  });
 });
 
 test("a denied explicit tab leaves this session's owned tab selected", async () => {
@@ -150,7 +158,7 @@ test("a denied explicit tab leaves this session's owned tab selected", async () 
     }
     return {};
   };
-  try {
+  await withRuntime(runtime, async () => {
     const denied = await runtime.run({ sessionId, tab: { tabId: 99 }, memoryMode: "off",
       steps: [{ action: "click", target: { selector: "button" } }] });
     assert.equal(denied.error.code, "TAB_NOT_CONTROLLED");
@@ -158,12 +166,12 @@ test("a denied explicit tab leaves this session's owned tab selected", async () 
     assert.equal((await runtime.session({ sessionId, tabId: 99, action: "configure", environment: { reset: true } })).error.code, "TAB_NOT_CONTROLLED");
     assert.equal(session.activeTabId, 42);
     assert.deepEqual(runtime.executed, []);
-  } finally { runtime.close(); }
+  });
 });
 
 test("risky action chain pauses once before any browser action", async () => {
   const runtime = fakeRuntime();
-  try {
+  await withRuntime(runtime, async () => {
     const request = {
       sessionId: "safety-test",
       steps: [{ id: "submit", action: "click", target: { query: "Submit order" } }],
@@ -176,21 +184,17 @@ test("risky action chain pauses once before any browser action", async () => {
     const second = await runtime.run({ approvalToken: first.approvalToken });
     assert.equal(second.status, "completed");
     assert.deepEqual(runtime.executed, ["click"]);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("approval follow-up rejects retransmitted or changed action chains", async () => {
   const runtime = fakeRuntime();
-  try {
+  await withRuntime(runtime, async () => {
     const first = await runtime.run({ sessionId: "bound", steps: [{ action: "press", key: "Enter" }] });
     const changed = await runtime.run({ sessionId: "bound", steps: [{ action: "press", key: "Escape" }], approvalToken: first.approvalToken });
     assert.equal(changed.status, "invalid_request");
     assert.deepEqual(runtime.executed, []);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("memory replay refuses a recipe whose actions differ from the live request", async () => {
@@ -203,7 +207,7 @@ test("memory replay refuses a recipe whose actions differ from the live request"
     return {};
   };
   runtime.memoryHostname = async () => "example.com";
-  try {
+  await withRuntime(runtime, async () => {
     const replay = await runtime.tryMemoryReplay(
       { memoryIntent: "submit", steps: [{ action: "click", target: { query: "Submit" } }] },
       runtime.getSession("memory-mismatch"),
@@ -212,9 +216,7 @@ test("memory replay refuses a recipe whose actions differ from the live request"
     assert.equal(replay.fallback, true);
     assert.deepEqual(runtime.executed, []);
     assert.equal(events.at(-1).reason, "action_mismatch");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("high-level memory records use the live tab hostname", async () => {
@@ -228,7 +230,7 @@ test("high-level memory records use the live tab hostname", async () => {
     if (name === "memory.recordStep") recorded = args;
     return {};
   };
-  try {
+  await withRuntime(runtime, async () => {
     const session = runtime.getSession("memory-hostname");
     await runtime.recordMemoryStep({
       chainId: "chain",
@@ -240,9 +242,7 @@ test("high-level memory records use the live tab hostname", async () => {
       errorCode: null,
     }, session);
     assert.equal(recorded.hostname, "checkout.example.com");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("one high-level action creates one v2 record and no legacy signature", async () => {
@@ -281,7 +281,7 @@ test("semantic preferences and memory writes use the native-host boundary", asyn
     return {};
   };
   runtime.memoryHostname = async () => "example.com";
-  try {
+  await withRuntime(runtime, async () => {
     const session = runtime.getSession("host-boundary");
     session.profileId = "profile-1";
     assert.deepEqual(await runtime.searchPreferences(session), { maxResults: 9, detail: "compact", mode: "lexical" });
@@ -290,9 +290,7 @@ test("semantic preferences and memory writes use the native-host boundary", asyn
     await runtime.requestHost("memory.search", { query: "go" }, session);
     await runtime.requestHost("memory.usageEvent", { eventType: "replay_started" }, session);
     assert.deepEqual(methods, ["semantic.status", "memory.recordStep", "memory.finalizeChain", "memory.search", "memory.usageEvent"]);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("memory replay is hostname-scoped and uses normal settling", async () => {
@@ -310,14 +308,12 @@ test("memory replay is hostname-scoped and uses normal settling", async () => {
     if (method === "memory.usageEvent") events.push(params.eventType);
     return {};
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.tryMemoryReplay({ memoryIntent: "open", steps: [{ action: "click", target: { query: "Open menu" } }] }, runtime.getSession("replay-settle"), 42);
     assert.equal(result.used, true);
     assert.equal(settled, 1);
     assert.deepEqual(events, ["replay_started", "replay_succeeded"]);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("memory replay rejects cross-host and newly risky bound targets", async () => {
@@ -331,7 +327,7 @@ test("memory replay rejects cross-host and newly risky bound targets", async () 
     if (method === "memory.usageEvent") events.push(params.reason);
     return {};
   };
-  try {
+  await withRuntime(runtime, async () => {
     const crossHost = await runtime.tryMemoryReplay({ memoryIntent: "open", steps: [{ action: "click", target: { query: "Open" } }] }, runtime.getSession("cross-host"), 42);
     assert.equal(crossHost.fallback, true);
     assert.equal(events.at(-1), "hostname_mismatch");
@@ -341,9 +337,7 @@ test("memory replay rejects cross-host and newly risky bound targets", async () 
     assert.equal(risky.fallback, true);
     assert.equal(events.at(-1), "approval_required");
     assert.deepEqual(runtime.executed, []);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("memory replay stops after a completed mutation instead of falling through", async () => {
@@ -362,7 +356,7 @@ test("memory replay stops after a completed mutation instead of falling through"
     if (step.action === "find") throw new Error("target missing");
     return {};
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.tryMemoryReplay({ memoryIntent: "open then find", steps: [
       { action: "click", target: { query: "Open" } },
       { action: "find", target: { query: "Missing" } },
@@ -370,9 +364,7 @@ test("memory replay stops after a completed mutation instead of falling through"
     assert.equal(result.used, true);
     assert.equal(result.failed, true);
     assert.deepEqual(runtime.executed, ["click", "find"]);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 function networkInspectionRuntime(prefix, events, extraArgs = {}) {
@@ -397,29 +389,25 @@ function networkInspectionRuntime(prefix, events, extraArgs = {}) {
 
 test("network body inspection is approval-gated without changing the default tool surface", async () => {
   const runtime = networkInspectionRuntime("agent-browser-network-approval-test-", []);
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.run({
       sessionId: "network-approval",
       steps: [{ action: "capability", capability: "network.inspect", input: { tabId: 42, includeBody: "response" } }],
     });
     assert.equal(result.status, "approval_required");
     assert.match(result.reasons.join(" "), /network body inspection/);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("chain validation happens before profile or tab side effects", async () => {
   const runtime = fakeRuntime();
   let selected = false;
   runtime.selectProfile = async () => { selected = true; };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.run({ sessionId: "preflight", steps: [{ action: "navigate" }] });
     assert.equal(result.status, "invalid_request");
     assert.equal(selected, false);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("settle without a resolvable target fails fast instead of timing out", async () => {
@@ -427,7 +415,7 @@ test("settle without a resolvable target fails fast instead of timing out", asyn
   delete runtime.settleStep;
   let invoked = false;
   runtime.invoke = async () => { invoked = true; throw new Error("should not reach the browser"); };
-  try {
+  await withRuntime(runtime, async () => {
     await assert.rejects(
       runtime.settleStep({ action: "navigate", settle: { condition: "contains", value: "Example Domain" } }, 42, new Map(), runtime.getSession("settle-target")),
       /settle condition "contains" requires a target selector/,
@@ -437,9 +425,7 @@ test("settle without a resolvable target fails fast instead of timing out", asyn
       /settle condition "exists" requires a target selector or nodeId/,
     );
     assert.equal(invoked, false);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("settle contains with a selector passes when the text matches", async () => {
@@ -449,7 +435,7 @@ test("settle contains with a selector passes when the text matches", async () =>
     assert.equal(name, "browser_locator_text");
     return { text: "Example Domain heading text" };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.settleStep(
       { action: "navigate", settle: { condition: "contains", target: { selector: "h1" }, value: "Example Domain" } },
       42,
@@ -457,9 +443,7 @@ test("settle contains with a selector passes when the text matches", async () =>
       runtime.getSession("settle-match"),
     );
     assert.deepEqual(result, { condition: "contains", settled: true });
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("dom-quiet settles unchanged content despite fresh snapshot handles", async () => {
@@ -471,11 +455,11 @@ test("dom-quiet settles unchanged content despite fresh snapshot handles", async
     firstSnapshotAt ??= Date.now();
     return { url: "https://example.com", title: "Fixture", nodes: [{ node_id: `node-${++snapshots}`, text: "Ready", boundingBox: { x: 1, y: 2, width: 80, height: 20 } }] };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.settleStep({ action: "navigate", settle: { condition: "dom-quiet", timeoutMs: 2000 } }, 42, new Map(), runtime.getSession("quiet-handles"));
     assert.deepEqual(result, { condition: "dom-quiet", settled: true });
     assert.ok(snapshots >= 2 && Date.now() - firstSnapshotAt >= 500, "observe a full quiet interval");
-  } finally { runtime.close(); }
+  });
 });
 
 test("dom-quiet still times out when visible content keeps changing", async () => {
@@ -483,10 +467,10 @@ test("dom-quiet still times out when visible content keeps changing", async () =
   delete runtime.settleStep;
   let calls = 0;
   runtime.invoke = async () => ({ url: "https://example.com", title: "Fixture", nodes: [{ node_id: `node-${++calls}`, text: `Progress ${calls}`, boundingBox: { x: calls, y: 2, width: 80, height: 20 } }] });
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.settleStep({ action: "navigate", settle: { condition: "dom-quiet", timeoutMs: 250 } }, 42, new Map(), runtime.getSession("quiet-changing"));
     assert.deepEqual(result, { condition: "dom-quiet", settled: false, timedOut: true });
-  } finally { runtime.close(); }
+  });
 });
 
 test("large accessibility observations include a useful inline preview", async () => {
@@ -503,7 +487,7 @@ test("large accessibility observations include a useful inline preview", async (
     if (name === "browser_snapshot") return { nodes };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "large-ax", mode: "raw-snapshot" });
     assert.equal(result.ok, true);
     assert.equal(result.truncated, true);
@@ -512,9 +496,7 @@ test("large accessibility observations include a useful inline preview", async (
     assert.match(result.result.nodes[0].name, /Useful page node/);
     assert.ok(result.artifact?.uri);
     assert.ok(JSON.stringify(result).length <= 4096, "inline response should honor the default budget");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("inspect observations constrain legacy tree expansion before budgeting", async () => {
@@ -526,7 +508,7 @@ test("inspect observations constrain legacy tree expansion before budgeting", as
     inspectArgs = args;
     return { target: { name: "Settings" }, children: Array.from({ length: 100 }, (_, index) => ({ text: `child ${index} ${"y".repeat(500)}` })) };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "inspect-limit", mode: "inspect", selector: "#settings" });
     assert.equal(inspectArgs.depth, 1);
     assert.equal(inspectArgs.maxChildren, 12);
@@ -534,9 +516,7 @@ test("inspect observations constrain legacy tree expansion before budgeting", as
     assert.equal(result.ok, true);
     assert.ok(result.result.target);
     assert.ok(JSON.stringify(result).length <= 4096);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("untargeted inspect uses a bounded active-surface root", async () => {
@@ -548,20 +528,18 @@ test("untargeted inspect uses a bounded active-surface root", async () => {
     selector = args.selector;
     return { target: { name: "Page" } };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "inspect-root", mode: "inspect", limit: 9999, maxChars: 999999 });
     assert.equal(result.ok, true);
     assert.equal(selector, undefined, "the page expression chooses the live dialog before falling back to body");
     assert.ok(JSON.stringify(result).length <= 20000);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("postObserve is returned from the same run", async () => {
   const runtime = fakeRuntime();
   runtime.observeValue = async () => ({ results: [{ node_id: "saved", label: "Saved" }] });
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.run({
       sessionId: "post-observe",
       steps: [{ action: "press", key: "Escape" }],
@@ -569,9 +547,7 @@ test("postObserve is returned from the same run", async () => {
     });
     assert.equal(result.status, "completed");
     assert.equal(result.observation.results[0].node_id, "saved");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("clipboardWrite maps the common value field to the legacy text input", async () => {
@@ -580,13 +556,11 @@ test("clipboardWrite maps the common value field to the legacy text input", asyn
   runtime.resolveTarget = async () => ({});
   let call;
   runtime.invoke = async (name, args) => { call = { name, args }; return { written: true }; };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.executeStep({ action: "clipboardWrite", value: "copied safely" }, 42, new Map(), runtime.getSession("clipboard"));
     assert.equal(call.name, "browser_clipboard_write_text");
     assert.equal(call.args.text, "copied safely");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("read-only legacy operations retry once after a transient CDP failure", async () => {
@@ -603,13 +577,11 @@ test("read-only legacy operations retry once after a transient CDP failure", asy
     },
   });
   delete runtime.invoke;
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.invoke("browser_page_search", { value: "query" }, "read-retry");
     assert.deepEqual(result, { results: [] });
     assert.equal(attempts, 2);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("uncertain mutation failures attach compact recovery state without retrying", async () => {
@@ -620,15 +592,13 @@ test("uncertain mutation failures attach compact recovery state without retrying
     throw new Error("CDP timeout after dispatch");
   };
   runtime.observeValue = async () => ({ target: { label: "Save" } });
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.run({ sessionId: "uncertain", steps: [{ action: "click", target: { selector: "#commit-control" } }] });
     assert.equal(result.status, "partial");
     assert.equal(attempts, 1);
     assert.equal(result.results[0].error.uncertain, true);
     assert.equal(result.results[0].observation.target.label, "Save");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("stale target with a selector is re-resolved once", async () => {
@@ -645,14 +615,12 @@ test("stale target with a selector is re-resolved once", async () => {
     if (clicks === 1) throw new Error("Element is detached");
     return { clicked: true };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.executeStep({ action: "click", target: { nodeId: "stale", selector: "#save" } }, 42, new Map(), runtime.getSession("stale"));
     assert.equal(result.clicked, true);
     assert.equal(resolutions, 2);
     assert.equal(clicks, 2);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("opening a named profile returns its tabs immediately", async () => {
@@ -668,13 +636,11 @@ test("opening a named profile returns its tabs immediately", async () => {
     assert.equal(args.scope, "user");
     return { tabs: [{ id: 9, title: "Dashboard" }] };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.session({ sessionId: "named-open", action: "open", profile: "Work", scope: "user" });
     assert.equal(result.ok, true);
     assert.equal(result.result.tabs[0].id, 9);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("hover resolves a target and dispatches the hover operation without clicking", async () => {
@@ -683,14 +649,12 @@ test("hover resolves a target and dispatches the hover operation without clickin
   runtime.resolveTarget = async () => ({ selector: "#menu" });
   let call;
   runtime.invoke = async (name, args) => { call = { name, args }; return { hovered: true }; };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.executeStep({ action: "hover", target: { selector: "#menu" } }, 42, new Map(), runtime.getSession("hover"));
     assert.equal(result.hovered, true);
     assert.equal(call.name, "browser_hover");
     assert.equal(call.args.selector, "#menu");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("hover by coordinates dispatches viewport points", async () => {
@@ -699,14 +663,12 @@ test("hover by coordinates dispatches viewport points", async () => {
   runtime.resolveTarget = async () => ({ x: 10, y: 20 });
   let call;
   runtime.invoke = async (name, args) => { call = { name, args }; return { hovered: true }; };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.executeStep({ action: "hover", target: { x: 10, y: 20 } }, 42, new Map(), runtime.getSession("hover-coords"));
     assert.equal(call.name, "browser_hover");
     assert.equal(call.args.x, 10);
     assert.equal(call.args.y, 20);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("hover by nodeId dispatches the DOM node hover operation", async () => {
@@ -715,13 +677,11 @@ test("hover by nodeId dispatches the DOM node hover operation", async () => {
   runtime.resolveTarget = async () => ({ nodeId: "node-7" });
   let call;
   runtime.invoke = async (name, args) => { call = { name, args }; return { hovered: true }; };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.executeStep({ action: "hover", target: { nodeId: "node-7" } }, 42, new Map(), runtime.getSession("hover-node"));
     assert.equal(call.name, "browser_hover");
     assert.equal(call.args.nodeId, "node-7");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("handleDialog dispatches the dialog operation with prompt text", async () => {
@@ -730,7 +690,7 @@ test("handleDialog dispatches the dialog operation with prompt text", async () =
   runtime.resolveTarget = async () => ({});
   let call;
   runtime.invoke = async (name, args) => { call = { name, args }; return { handled: true }; };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.executeStep(
       { action: "handleDialog", value: "accept", promptText: "confirmed" },
       42,
@@ -741,21 +701,17 @@ test("handleDialog dispatches the dialog operation with prompt text", async () =
     assert.equal(call.name, "browser_handle_dialog");
     assert.equal(call.args.value, "accept");
     assert.equal(call.args.promptText, "confirmed");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("accepting a dialog pauses the chain for approval", async () => {
   const runtime = fakeRuntime();
-  try {
+  await withRuntime(runtime, async () => {
     const first = await runtime.run({ sessionId: "dialog-approval", steps: [{ action: "handleDialog", value: "accept" }] });
     assert.equal(first.status, "approval_required");
     assert.match(first.reasons.join(" "), /dialog accept/);
     assert.deepEqual(runtime.executed, []);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("events observation includes a dialogs bucket", async () => {
@@ -767,13 +723,11 @@ test("events observation includes a dialogs bucket", async () => {
     if (name === "browser_dialog_events") return { events: [{ event: "opened", type: "confirm", message: "Delete item?" }] };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "events-dialogs", mode: "events" });
     assert.equal(result.ok, true);
     assert.equal(result.result.dialogs.events[0].type, "confirm");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("lean network observations redact credentials and query secrets before truncation", async () => {
@@ -789,7 +743,7 @@ test("lean network observations redact credentials and query secrets before trun
     ] };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "events-private", mode: "events" });
     assert.equal(result.ok, true);
     const events = result.result.network.events;
@@ -800,7 +754,7 @@ test("lean network observations redact credentials and query secrets before trun
     assert.equal(events[1].statusCode, 200);
     assert.match(events[1].url, /page=3/);
     assert.ok(events.every(event => event.url.length <= 301));
-  } finally { runtime.close(); }
+  });
 });
 
 test("downloads observation is limited to the controlled tab", async () => {
@@ -813,11 +767,11 @@ test("downloads observation is limited to the controlled tab", async () => {
     assert.equal(args.limit, 12);
     return { events: [] };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "downloads-owned", mode: "downloads", limit: 12 });
     assert.equal(result.ok, true);
     assert.deepEqual(result.result.events, []);
-  } finally { runtime.close(); }
+  });
 });
 
 test("url policy is attached to operation invocation context", async () => {
@@ -837,15 +791,13 @@ test("url policy is attached to operation invocation context", async () => {
   });
   runtime.selectProfile = async (session) => { session.profileId = "policy-profile"; return { profileId: "policy-profile" }; };
   runtime.ensureTab = async (session) => { session.activeTabId = 1; return 1; };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.run({ sessionId: "policy-context", steps: [{ action: "navigate", url: "https://blocked.example/x" }] });
     assert.equal(result.ok, true);
     assert.equal(result.results[0].result.contextHasPolicy, true);
     assert.equal(result.results[0].result.blocked.allowed, false);
     assert.equal(result.results[0].result.blocked.code, "URL_POLICY_BLOCKED");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("screenshot observations forward format and quality to the capture operation", async () => {
@@ -857,15 +809,13 @@ test("screenshot observations forward format and quality to the capture operatio
     captureArgs = args;
     return { mimeType: "image/webp", base64: Buffer.from("fake").toString("base64") };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "shot-format", mode: "screenshot", format: "webp", quality: 80 });
     assert.equal(result.ok, true);
     assert.equal(captureArgs.format, "webp");
     assert.equal(captureArgs.quality, 80);
     assert.equal(result.result.screenshot.mimeType, "image/webp");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("screenshot observations forward fullPage and inline delivery keeps capture geometry", async () => {
@@ -877,7 +827,7 @@ test("screenshot observations forward fullPage and inline delivery keeps capture
     captureArgs = args;
     return { mimeType: "image/png", base64: Buffer.from("fake").toString("base64"), fullPage: true, width: 1280, height: 4200, scale: 1, bytes: 4 };
   };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.observe({ sessionId: "shot-page", mode: "screenshot", fullPage: true });
     assert.equal(captureArgs.fullPage, true);
 
@@ -886,9 +836,7 @@ test("screenshot observations forward fullPage and inline delivery keeps capture
     assert.equal(inline.result.fullPage, true);
     assert.equal(inline.result.width, 1280);
     assert.equal(inline.result.height, 4200);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("session configure applies an environment and reports it on open", async () => {
@@ -900,7 +848,7 @@ test("session configure applies an environment and reports it on open", async ()
     if (name === "browser_list_tabs") return { tabs: [] };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     const environment = { viewport: { width: 390, height: 844, mobile: true }, colorScheme: "dark", network: "slow-4g" };
     const configured = await runtime.session({ sessionId: "env-session", action: "configure", tabId: 7, environment });
     assert.equal(configured.ok, true);
@@ -911,9 +859,7 @@ test("session configure applies an environment and reports it on open", async ()
     const opened = await runtime.session({ sessionId: "env-session", action: "open" });
     assert.equal(opened.ok, true);
     assert.equal(opened.environment.colorScheme, "dark");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("session configure reset clears the tracked environment", async () => {
@@ -924,14 +870,12 @@ test("session configure reset clears the tracked environment", async () => {
     if (name === "browser_configure") { resetCall = args; return { configured: true }; }
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.session({ sessionId: "env-reset", action: "configure", tabId: 7, environment: { reset: true } });
     assert.equal(result.ok, true);
     assert.equal(resetCall.environment.reset, true);
     assert.deepEqual(result.result.environment, {});
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("finalize clears applied environment overrides unless retained", async () => {
@@ -946,13 +890,11 @@ test("finalize clears applied environment overrides unless retained", async () =
     if (name === "browser_finalize") return { profiles: {} };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.finalize({ sessionId: "env-finalize" });
     assert.equal(result.ok, true);
     assert.equal(cleared, true);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("finalize restores every configured tab before handing off kept tabs", async () => {
@@ -971,12 +913,12 @@ test("finalize restores every configured tab before handing off kept tabs", asyn
     }
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.session({ sessionId: "env-many", action: "configure", tabId: 7, environment: { colorScheme: "dark" } });
     await runtime.session({ sessionId: "env-many", action: "configure", tabId: 8, environment: { userAgent: "Example test agent" } });
     const result = await runtime.finalize({ sessionId: "env-many", keep: [{ tabId: 7, status: "deliverable" }] });
     assert.equal(result.ok, true);
-  } finally { runtime.close(); }
+  });
 });
 
 test("failed configuration remains tracked for finalization cleanup", async () => {
@@ -992,14 +934,14 @@ test("failed configuration remains tracked for finalization cleanup", async () =
     if (name === "browser_finalize") return { profiles: {} };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     const configured = await runtime.session({ sessionId: "env-partial", action: "configure", tabId: 7, environment: { colorScheme: "dark" } });
     assert.equal(configured.ok, false);
     assert.equal(runtime.getSession("env-partial").environment, undefined);
     const result = await runtime.finalize({ sessionId: "env-partial" });
     assert.equal(result.ok, true);
     assert.equal(reset, true);
-  } finally { runtime.close(); }
+  });
 });
 
 test("finalize reports failed cleanup and leaves the session available for retry", async () => {
@@ -1015,7 +957,7 @@ test("finalize reports failed cleanup and leaves the session available for retry
     if (name === "browser_finalize") { finalized = true; assert.equal(args.blockedTabs.length, failReset ? 1 : 0); return { profiles: {} }; }
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.session({ sessionId: "env-retry", action: "configure", tabId: 7, environment: { colorScheme: "dark" } });
     const failed = await runtime.finalize({ sessionId: "env-retry", keep: [7] });
     assert.equal(failed.ok, false);
@@ -1025,7 +967,7 @@ test("finalize reports failed cleanup and leaves the session available for retry
     const result = await runtime.finalize({ sessionId: "env-retry", keep: [7] });
     assert.equal(result.ok, true);
     assert.equal(finalized, true);
-  } finally { runtime.close(); }
+  });
 });
 
 test("explicit environment retention skips resetting all configured tabs", async () => {
@@ -1036,13 +978,13 @@ test("explicit environment retention skips resetting all configured tabs", async
     if (name === "browser_finalize") return { profiles: {} };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.session({ sessionId: "env-retain", action: "configure", tabId: 7, environment: { colorScheme: "dark" } });
     await runtime.session({ sessionId: "env-retain", action: "configure", tabId: 8, environment: { colorScheme: "light" } });
     const result = await runtime.finalize({ sessionId: "env-retain", keep: [7, 8], keepEnvironment: true });
     assert.equal(result.ok, true);
     assert.equal(reset, false);
-  } finally { runtime.close(); }
+  });
 });
 
 test("cleanup skips closed or no-longer-owned tabs without reclaiming them", async () => {
@@ -1054,13 +996,13 @@ test("cleanup skips closed or no-longer-owned tabs without reclaiming them", asy
     if (name === "browser_finalize") return { profiles: {} };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.session({ sessionId: "env-closed", action: "configure", tabId: 7, environment: { colorScheme: "dark" } });
     await runtime.session({ sessionId: "env-closed", action: "configure", tabId: 8, environment: { colorScheme: "dark" } });
     const result = await runtime.finalize({ sessionId: "env-closed" });
     assert.equal(result.ok, true);
     assert.deepEqual(resets, [8]);
-  } finally { runtime.close(); }
+  });
 });
 
 test("cleanup resolves identical tab ids in their own profiles and restores selection", async () => {
@@ -1082,13 +1024,13 @@ test("cleanup resolves identical tab ids in their own profiles and restores sele
     }
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.session({ sessionId: "env-profiles", profile: "profile-one", action: "configure", tabId: 7, environment: { colorScheme: "dark" } });
     await runtime.session({ sessionId: "env-profiles", profile: "profile-two", action: "configure", tabId: 7, environment: { colorScheme: "light" } });
     const result = await runtime.finalize({ sessionId: "env-profiles" });
     assert.equal(result.ok, true);
     assert.deepEqual(resets, ["profile-one", "profile-two"]);
-  } finally { runtime.close(); }
+  });
 });
 
 test("resetting one tab preserves other tabs' cleanup bookkeeping", async () => {
@@ -1100,14 +1042,14 @@ test("resetting one tab preserves other tabs' cleanup bookkeeping", async () => 
     if (name === "browser_finalize") return { profiles: {} };
     throw new Error(`Unexpected operation: ${name}`);
   };
-  try {
+  await withRuntime(runtime, async () => {
     await runtime.session({ sessionId: "env-one-reset", action: "configure", tabId: 7, environment: { colorScheme: "dark" } });
     await runtime.session({ sessionId: "env-one-reset", action: "configure", tabId: 8, environment: { colorScheme: "light" } });
     await runtime.session({ sessionId: "env-one-reset", action: "configure", tabId: 7, environment: { reset: true } });
     const result = await runtime.finalize({ sessionId: "env-one-reset" });
     assert.equal(result.ok, true);
     assert.deepEqual(resets, [7, 8]);
-  } finally { runtime.close(); }
+  });
 });
 
 test("inspect observation with a request id drills into the network record", async () => {
@@ -1119,15 +1061,13 @@ test("inspect observation with a request id drills into the network record", asy
     inspectArgs = args;
     return { events: [{ requestId: "99.1", url: "https://example.test/api", method: "POST", status: 200 }] };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "net-inspect", mode: "inspect", target: { requestId: "99.1" } });
     assert.equal(result.ok, true);
     assert.equal(inspectArgs.requestId, "99.1");
     assert.equal(inspectArgs.includeBody, "none");
     assert.equal(result.result.events[0].requestId, "99.1");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("artifact body delivery spills network bodies into the artifact store", async () => {
@@ -1136,7 +1076,7 @@ test("artifact body delivery spills network bodies into the artifact store", asy
   });
   runtime.selectProfile = async (session) => { session.profileId = "body-profile"; return { profileId: "body-profile" }; };
   runtime.ensureTab = async (session) => { session.activeTabId = 42; return 42; };
-  try {
+  await withRuntime(runtime, async () => {
     const first = await runtime.run({
       sessionId: "body-artifact",
       steps: [{ action: "capability", capability: "network.inspect", input: { tabId: 42, includeBody: "response", bodyDelivery: "artifact" } }],
@@ -1148,9 +1088,7 @@ test("artifact body delivery spills network bodies into the artifact store", asy
     assert.equal(event.responseBody.artifact.startsWith("browser://sessions/"), true);
     assert.equal("responseBodyRaw" in event, false);
     assert.equal(result.results[0].result.bodyDelivery, "artifact");
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("diagnostic record stores the trace artifact and returns insights", async () => {
@@ -1160,15 +1098,13 @@ test("diagnostic record stores the trace artifact and returns insights", async (
     if (name !== "browser_trace_record") throw new Error(`Unexpected operation: ${name}`);
     return { recorded: true, trace: '[{"name":"navigationStart","ph":"R","ts":1000000}]', traceEventCount: 1, summary: { LCP: 1200 }, insights: [] };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "diag", mode: "diagnostic", diagnostic: { type: "performance", action: "record", reload: true } });
     assert.equal(result.ok, true);
     assert.equal(result.result.summary.LCP, 1200);
     assert.match(result.result.traceArtifact, /^browser:\/\/sessions\//);
     assert.equal("trace" in result.result, false);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 test("diagnostic inspect analyzes a stored trace artifact", async () => {
@@ -1183,14 +1119,12 @@ const runtime = new AgentBrowserRuntime({ artifactStore: store });
     analyzeArgs = args;
     return { insights: [{ id: "lcp" }] };
   };
-  try {
+  await withRuntime(runtime, async () => {
     const result = await runtime.observe({ sessionId: "diag-inspect", mode: "diagnostic", diagnostic: { type: "performance", action: "inspect", artifact: artifact.uri, insight: "lcp" } });
     assert.equal(result.ok, true);
     assert.equal(analyzeArgs.insight, "lcp");
     assert.match(analyzeArgs.trace, /navigationStart/);
-  } finally {
-    runtime.close();
-  }
+  });
 });
 
 // ---- Action memory replay -------------------------------------------------
@@ -1421,12 +1355,12 @@ test("redirect policy blocks subsequent reads and allows explicit recovery navig
     browser_navigate: { args, execute: async input => { url = input.url.endsWith("/redirect") ? "https://blocked.test/private" : input.url; return {}; } },
     browser_dom_snapshot: { args, execute: async () => { reads++; return {}; } },
   } }) });
-  try {
+  await withRuntime(runtime, async () => {
     await assert.rejects(runtime.invoke("browser_navigate", { tabId: 1, url: "https://allowed.test/redirect" }, "session"), { code: "URL_POLICY_BLOCKED" });
     await assert.rejects(runtime.invoke("browser_dom_snapshot", { tabId: 1 }, "session"), { code: "URL_POLICY_BLOCKED" }); assert.equal(reads, 0);
     await runtime.invoke("browser_navigate", { tabId: 1, url: "https://allowed.test" }, "session");
     await runtime.invoke("browser_dom_snapshot", { tabId: 1 }, "session"); assert.equal(reads, 1);
-  } finally { runtime.close(); }
+  });
 });
 test("unrestricted sessions do not add per-operation tab queries", async () => {
   let lookups = 0;

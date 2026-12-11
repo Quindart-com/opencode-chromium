@@ -3,7 +3,7 @@ import { markBrowserClientUsed,startBrowserClientPresence } from "../../browser/
 import { announceBrowserClient,resetBrowserClientConnections } from "../../browser/client.ts";
 import { startHarnessControl } from "../../control/harness-control.ts";
 import { createLogger } from "../../core/logging.ts";
-import { createCoreRegistry,createMemoryRegistry } from "../../core/registry.ts";
+import { createToolRegistry } from "../../core/registry.ts";
 import type { RuntimeOptions } from "../../core/runtime-types.ts";
 import type { AgentBrowserRuntime } from "../../core/runtime.ts";
 import { createAgentBrowserRuntime } from "../../core/runtime.ts";
@@ -91,7 +91,7 @@ function legacyTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
 
 function createLegacyOpenCodeHooks(options: OpenCodeOptions = {}) {
   const runtime = options.runtime ?? createAgentBrowserRuntime(options);
-  const registry = { ...createCoreRegistry(runtime), ...(options.memory ?? memoryEnabledForServer() ? createMemoryRegistry(runtime) : {}) };
+  const registry = createToolRegistry(runtime, () => options.memory ?? memoryEnabledForServer());
   const tools = Object.fromEntries(Object.entries(registry).map(([name, definition]) => [name, legacyTool(name, definition, runtime)]));
   let disposed = false;
   return {
@@ -130,7 +130,7 @@ async function registerWithContext(ctx: OpenCodeContext, tools: Record<string, N
 
 export async function createOpenCodeSetup(ctx: OpenCodeContext = {}, options: OpenCodeOptions = {}) {
   const runtime = options.runtime ?? ctx.runtime ?? createAgentBrowserRuntime(options);
-  const registry = { ...createCoreRegistry(runtime), ...(options.memory ?? memoryEnabledForServer() ? createMemoryRegistry(runtime) : {}) };
+  const registry = createToolRegistry(runtime, () => options.memory ?? memoryEnabledForServer());
   const tools = Object.fromEntries(Object.entries(registry).map(([name, definition]) => [name, nativeTool(name, definition, runtime)]));
   const logger = options.logger ?? ctx.logger ?? createLogger({ name: PLUGIN_NAME, sink: process.stderr });
   const registration = await registerWithContext(ctx, tools);

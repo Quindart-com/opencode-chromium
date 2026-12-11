@@ -129,13 +129,13 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
     if (message.type === "SET_SEMANTIC_SETTINGS") {
         return reply(rpc.request("semantic.setSettings", {
             enabled: message.enabled === true,
-            modelId: typeof message.modelId === "string" ? message.modelId : undefined,
+            modelId: message.modelId,
             deepModelId: typeof message.deepModelId === "string" ? message.deepModelId : undefined,
             preload: message.preload === true,
-            embeddingDims: Number.isInteger(message.embeddingDims) ? message.embeddingDims : undefined,
-            strategyPreference: typeof message.strategyPreference === "string" ? message.strategyPreference : undefined,
-            agentResultCount: Number.isInteger(message.agentResultCount) ? message.agentResultCount : undefined,
-            agentResultDetail: typeof message.agentResultDetail === "string" ? message.agentResultDetail : undefined,
+            embeddingDims: message.embeddingDims,
+            strategyPreference: message.strategyPreference,
+            agentResultCount: message.agentResultCount,
+            agentResultDetail: message.agentResultDetail,
         }), semanticResponse);
     }
     if (message.type === "PREPARE_SEMANTIC_MODEL" || message.type === "DELETE_SEMANTIC_MODEL") {

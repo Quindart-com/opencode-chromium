@@ -1,11 +1,9 @@
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { readJsonIfPresent } from "../../src/shared/node-files.ts";
 import { record } from "../../src/shared/values.ts";
+import { modelDataDir,writeModelSettings } from "./model-cache.ts";
 import { DEEP_MODEL_ID,DEFAULT_MODEL_ID,semanticModels } from "./semantic-models.ts";
 import { type SemanticModel,type SemanticSettings,type SettingsInput } from "./semantic-types.ts";
-export { SEMANTIC_MODELS } from "./semantic-models.ts";
 
 export const SETTINGS_VERSION = 5;
 export const AGENT_RESULT_COUNTS = [3, 5, 8, 12, 20];
@@ -23,8 +21,6 @@ const LEGACY_MODEL_IDS = new Set([
   "Xenova/bge-small-en-v1.5",
   "Xenova/all-MiniLM-L6-v2",
 ]);
-let settingsCache: SemanticSettings | null = null;
-let settingsCachePath: string | null = null;
 
 interface SemanticSettingsHooks {
   preload(modelId: string): Promise<unknown>;
@@ -33,30 +29,16 @@ interface SemanticSettingsHooks {
 let settingsHooks: SemanticSettingsHooks | null = null;
 export function configureSemanticSettingsHooks(hooks: SemanticSettingsHooks) { settingsHooks = hooks; }
 
-export function appDataDir() {
-  const configured = process.env.AGENT_BROWSER_SEMANTIC_DIR ?? process.env[MODEL_CACHE_ENV];
-  if (configured) return path.resolve(configured);
-  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
-    return path.join(process.env.LOCALAPPDATA, "OpenCodeBrowser", "semantic");
-  }
-  if (process.env.XDG_CACHE_HOME) return path.join(process.env.XDG_CACHE_HOME, "opencode-browser", "semantic");
-  return path.join(os.homedir(), ".cache", "opencode-browser", "semantic");
-}
-
 export function semanticDataDir() {
-  return appDataDir();
+  return modelDataDir("semantic", process.env.AGENT_BROWSER_SEMANTIC_DIR ?? process.env[MODEL_CACHE_ENV]);
 }
 
 export function modelCacheDir() {
   return path.join(semanticDataDir(), "models");
 }
 
-export function settingsPath() {
+function settingsPath() {
   return path.join(semanticDataDir(), "settings.json");
-}
-
-export function ensureSemanticDirs() {
-  fs.mkdirSync(modelCacheDir(), { recursive: true });
 }
 
 export function modelById(modelId: string) {
@@ -129,21 +111,9 @@ export function normalizeSettings(input: unknown = {}): SemanticSettings {
   };
 }
 
-export function writeJsonAtomic(filePath: fs.PathLike, value: SemanticSettings) {
-  ensureSemanticDirs();
-  const temp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2), "utf8");
-  fs.renameSync(temp, filePath);
-}
-
 export function getSemanticSettings(): SemanticSettings {
-  const filePath = settingsPath();
-  { // Settings are shared across native-host processes. Read the atomic file on each request.
-    settingsCache = normalizeSettings(readJsonIfPresent(filePath) ?? {});
-    settingsCachePath = filePath;
-  }
-  if (!settingsCache) throw new Error("Semantic settings could not be loaded");
-  return settingsCache;
+  // Settings are shared across native-host processes. Read the atomic file on each request.
+  return normalizeSettings(readJsonIfPresent(settingsPath()) ?? {});
 }
 
 export function setSemanticSettings(input: SettingsInput = {}) {
@@ -160,9 +130,7 @@ export function setSemanticSettings(input: SettingsInput = {}) {
     }
   }
   const next = normalizeSettings(merge);
-  settingsCache = next;
-  settingsCachePath = settingsPath();
-  writeJsonAtomic(settingsCachePath, next);
+  writeModelSettings(settingsPath(), modelCacheDir(), next);
   if (next.enabled && input.preload === true) {
     const modelId = typeof input.deepModelId === "string" ? next.deepModelId : next.modelId;
     void settingsHooks?.preload(modelId);

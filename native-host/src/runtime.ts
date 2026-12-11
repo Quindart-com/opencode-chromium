@@ -4,7 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import process from "node:process";
 import { z } from "zod";
-import { createParticipant,participantActive,participantBusy,participants } from "../../src/control/leases.ts";
+import { createParticipant,participantActive,participantBusy,participants,processAlive } from "../../src/control/leases.ts";
 import { publishProfileRegistration,removeOwnedProfileRegistration,runtimeDirectory } from "../../src/control/state.ts";
 import { errorMessage } from "../../src/core/errors.ts";
 import { instanceIpcPath,isUnixSocketPath } from "../../src/shared/node-files.ts";
@@ -273,10 +273,7 @@ patternTimer.unref();
 async function handleMemoryHostMethod(method: string, input: unknown, fromExtension: boolean) {
   const params = memoryCommandSchema.parse(input);
   if (method === "memory.profiles") {
-    const connected = readProfileRegistrations().filter((profile) => {
-      if (!profile.hostPid) return false;
-      try { process.kill(profile.hostPid, 0); return true; } catch (error) { return record(error).code !== "ESRCH"; }
-    });
+    const connected = readProfileRegistrations().filter(({ hostPid }) => hostPid && processAlive(hostPid));
     for (const profile of connected) memoryStore?.profiles.register(profile);
     const profiles = memoryStore?.profiles.list() ?? connected.map(({ profileId, profileLabel, browserName }) => ({ profileId, profileLabel, browserName }));
     return { currentProfileId: activeProfileId, profiles: profiles.map((profile: { profileId: string; }) => ({ ...profile, connected: connected.some((item) => item.profileId === profile.profileId) })) };

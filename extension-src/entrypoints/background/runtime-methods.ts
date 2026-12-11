@@ -64,6 +64,11 @@ function registerControlled(method: string, handler: (params: CommandParams, tab
         return handler(params, tabId, sessionId);
     });
 }
+function sessionForTurn(params: CommandParams, id = requiredSessionId(params)) {
+    const session = sessionState(id);
+    updateTurn(session, params);
+    return session;
+}
 registerControlled("attach", (params, tabId, sessionId) => attachTab(tabId, sessionId, params.deadlineAt));
 registerControlled("detach", (_params, tabId) => detachTab(tabId));
 rpc.register("executeCdp", executeCdp);
@@ -140,9 +145,7 @@ registerControlled("trace.clear", (_params, tabId) => {
 });
 function createTab(params: CommandParams) {
   return withSessionGrouping(requiredSessionId(params), async () => {
-    const id = requiredSessionId(params);
-    const session = sessionState(id);
-    updateTurn(session, params);
+    const session = sessionForTurn(params);
     const windowId = await focusedNormalWindowId();
     let tab;
     if (windowId !== null && Number.isInteger(windowId)) {
@@ -210,8 +213,7 @@ rpc.register("claimUserTab", params => tabClaims.claim(params));
 rpc.register("declineTabClaim", params => tabClaims.decline(params));
 rpc.register("getTabs", async (params) => {
     const id = requiredSessionId(params);
-    const session = sessionState(id);
-    updateTurn(session, params);
+    const session = sessionForTurn(params, id);
     const tabs = [];
     const busyTabIds: number[] = [];
     for (const tabId of [...session.tabIds]) {
@@ -241,8 +243,7 @@ rpc.register("getTabs", async (params) => {
 });
 rpc.register("getSelectedTab", async (params) => {
     const id = requiredSessionId(params);
-    const session = sessionState(id);
-    updateTurn(session, params);
+    const session = sessionForTurn(params, id);
     const tabId = session.activeTabId;
     if (tabId === null || !Number.isInteger(tabId) || !session.tabIds.has(tabId))
         return null;
@@ -319,8 +320,7 @@ rpc.register("reloadTab", async (params) => {
 });
 rpc.register("finalizeTabs", params => withSessionGrouping(requiredSessionId(params), async () => {
     const id = requiredSessionId(params);
-    const session = sessionState(id);
-    updateTurn(session, params);
+    const session = sessionForTurn(params, id);
     const profileId = IS_FIREFOX ? null : (await profileMetadata()).profileId;
     const keep = new Map((params.keep ?? []).map((item) => {
         const normalized = normalizeKeepItem(item);
@@ -399,8 +399,7 @@ rpc.register("turnEnded", async (params) => {
     return { tabs, ...(tabs.some(tab => tab.reasons.length) ? { partial: true } : {}) };
 });
 rpc.register("nameSession", params => withSessionGrouping(requiredSessionId(params), async () => {
-    const session = sessionState(requiredSessionId(params));
-    updateTurn(session, params);
+    const session = sessionForTurn(params);
     if (typeof params.name !== "string" || !params.name.trim() || params.name.length > 120)
         throw new Error("Session name must contain 1 to 120 characters.");
     session.name = params.name.trim();

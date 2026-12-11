@@ -34,21 +34,31 @@ export function errorProperties(error: unknown): Record<string, unknown> {
   return error !== null && typeof error === "object" ? error as Record<string, unknown> : {};
 }
 
-export function normalizeError(error: unknown, fallbackCode = "BROWSER_OPERATION_FAILED") {
+export function classifyError(error: unknown, fields: Record<string, unknown>, disconnectedPattern: RegExp, fallbackCode = "BROWSER_OPERATION_FAILED") {
   const message = errorMessage(error);
-  const properties = errorProperties(error);
   const timeout = /timed?\s*out|timeout/i.test(message);
-  const disconnected = /disconnect|closed target|session.+closed|websocket/i.test(message);
+  const disconnected = disconnectedPattern.test(message);
   const validation = error instanceof z.ZodError || /requires |invalid |unsupported |must |missing/i.test(message);
+  const code = String(fields.code ?? (timeout ? "TIMEOUT" : validation ? "INVALID_REQUEST" : fallbackCode));
+  return { code, message, interrupted: timeout || disconnected };
+}
+
+export function errorFlags(fields: Record<string, unknown>, interrupted: boolean) {
+  return { retryable: Boolean(fields.retryable ?? interrupted), uncertain: Boolean(fields.uncertain ?? interrupted) };
+}
+
+export function errorRecoveryFields(fields: Record<string, unknown>) {
   return {
-    code: String(properties.code ?? (timeout ? "TIMEOUT" : validation ? "INVALID_REQUEST" : fallbackCode)),
-    message,
-    retryable: Boolean(properties.retryable ?? (timeout || disconnected)),
-    uncertain: Boolean(properties.uncertain ?? (timeout || disconnected)),
-    ...(typeof properties.executionState === "string" ? { executionState: properties.executionState } : {}),
-    ...(properties.details ? { details: properties.details } : {}),
-    ...(properties.recovery ? { recovery: properties.recovery } : {}),
+    ...(typeof fields.executionState === "string" ? { executionState: fields.executionState } : {}),
+    ...(fields.details ? { details: fields.details } : {}),
+    ...(fields.recovery ? { recovery: fields.recovery } : {}),
   };
+}
+
+export function normalizeError(error: unknown, fallbackCode = "BROWSER_OPERATION_FAILED") {
+  const fields = errorProperties(error);
+  const { code, message, interrupted } = classifyError(error, fields, /disconnect|closed target|session.+closed|websocket/i, fallbackCode);
+  return { code, message, ...errorFlags(fields, interrupted), ...errorRecoveryFields(fields) };
 }
 
 export function errorResult<T extends object>(sessionId: string | null, error: unknown, extra: T = {} as T) {

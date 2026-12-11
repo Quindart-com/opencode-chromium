@@ -1,10 +1,9 @@
-import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createAgentWorld } from "../src/browser/agent-world.ts";
 import { createAgentBrowserRuntime } from "../src/core/index.ts";
 import { pageSearchUnitsExpression } from "../src/browser/operations/index.ts";
+import { controls, percentile, serveProjectFlow, tasks, writeFlowReport } from "./fixtures/project-flow.js";
 
 // Independent synthetic fixture. Browser extraction and actions use the real
 // bridge; the supplied local ranker is called directly, so no provider request
@@ -16,18 +15,8 @@ const output = flag("--out");
 const rounds = Number(flag("--rounds") ?? 1);
 if (!output || !Number.isInteger(rounds) || rounds < 1 || rounds > 10) throw new Error("Use --out PATH and --rounds 1..10");
 const { rankPageUnits } = await import(pathToFileURL(path.resolve(rankerPath)).href);
-const controls = ["Archive project", "Restore project", "Download report", "Print report", "Mute alerts", "Enable alerts", "Add collaborator", "Remove collaborator", "Change region", "Reset display"];
-const tasks = [
-  { id: "exact-archive", query: "Archive project", expected: "Archive project" },
-  { id: "exact-download", query: "Download report", expected: "Download report" },
-  { id: "exact-add", query: "Add collaborator", expected: "Add collaborator" },
-  { id: "ambiguous-report", query: "Print report", expected: "Print report" },
-  { id: "paraphrase-alert", query: "stop notifications", expected: "Mute alerts" },
-  { id: "paraphrase-restore", query: "bring back the archived project", expected: "Restore project" },
-];
 const page = `<!doctype html><html><head><title>Fixture</title></head><body><h1>Project controls</h1>${controls.map((label, i) => `<button id="c${i}" onclick="document.documentElement.dataset.last='${i}'">${label}</button>`).join("")}<p>Manage project settings and reports.</p></body></html>`;
-const server = http.createServer((_request, response) => { response.setHeader("Content-Type", "text/html"); response.end(page); });
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const server = await serveProjectFlow(page);
 const runtime = createAgentBrowserRuntime();
 const sessionId = `heldout-${Date.now()}`;
 const samples = [];
@@ -78,16 +67,13 @@ try {
         toolCalls: toolCalls - beforeCalls, responseBytes: responseBytes - beforeBytes });
     }
   }
-  const percentile = (values, p) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1];
   const result = { scope: "Synthetic held-out browser extraction, local lexical ranking and DOM action; no agent planning or cloud calls", rounds,
     accuracy: { correct: samples.filter(sample => sample.correct).length, total: samples.length,
       rankingMisses: samples.filter(sample => sample.rankingMiss).length, dispatchErrors: samples.filter(sample => sample.dispatchError).length },
     wall: { p50Ms: percentile(samples.map(s => s.wallMs), 0.5), p95Ms: percentile(samples.map(s => s.wallMs), 0.95) },
     ranking: { p50Ms: percentile(samples.map(s => s.rankMs), 0.5), p95Ms: percentile(samples.map(s => s.rankMs), 0.95) },
     toolCalls, responseBytes, cpuMicros: process.cpuUsage(cpu), peakRss: process.resourceUsage().maxRSS, samples };
-  fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
-  fs.writeFileSync(output, JSON.stringify(result, null, 2) + "\n");
-  console.log(JSON.stringify(result, null, 2));
+  writeFlowReport(output, result);
 } finally {
   if (tabId !== undefined) await runtime.finalize({ sessionId }).catch(() => {});
   runtime.close?.();
