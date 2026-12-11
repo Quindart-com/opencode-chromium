@@ -22,6 +22,8 @@ function fakeRuntime({ artifactData } = {}) {
     run: async () => ({ ok: true, status: "completed", sessionId: "s" }),
     session: async () => ({ ok: true, status: "ready", sessionId: "s" }),
     finalize: async () => ({ ok: true, status: "completed", sessionId: "s" }),
+    // Registered runtimes are shared process-wide by the activity tracker.
+    approvals: new Map(),
     close() {},
   };
 }
