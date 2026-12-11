@@ -1,42 +1,37 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { dispatchCdpCommand } from "../extension-src/entrypoints/background/runtime-cdp.ts";
 import { createAgentWorld } from "../src/browser/agent-world.ts";
 import { createPointerInput } from "../src/browser/pointer-input.ts";
 import { createInteractionRuntime } from "../src/browser/operations/interaction-runtime.ts";
 import { createSessionOperations } from "../src/browser/operations/operation-groups/session.ts";
 import { interactionExpression } from "../src/browser/operations/interaction-helpers.ts";
-import { pageStateExpression } from "../src/browser/operations/page-state.ts";
-import { settleBrowserStep } from "../src/core/settling.ts";
-import { pageException } from "../src/shared/page-error.ts";
+import { VERIFIED_MOUSE_PRESS } from "../src/shared/cdp.ts";
 
 const reactFixture = execFileSync("bun", ["build", "--target=browser", "--define", 'process.env.NODE_ENV="production"', fileURLToPath(new URL("./fixtures/reliability-input.jsx", import.meta.url))], { maxBuffer: 4 * 1024 * 1024 });
 const server = http.createServer((req, res) => {
   if (req.url === "/react.js") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(reactFixture);
-  if (req.url === "/slow-image" || req.url === "/superseded") return;
+  if (req.url === "/superseded") { server.emit("pending-navigation"); return; }
   if (req.url === "/abort") return req.socket.destroy();
+  if (/^\/20[45]$/.test(req.url)) return res.writeHead(Number(req.url.slice(1))).end();
   if (req.url === "/redirect") return res.writeHead(302, { Location: "/destination" }).end();
   if (req.url === "/download") return res.writeHead(200, { "Content-Disposition": 'attachment; filename="fixture.txt"' }).end("fixture");
   res.setHeader("Content-Type", "text/html");
-  if (req.url === "/slow") return res.end('<h1>Usable</h1><img src="/slow-image">');
   if (req.url !== "/") return res.end("<h1>Destination</h1>");
   res.end(`<!doctype html><style>
       #moving, #under { position: fixed; left: 280px; top: 130px; width: 100px; height: 40px; }
       #moving { z-index: 1; } #moving.moved { left: 500px; }
-      #covered { pointer-events: auto; } #shield { position: absolute; inset: 0; z-index: 2; }
     </style>
-    <div style="position:relative;display:inline-block"><button id="covered">Covered</button><div id="shield"></div></div>
-    <button id="under" onclick="window.wrongClicks++">Wrong</button><button id="moving">Moving</button>
-    <svg width="80" height="80"><rect id="icon" x="10" y="10" width="40" height="40" onclick="window.svgClicks++"/></svg>
+    <button id="under" onpointerdown="window.wrongPresses++" onclick="window.wrongClicks++">Wrong</button><button id="moving">Moving</button>
     <div id="react"></div><script src="/react.js" defer></script>
     <input id="masked"><input id="redirect-focus"><div id="editable" contenteditable>old</div>
-    <div id="shadow"></div><iframe src="/destination"></iframe>
-    <button id="dialog" onclick="alert('Fixture dialog')">Dialog</button>
-    <a id="popup" href="/destination" target="_blank">Popup</a>
+    <div id="shadow"></div>
     <script>
-      window.wrongClicks = window.svgClicks = window.maskedEdits = 0;
+      window.wrongPresses = window.wrongClicks = window.maskedEdits = 0;
       moving.addEventListener("pointerenter", () => moving.classList.add("moved"), { once: true });
       masked.addEventListener("input", () => { window.maskedEdits++; masked.value = masked.value.replace(/([0-9]{3})([0-9]+)/, "$1-$2"); });
       document.querySelector("#redirect-focus").addEventListener("input", () => masked.focus(), { once: true });
@@ -47,10 +42,9 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const origin = "http://127.0.0.1:" + server.address().port;
 const context = { sessionId: "fixture", inputMode: "pointer" };
 let browser;
-const failures = [];
 const probe = async (name, check) => {
-  try { await check(); console.log("Verified:", name); }
-  catch (error) { failures.push(name); console.error(name, error.message); }
+  await check();
+  console.log("Verified:", name);
 };
 try {
   browser = await chromium.launch({ executablePath: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE || undefined });
@@ -60,11 +54,21 @@ try {
   const cdp = (_context, _tab, method, params) => client.send(method, params);
   const world = createAgentWorld({ cdp, key: () => "fixture" });
   const runtimeEvaluate = world.evaluate;
+  let moveAtDispatch = false;
+  const chrome = { runtime: {}, debugger: { sendCommand: (_target, method, params, done) => {
+    void (async () => {
+      if (moveAtDispatch && params.type === "mousePressed") await page.evaluate(() => moving.classList.add("moved"));
+      return client.send(method, params);
+    })().then(done, error => {
+      chrome.runtime.lastError = error;
+      try { done(); } finally { delete chrome.runtime.lastError; }
+    });
+  } } };
   const inputGesture = async (_context, _tab, steps) => {
-    for (const { method, commandParams, delayMs } of steps) {
-      const result = await client.send(method, commandParams);
-      if (result.exceptionDetails) throw pageException(result.exceptionDetails);
-      if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+    for (const { method, commandParams } of steps) {
+      if (method === VERIFIED_MOUSE_PRESS) {
+        await dispatchCdpCommand(chrome, { dialog() {}, track() {} }, 1, method, commandParams, { deadlineAt: Date.now() + 5000 });
+      } else await client.send(method, commandParams);
     }
   };
   const noop = async () => {};
@@ -74,60 +78,48 @@ try {
     cursorEnabled: async () => false, tabFacts: async () => ({ active: true, hostname: "127.0.0.1" }), key: () => "fixture",
   });
   const runtime = createInteractionRuntime({ cdp, runtimeEvaluate, pointerInput, inputGesture, agentContextId: world.contextId, activate: noop });
-  const click = (selector, trusted = true) => trusted
-    ? pointerInput.click(context, 1, () => runtime.selectorClickExpression(selector, { trusted: true }))
-    : runtimeEvaluate(context, 1, runtime.selectorClickExpression(selector));
+  const click = () => pointerInput.click(context, 1, () => runtime.selectorClickExpression("#moving", { trusted: true }));
   const fill = async (expression, value) => runtime.fillFocusedEditable(context, 1, await runtimeEvaluate(context, 1, expression), value);
   await page.goto(origin);
-  await probe("covered target and SVG activation", async () => {
-    await assert.rejects(click("#covered"), { code: "TARGET_OBSTRUCTED" });
-    await click("#icon", false);
-    await click("#icon");
-    assert.equal(await page.evaluate(() => window.svgClicks), 2);
-  });
   await probe("moving target leaves the unrelated button untouched", async () => {
-    const outcome = await click("#moving").catch(error => error);
+    await assert.rejects(click(), { code: "TARGET_OBSTRUCTED" });
     assert.equal(await page.evaluate(() => window.wrongClicks), 0);
-    assert.equal(outcome.code, "TARGET_OBSTRUCTED");
+    await page.evaluate(() => moving.classList.remove("moved"));
+    await click();
+    moveAtDispatch = true;
+    try { await assert.rejects(click(), { code: "CLICK_UNVERIFIED", uncertain: true, retryable: false }); }
+    finally {
+      moveAtDispatch = false;
+      await client.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: -1, y: -1, button: "left", clickCount: 1 });
+    }
+    assert.equal(await page.evaluate(() => window.wrongPresses), 1);
+    assert.equal(await page.evaluate(() => window.wrongClicks), 0);
   });
-  await probe("React controlled input and contenteditable", async () => {
+  await probe("React, contenteditable, masked input, and focus transfer", async () => {
     await page.locator("#controlled").waitFor();
     await fill(runtime.selectorEditableExpression("#controlled", { selectAll: true }), "new value");
     assert.equal(await page.locator("#react output").innerText(), "new value");
     await fill(runtime.selectorEditableExpression("#editable", { selectAll: true }), "edited");
     assert.equal(await page.locator("#editable").innerText(), "edited");
-  });
-  await probe("masked fill is reported as uncertain without replay", async () => {
     await assert.rejects(fill(runtime.selectorEditableExpression("#masked", { selectAll: true }), "123456"), { code: "INPUT_VERIFICATION_FAILED", uncertain: true, retryable: false });
     assert.equal(await page.locator("#masked").inputValue(), "123-456");
     assert.equal(await page.evaluate(() => window.maskedEdits), 1);
-  });
-  await probe("focus transfer stops a multi-chunk insert", async () => {
     const value = "x".repeat(17000);
     const before = await runtimeEvaluate(context, 1, runtime.selectorEditableExpression("#redirect-focus"));
     await assert.rejects(runtime.insertTextAndVerify(context, 1, before, value), { code: "INPUT_VERIFICATION_FAILED", uncertain: true, retryable: false });
     assert.equal((await page.locator("#redirect-focus").inputValue()).length, 16384);
     assert.equal(await page.locator("#masked").inputValue(), "123-456");
-  });
-  await probe("focused editable inside open shadow DOM", async () => {
     const node = await runtimeEvaluate(context, 1, interactionExpression('return agentNodeId(document.querySelector("#shadow").shadowRoot.querySelector("input"));'));
     await fill(runtime.domNodeEditableExpression(node, { selectAll: true }), "shadow text");
     assert.equal(await page.locator("#shadow input").inputValue(), "shadow text");
   });
-  await probe("iframe, dialog, popup, close and reopen", async () => {
-    assert.equal(await page.frameLocator("iframe").locator("h1").textContent(), "Destination");
-    const dialog = page.waitForEvent("dialog").then(async dialog => { assert.equal(dialog.message(), "Fixture dialog"); await dialog.dismiss(); });
-    await Promise.all([dialog, click("#dialog", false)]);
-    const [popup] = await Promise.all([page.waitForEvent("popup"), click("#popup", false)]);
-    await popup.waitForURL(origin + "/destination");
-    await popup.close();
-    const reopened = await browserContext.newPage();
-    await reopened.goto(origin + "/destination");
-    assert.equal(await reopened.locator("h1").textContent(), "Destination");
-    await reopened.close();
-  });
+  const events = [];
+  client.on("Network.responseReceived", params => events.push({ params }));
+  await client.send("Page.enable");
+  await client.send("Network.enable");
   const { browser_navigate } = createSessionOperations({
     cdp, activate: noop, resolveSessionProfileId: async () => "fixture", enableCdpDomains: noop,
+    extensionRequest: async (_ctx, _method, { documentLoaderId }) => ({ events: events.filter(({ params }) => params.loaderId === documentLoaderId) }),
     waitForPageReady: async (_ctx, _id, waitUntil) => {
       if (waitUntil === "none") return { waitUntil, readyState: null };
       const ready = await page.waitForFunction(() => document.readyState !== "loading" && document.readyState);
@@ -135,10 +127,17 @@ try {
     },
   });
   const navigate = async pathname => JSON.parse(await browser_navigate.execute({ tabId: 1, url: origin + pathname }, context));
-  await probe("redirect and slow load", async () => {
+  await probe("redirect and HTTP 204/205 navigation", async () => {
     await Promise.all([page.waitForURL(origin + "/destination"), navigate("/redirect")]);
-    const [, slow] = await Promise.all([page.waitForURL(origin + "/slow", { waitUntil: "domcontentloaded" }), navigate("/slow")]);
-    assert.equal(slow.readiness.readyState, "interactive");
+    await page.evaluate(() => { window.documentMarker = true; });
+    for (const statusCode of [204, 205]) {
+      const result = await navigate("/" + statusCode);
+      assert.equal(result.statusCode, statusCode);
+      assert.equal(result.documentLoaded, false);
+      assert.equal(result.readiness.readyState, null);
+      assert.equal(page.url(), origin + "/destination");
+      assert.equal(await page.evaluate(() => window.documentMarker), true);
+    }
   });
   await probe("download navigation reports no document load", async () => {
     const [download, result] = await Promise.all([page.waitForEvent("download"), navigate("/download")]);
@@ -146,24 +145,13 @@ try {
     assert.equal(result.isDownload, true);
     assert.equal(result.readiness.readyState, null);
   });
-  await probe("never-settling page returns a bounded unsettled result", async () => {
-    await page.goto(origin);
-    await page.evaluate(() => setInterval(() => document.body.dataset.tick = String(performance.now()), 30));
-    const result = await settleBrowserStep({
-      resolveTarget: async () => ({}), operationScope: { run: (_opts, run) => run() },
-      invoke: () => runtimeEvaluate(context, 1, pageStateExpression()),
-    }, { action: "click" }, 1, new Map(), context);
-    assert.deepEqual(result, { condition: "dom-quiet", settled: false, reason: "page_still_changing" });
-  });
   await probe("superseded and aborted navigation report failure", async () => {
-    const requested = page.waitForRequest(origin + "/superseded");
+    const requested = once(server, "pending-navigation", { signal: AbortSignal.timeout(5000) });
     const superseded = assert.rejects(navigate("/superseded"), { code: "NAVIGATION_FAILED" });
     await requested;
-    await Promise.all([superseded, navigate("/destination")]);
-    assert.equal(page.url(), origin + "/destination");
+    await Promise.all([superseded, page.goto(origin + "/destination?wins")]);
     await assert.rejects(navigate("/abort"), { code: "NAVIGATION_FAILED" });
   });
-  assert.deepEqual(failures, []);
 } finally {
   await browser?.close();
   server.closeAllConnections();

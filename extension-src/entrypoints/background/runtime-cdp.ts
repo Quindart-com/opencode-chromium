@@ -1,8 +1,9 @@
 import type { Browser,WxtBrowser } from "wxt/browser";
-import type { CdpMethod,CdpParams,CdpRequest,CdpResult } from "../../../src/shared/cdp.ts";
+import { VERIFIED_MOUSE_PRESS,type CdpMethod,type CdpParams,type CdpRequest,type CdpResult } from "../../../src/shared/cdp.ts";
 import { beforeDeadline,deadlineError } from "../../../src/shared/deadline.ts";
 import { pageException } from "../../../src/shared/page-error.ts";
 import { record } from "../../../src/shared/values.ts";
+import { readClickPressExpression,verifyClickPointExpression } from "../../../src/browser/operations/interaction-helpers.ts";
 import type { CommandHealth } from "./command-health.ts";
 import type { CommandParams } from "./command-schema.ts";
 import { cursorState } from "./cursor-state.ts";
@@ -12,24 +13,52 @@ import type { BackgroundRuntimeDependencies as Dependencies, TabOwner } from "./
 
 export function dispatchCdpCommand(
   chrome: WxtBrowser, commandHealth: CommandHealth, tabId: number, method: string, commandParams: object,
-  { deadlineAt, onDispatch }: CdpDispatch, sessionId?: string, sendFirefoxCommand?: (timeoutMs: number) => Promise<unknown>,
+  { deadlineAt, onDispatch, verifyCurrent }: CdpDispatch, sessionId?: string, sendFirefoxCommand?: (timeoutMs: number) => Promise<unknown>,
 ) {
   const params = record(commandParams);
-  const timeoutMs = deadlineAt - Date.now();
-  if (timeoutMs <= 0) throw deadlineError({ tabId, method, phase: "authorization", executionState: "not_started" });
-  const task = sendFirefoxCommand ? sendFirefoxCommand(timeoutMs) : new Promise<unknown>((resolve, reject) => {
-    chrome.debugger.sendCommand({ tabId, ...(sessionId ? { sessionId } : {}) }, method, params, result => {
-      const error = chrome.runtime.lastError;
-      if (error)
-        reject(Object.assign(new Error(error.message), /could not find (object|node)|no node with given id|cannot find context|no frame for given id|cannot find frame/i.test(error.message ?? "") ? { code: "STALE_TARGET", uncertain: false, executionState: "not_started" } : {}));
-      else resolve(result ?? {});
+  const send = (method: string, params: Record<string, unknown>, notify?: CdpDispatch["onDispatch"]) => {
+    const timeoutMs = deadlineAt - Date.now();
+    if (timeoutMs <= 0) throw deadlineError({ tabId, method, phase: "authorization", executionState: "not_started" });
+    const task = sendFirefoxCommand ? sendFirefoxCommand(timeoutMs) : new Promise<unknown>((resolve, reject) => {
+      chrome.debugger.sendCommand({ tabId, ...(sessionId ? { sessionId } : {}) }, method, params, result => {
+        const error = chrome.runtime.lastError;
+        if (error)
+          reject(Object.assign(new Error(error.message), /could not find (object|node)|no node with given id|cannot find context|no frame for given id|cannot find frame/i.test(error.message ?? "") ? { code: "STALE_TARGET", uncertain: false, executionState: "not_started" } : {}));
+        else resolve(result ?? {});
+      });
     });
-  });
-  onDispatch?.(params, task);
-  return beforeDeadline(() => task, deadlineAt, { tabId, phase: "command", method, executionState: "unknown", dialogType: commandHealth.dialog(tabId)?.type }).catch(error => {
-    if (record(error).code === "TIMEOUT") commandHealth.track(tabId, task);
-    throw error;
-  });
+    notify?.(params, task);
+    return beforeDeadline(() => task, deadlineAt, { tabId, phase: "command", method, executionState: "unknown", dialogType: commandHealth.dialog(tabId)?.type }).catch(error => {
+      if (record(error).code === "TIMEOUT") commandHealth.track(tabId, task);
+      throw error;
+    });
+  };
+  if (method !== VERIFIED_MOUSE_PRESS) return send(method, params, onDispatch);
+  return (async () => {
+    const { targetNodeId, contextId, ...press } = params;
+    const { x, y, type, button } = press;
+    const buttonIndex = ["left", "middle", "right"].indexOf(String(button));
+    if (sendFirefoxCommand || typeof targetNodeId !== "string" || typeof contextId !== "number" || type !== "mousePressed" ||
+        typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y) || buttonIndex === -1)
+      throw new Error("Invalid verified mouse press");
+    const token = crypto.randomUUID();
+    const evaluate = async (expression: string) => {
+      const result = record(await send("Runtime.evaluate", { expression, contextId, returnByValue: true }));
+      if (result.exceptionDetails) throw pageException(result.exceptionDetails);
+      return record(result.result).value;
+    };
+    // Authorize and publish the cursor first, then inspect the hit in the renderer.
+    await evaluate(verifyClickPointExpression({ x, y, nodeId: targetNodeId }, { token, button: buttonIndex }));
+    verifyCurrent?.();
+    const result = await send("Input.dispatchMouseEvent", press, onDispatch);
+    try {
+      verifyCurrent?.();
+      if (await evaluate(readClickPressExpression(token)) === true) return result;
+    } catch { /* A dispatched press remains uncertain if ownership or the document changed. */ }
+    throw Object.assign(new Error("Could not verify the pointer press reached the intended target. Observe the page before continuing."), {
+      code: "CLICK_UNVERIFIED", executionState: "unknown", uncertain: true, retryable: false,
+    });
+  })();
 }
 
 export function createCdpRuntime(dependencies: Dependencies) {
@@ -45,6 +74,7 @@ async function executeCdp(params: CommandParams) {
     const method = params.method;
     if (typeof method !== "string" || method.length === 0)
         throw new Error("Expected CDP method");
+    if (method === VERIFIED_MOUSE_PRESS) throw new Error("Verified mouse presses require an input gesture");
     const tabId = tabIdFromParams(params);
     const deadlineAt = params.deadlineAt ?? Date.now() + commandTimeoutMs(params);
     // Commands that reach the debugger perform their live ownership check at dispatch.
@@ -119,9 +149,10 @@ async function executeInputGesture(params: CommandParams) {
     const deadlineAt = params.deadlineAt ?? Date.now() + methodTimeoutMs;
     await attachTab(tabId, sessionId, deadlineAt);
     let moveSequence = cursorStateByTabId.get(tabId)?.get(cursorId)?.moveSequence ?? 0;
+    const pressed = new PressedInput();
+    let inputCleanup: { attempted: number; succeeded: boolean } | undefined;
     return withTabLock(tabId, async () => {
         const results = [];
-        const pressed = new PressedInput();
         const runBounded = <T>(run: () => T | Promise<T>, end: number, method: string, phase: string) => {
             let task: Promise<T> | undefined;
             return beforeDeadline(() => {
@@ -143,7 +174,8 @@ async function executeInputGesture(params: CommandParams) {
             stepIndex += 1;
             const isLast = stepIndex === steps.length;
             const commandParams = step.commandParams ?? step.command_params ?? {};
-            const action = gestureAction(step, pointerDown);
+            const inputMethod = step.method === VERIFIED_MOUSE_PRESS ? "Input.dispatchMouseEvent" : step.method;
+            const action = gestureAction(inputMethod === step.method ? step : { ...step, method: inputMethod }, pointerDown);
             if (step.cursor && Number.isFinite(step.cursor.x) && Number.isFinite(step.cursor.y)) {
                 moveSequence += 1;
                 const point = params.frameId && params.frameId !== "main" ? await runStep(() => framePoint({ ...params, ...step.cursor, deadlineAt }), step.method) : step.cursor;
@@ -165,7 +197,7 @@ async function executeInputGesture(params: CommandParams) {
                 else
                     cursorStatesForTab(tabId).set(cursorId, patch);
             }
-            if (step.method === "Input.dispatchMouseEvent")
+            if (inputMethod === "Input.dispatchMouseEvent")
                 pointerDown = commandParams.type !== "mouseReleased" && Number(commandParams.buttons) > 0;
             if (typeof step.method === "string" && step.method.length > 0) {
                 const dispatch = { deadlineAt, ownerId: sessionId };
@@ -173,7 +205,7 @@ async function executeInputGesture(params: CommandParams) {
                 let dispatched = false;
                 const onDispatch = (routed: Record<string, unknown>, task: Promise<unknown>) => {
                     dispatched = true;
-                    if (input) pressed.dispatched(step.method, routed, task);
+                    if (input) pressed.dispatched(inputMethod, routed, task);
                 };
                 try {
                   results.push(await runStep(() => guardedCdp({ method: step.method, tabId, consent: uploadConsent, getTab,
@@ -206,16 +238,24 @@ async function executeInputGesture(params: CommandParams) {
             const releases = pressed.releases();
             if (!releases.length && pressesSettled) throw partialDispatchError(error, results.length);
             // Give every release a chance even if another release fails or hangs.
-            const settled = await Promise.allSettled(releases.map(({ method, command }) =>
+            const settled = await Promise.allSettled(releases.map(({ method, command }) => {
+                if (record(error).code === "CLICK_UNVERIFIED" && method === "Input.dispatchMouseEvent") command = { ...command, x: -1, y: -1 };
                 // Release on the tab even if the original frame has gone away.
-                runBounded(() => sendCdpCommand(tabId, method, command, { deadlineAt: cleanupDeadline, ownerId: sessionId }),
-                    cleanupDeadline, method, "gesture cleanup")));
-            throw partialDispatchError(error, results.length, { inputCleanup: {
+                return runBounded(() => sendCdpCommand(tabId, method, command, { deadlineAt: cleanupDeadline, ownerId: sessionId }),
+                    cleanupDeadline, method, "gesture cleanup");
+            }));
+            inputCleanup = {
                 attempted: releases.length, succeeded: pressesSettled && settled.every(result => result.status === "fulfilled"),
-            } });
+            };
+            throw partialDispatchError(error, results.length, { inputCleanup });
         }
         return { results, cursorId, moveSequence };
-    }, deadlineAt, "inputGesture", GESTURE_CLEANUP_TIMEOUT_MS + 50);
+    }, deadlineAt, "inputGesture", GESTURE_CLEANUP_TIMEOUT_MS + 50).catch((error: unknown) => {
+        const details = record(record(error).details);
+        if (error instanceof Error && record(error).code === "TIMEOUT" && !details.inputCleanup && (inputCleanup || pressed.releases().length))
+            Object.assign(error, { details: { ...details, inputCleanup: inputCleanup ?? "pending" } });
+        throw error;
+    });
 }
   return { executeCdp, executeInputGesture };
 }

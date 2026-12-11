@@ -110,6 +110,21 @@ test("a ref click can replace its target before an explicit document quiet check
   assert.equal(result.results[0].result.clicked, true);
 });
 
+test("a download cannot satisfy an explicit settle with a selector from the current page", async (t) => {
+  const runtime = fixture(t, []);
+  const download = { isDownload: true, documentLoaded: false };
+  runtime.executeStep = async () => download;
+  let checks = 0;
+  runtime.settleStep = async () => { checks++; return { condition: "exists", settled: true }; };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off", steps: [{
+    action: "navigate", url: "https://fixture.test/download", settle: { condition: "exists", target: { selector: "#already-present" } },
+  }] });
+  assert.equal(checks, 0);
+  assert.equal(result.results[0].ok, false);
+  assert.equal(result.results[0].error.code, "SETTLE_NO_DOCUMENT");
+  assert.deepEqual(result.results[0].result, download);
+});
+
 test("a stale mutation without a dispatch acknowledgement requires independent verification", async (t) => {
   const runtime = fixture(t, []);
   let attempts = 0;

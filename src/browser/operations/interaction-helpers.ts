@@ -303,14 +303,36 @@ export function interactionHelpersSource() {
   `;
 }
 
-export function verifyClickPointExpression(point: { x: number; y: number; nodeId: string }) {
+export function verifyClickPointExpression(point: { x: number; y: number; nodeId: string }, watch?: { token: string; button: number }) {
   return interactionExpression(`
     const { x, y, nodeId } = ${JSON.stringify(point)};
     const element = nodeByIdStrict(nodeId);
     assertPointerInteractable(element);
     if (!composedContains(element, pointerHit(x, y)))
       agentFail('TARGET_OBSTRUCTED', 'The target moved or became covered before the pointer press.');
+    ${watch ? `
+      const { token, button } = ${JSON.stringify(watch)};
+      globalThis.__opencodePress?.controller.abort();
+      const controller = new AbortController();
+      const press = globalThis.__opencodePress = { token, controller, observed: false, matched: false };
+      window.addEventListener('pointerdown', event => {
+        if (!event.isTrusted || event.pointerType !== 'mouse' || event.button !== button ||
+            Math.abs(event.clientX - x) >= 1 || Math.abs(event.clientY - y) >= 1) return;
+        press.matched = !press.observed && event.composedPath().includes(element);
+        press.observed = true;
+      }, { capture: true, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
+    ` : ""}
   `);
+}
+
+export function readClickPressExpression(token: string) {
+  return `(() => {
+    const press = globalThis.__opencodePress;
+    if (press?.token !== ${JSON.stringify(token)}) return false;
+    press.controller.abort();
+    delete globalThis.__opencodePress;
+    return press.matched;
+  })()`;
 }
 
 export function interactionExpression(body: string) {

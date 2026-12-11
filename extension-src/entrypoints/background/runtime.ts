@@ -379,12 +379,15 @@ async function sendCdpCommand(tabId: number, method: string, commandParams: obje
     const expectedGroup = assertRecordedTabOwner(ownerId, tabId).session.tabGroups?.get(tabId);
     const changeEpoch = tabPlacementEpoch(tabId);
     const owner = await beforeDeadline(() => verifyControlledTab(ownerId, tabId), deadlineAt, preflight);
-    if (deadlineAt <= Date.now()) throw deadlineError(preflight);
-    const current = assertRecordedTabOwner(ownerId, tabId);
-    if (attachedTabs.get(tabId) !== ownerId || commandHealth.generation(tabId) !== epoch || tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session ||
-        current.session.tabGroups?.get(tabId) !== expectedGroup)
-        throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
-    return dispatchCdpCommand(chrome, commandHealth, tabId, method, commandParams, options, sessionId, IS_FIREFOX ? timeoutMs =>
+    const verifyCurrent = () => {
+        if (deadlineAt <= Date.now()) throw deadlineError(preflight);
+        const current = assertRecordedTabOwner(ownerId, tabId);
+        if (attachedTabs.get(tabId) !== ownerId || commandHealth.generation(tabId) !== epoch || tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session ||
+            current.session.tabGroups?.get(tabId) !== expectedGroup)
+            throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
+    };
+    verifyCurrent();
+    return dispatchCdpCommand(chrome, commandHealth, tabId, method, commandParams, { ...options, verifyCurrent }, sessionId, IS_FIREFOX ? timeoutMs =>
         rpc.request("firefox.command", { tabId, method, commandParams, timeoutMs }, { timeoutMs: timeoutMs + 5000 }).catch(error => {
             if (/bridge required|connection closed|remote connection/i.test(errorMessage(error))) attachedTabs.delete(tabId);
             throw error;

@@ -1,4 +1,5 @@
 import type { Browser } from "wxt/browser";
+import { VERIFIED_MOUSE_PRESS } from "../../../src/shared/cdp.ts";
 import { beforeDeadline, deadlineError } from "../../../src/shared/deadline.ts";
 import { frameGeometryFunction } from "../../../src/shared/frame-geometry.ts";
 import { record } from "../../../src/shared/values.ts";
@@ -8,6 +9,7 @@ export type CdpDispatch = {
   deadlineAt: number;
   ownerId?: string;
   onDispatch?: (params: Record<string, unknown>, task: Promise<unknown>) => void;
+  verifyCurrent?: () => void;
 };
 export type SendCdp = (tabId: number, method: string, params: object, timing?: number | CdpDispatch, sessionId?: string) => Promise<unknown>;
 const AGENT_WORLD = "opencode-agent";
@@ -127,6 +129,7 @@ export class FrameRouting {
     }
     const agentContext = mainFrame && typeof params.contextId === "number" && this.agentWorlds.get(tabId)?.has(params.contextId) === true &&
       params.uniqueContextId === undefined && params.executionContextId === undefined;
+    if (method === VERIFIED_MOUSE_PRESS && !agentContext) fail("STALE_TARGET", "The isolated click target expired. Observe the tab again.");
     if (!agentContext && (params.contextId !== undefined && !qualified || params.uniqueContextId !== undefined || params.executionContextId !== undefined) && (!frameId || frameId === "main")) fail("UNSUPPORTED_FRAME", "Use a discovered frameId to select an owned execution context.");
     const selected = frameId ?? (method === "Page.createIsolatedWorld" && typeof params.frameId === "string" ? params.frameId : qualified ? decodeURIComponent(qualified[1] ?? "") : typeof params.objectId === "string" ? this.objects.get(tabId)?.get(params.objectId) : undefined);
     if (method === "Page.getFrameTree") return this.tree(tabId, deadlineAt);
