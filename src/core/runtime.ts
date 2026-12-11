@@ -26,6 +26,7 @@ function selectResults(results: RunStepResult[], mode: RunInput["returnMode"]) {
 }
 
 const UNKNOWN_POST_ACTION_STATE = ". Post-action state is unknown. Check with browser_observe.";
+const SKIPPED_POST_OBSERVATION = ". Post-observation skipped because navigation loaded no new document.";
 const DEFAULT_SETTLE_RESULT = JSON.stringify({ condition: "dom-quiet", settled: true });
 
 // Every response is re-read by the model for the rest of the conversation, so step results
@@ -135,8 +136,9 @@ export class AgentBrowserRuntime extends RuntimeMemory {
             ? await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt)
             : undefined;
           const failed = replay.failed === true || observed?.failed === true;
-          const summary = replay.results.some(item => navigationWithoutDocument(item.action, item.result))
-            ? "Stopped after navigation loaded no new document"
+          const noDocument = replay.results.some(item => navigationWithoutDocument(item.action, item.result));
+          const summary = noDocument
+            ? request.postObserve ? "Stopped replay" + SKIPPED_POST_OBSERVATION : "Stopped after navigation loaded no new document"
             : replay.failed === true
               ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
               : `Replayed ${replay.stepsReused} remembered steps`;
@@ -200,6 +202,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       }
       let postObservation;
       let stateUnknown = results.some(item => !item.ok && item.error?.executionState === "completed");
+      const skippedPostObservation = request.postObserve && results.some(item => navigationWithoutDocument(item.action, item.result));
+      if (skippedPostObservation) failed = true;
       if (!stopped && request.postObserve && session.activeTabId) {
         const completedMutation = !failed && results.some(item => item.ok && !READ_ACTIONS.has(item.action));
         const observed = await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt);
@@ -220,7 +224,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         sessionId,
         profileId: session.profileId,
         tabId: session.activeTabId,
-        summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
+        summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` +
+          (skippedPostObservation ? SKIPPED_POST_OBSERVATION : "") + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
         results: selectResults(results, request.returnMode).map(leanStepResult),
         ...(warnings.length ? { warnings: [...new Map(warnings.map(warning => [warning.code, warning])).values()] } : {}),
         ...(authorization ? { authorization } : {}),

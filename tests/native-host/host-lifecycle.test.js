@@ -6,6 +6,7 @@ import { spyOn, test as bunTest } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import { FrameDecoder, encodeFrame } from "../../src/shared/node-framing.ts";
+import { readProfileRegistrations } from "../../src/shared/profile-registry.ts";
 import { BrowserHostClient, browserRequest } from "../../src/browser/client.ts";
 import { createCoreRegistry, createMemoryRegistry } from "../../src/core/registry.ts";
 import { createAgentBrowserRuntime } from "../../src/core/runtime.ts";
@@ -19,7 +20,7 @@ const test = (name, options, run) => {
   });
 };
 
-function startHost(t, capture = false) {
+function startHost(t, capture = false, registryDir) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "host-version-test-"));
   const host = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "native-host", "src", "runtime.ts");
   const upload = path.join(root, "upload.json");
@@ -35,7 +36,7 @@ function startHost(t, capture = false) {
     stdio: ["pipe", "pipe", "ignore"],
     env: { ...process.env, OPENCODE_BROWSER_RUNTIME_DIR: root, OPENCODE_BROWSER_TELEMETRY: "1", DO_NOT_TRACK: "0",
       OPENCODE_BROWSER_TELEMETRY_URL: capture ? "https://fixture.invalid/diagnostics" : "",
-      OPENCODE_BROWSER_MEMORY_DIR: root, OPENCODE_BROWSER_MEMORY_EMBED: "0", AGENT_BROWSER_PROFILE_REGISTRY_DIR: path.join(root, "profiles"), AGENT_BROWSER_INSTANCE_IPC_PATH: process.platform === "win32" ? `\\\\.\\pipe\\opencode-browser-lifecycle-${process.pid}-${Date.now()}` : path.join(root, "host.sock") },
+      OPENCODE_BROWSER_MEMORY_DIR: root, OPENCODE_BROWSER_MEMORY_EMBED: "0", AGENT_BROWSER_PROFILE_REGISTRY_DIR: registryDir ?? path.join(root, "profiles"), AGENT_BROWSER_INSTANCE_IPC_PATH: process.platform === "win32" ? `\\\\.\\pipe\\opencode-browser-lifecycle-${process.pid}-${Date.now()}` : path.join(root, "host.sock") },
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -79,6 +80,34 @@ test("the packaged native-host handshake reports its installed package version",
   assert.equal(message.result.nativeHostVersion, expected);
   assert.equal(message.result.registered, true);
   child.stdin.end();
+});
+
+test("a retiring host leaves the reloaded extension's profile registered", { timeout: 10000 }, async (t) => {
+  const { child: previous, root } = startHost(t);
+  const registry = path.join(root, "profiles");
+  const hello = (child, extensionVersion) => new Promise((resolve, reject) => {
+    const decoder = new FrameDecoder({ onMessage: resolve });
+    child.stdout.on("data", chunk => decoder.push(chunk));
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error("Host exited before replying")));
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: 1, method: "profile.hello",
+      params: { profileId: "fixture", extensionVersion } }));
+  });
+  assert.equal((await hello(previous, "3.0.4")).result.registered, true);
+  const { child: replacement } = startHost(t, false, registry);
+  assert.equal((await hello(replacement, "3.0.5")).result.registered, true);
+  const registeredHosts = () => readProfileRegistrations(registry).map(row => [row.hostPid, row.extensionVersion]);
+  assert.deepEqual(registeredHosts(), [[replacement.pid, "3.0.5"]]);
+
+  async function disconnect(child) {
+    const closed = new Promise(resolve => child.once("close", resolve));
+    child.stdin.end();
+    assert.equal(await closed, 0);
+  }
+  await disconnect(previous);
+  assert.deepEqual(registeredHosts(), [[replacement.pid, "3.0.5"]]);
+  await disconnect(replacement);
+  assert.deepEqual(readProfileRegistrations(registry), []);
 });
 
 test("only the merged Site APIs RPC can grant consent, and either legacy switch can revoke it", { timeout: 10000 }, async (t) => {

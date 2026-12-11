@@ -5,13 +5,13 @@ import net from "node:net";
 import process from "node:process";
 import { z } from "zod";
 import { createParticipant,participantActive,participantBusy,participants } from "../../src/control/leases.ts";
-import { runtimeDirectory } from "../../src/control/state.ts";
+import { publishProfileRegistration,removeOwnedProfileRegistration,runtimeDirectory } from "../../src/control/state.ts";
 import { errorMessage } from "../../src/core/errors.ts";
 import { instanceIpcPath,isUnixSocketPath } from "../../src/shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 import { PRODUCT } from "../../src/shared/product.ts";
 import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
-import { normalizeProfileRegistration,readProfileRegistrations,removeProfileRegistration,writeProfileRegistration } from "../../src/shared/profile-registry.ts";
+import { normalizeProfileRegistration,readProfileRegistrations } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
 import { record } from "../../src/shared/values.ts";
@@ -39,6 +39,7 @@ const nativeHostVersion = z.string().parse(record(JSON.parse(fs.readFileSync(new
 const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVersion);
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
+let pendingProfileRegistration = Promise.resolve();
 const telemetry = createTelemetry({ environment: () => state.profile,
   allowed: async () => {
     // Chromium has no browser-level diagnostics grant. Firefox must confirm its
@@ -89,11 +90,8 @@ function reportFeaturePreferences(profile: string) {
   catch { /* A settings read cannot affect profile registration. */ }
 }
 
-function registerProfile(profile: ProfileHello) {
-  if (activeProfileId && activeProfileId !== profile.profileId) {
-    removeProfileRegistration(activeProfileId);
-  }
-
+async function registerProfile(profile: ProfileHello) {
+  const previous = state.profile;
   const registration = normalizeProfileRegistration({
     ...profile,
     plugin: PLUGIN_NAME,
@@ -107,9 +105,10 @@ function registerProfile(profile: ProfileHello) {
     lastSeenAt: new Date().toISOString(),
   });
   if (!registration) throw new Error("Invalid browser registration");
-  writeProfileRegistration(registration);
+  await publishProfileRegistration(registration);
   state.profile = { ...registration, uploadConsentVersion: profile.uploadConsentVersion };
   activeProfileId = profile.profileId;
+  if (previous && previous.profileId !== profile.profileId) await removeOwnedProfileRegistration(previous);
   if (providerStatus().ready) void import("./decisions/provider.ts").catch(() => {});
   void telemetry.start(nativeHostVersion);
   memoryStore?.profiles.register(profile);
@@ -167,7 +166,12 @@ let firefoxHost: Promise<ReturnType<typeof createFirefoxHost>> | undefined;
 const relay: RpcRelay = new RpcRelay({
   state,
   extensionWriter: (message: unknown) => writeFrame(process.stdout, message),
-  onProfile: registerProfile,
+  onProfile(profile) {
+    if (shutdownStarted) throw new Error("Native host is shutting down");
+    const registration = pendingProfileRegistration.then(() => registerProfile(profile));
+    pendingProfileRegistration = registration.catch(() => {});
+    return registration;
+  },
   admit: async () => { await hostActivity.enter(); return () => hostActivity.leave(); },
   canDisconnect: () => !participants(runtimeDirectory()).some(row => participantActive(row) && participantBusy(row)),
   connectionDetails: () => ({}),
@@ -339,11 +343,6 @@ function cleanupSocketPath() {
   if (fs.existsSync(ipcPath)) fs.unlinkSync(ipcPath);
 }
 
-function cleanupProfileRegistration() {
-  if (activeProfileId) removeProfileRegistration(activeProfileId);
-  activeProfileId = null;
-}
-
 function createIpcServer() {
   cleanupSocketPath();
 
@@ -385,12 +384,15 @@ function shutdownHost(reason: string|undefined, exitCode = 0) {
   shutdownStarted = true;
   hostActivity.close();
   log(reason ?? "Native host shutting down");
-  relay.flushMemory();
   clearInterval(patternTimer);
-  patterns?.close();
-  memoryStore?.close();
-  void telemetry.close().finally(() => {
-    cleanupProfileRegistration();
+  void pendingProfileRegistration.then(async () => {
+    if (state.profile) await removeOwnedProfileRegistration(state.profile).catch(error => log(errorMessage(error)));
+    relay.flushMemory();
+    patterns?.close();
+    memoryStore?.close();
+    await telemetry.close();
+  }).finally(() => {
+    activeProfileId = null;
     relay.shutdown(reason);
     server.close(async () => {
       await (await firefoxHost?.catch(() => undefined))?.close();

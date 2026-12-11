@@ -125,6 +125,48 @@ test("a download cannot satisfy an explicit settle with a selector from the curr
   assert.deepEqual(result.results[0].result, download);
 });
 
+test("a download can be followed by a read and is recorded as successful", async (t) => {
+  const runtime = fixture(t, []);
+  const download = { isDownload: true, documentLoaded: false };
+  const dispatched = [], recorded = [], finalized = [];
+  runtime.executeStep = async step => {
+    dispatched.push(step.action);
+    return step.action === "navigate" ? download : { results: [{ label: "Current page" }] };
+  };
+  const requestHost = runtime.requestHost.bind(runtime);
+  runtime.requestHost = async (method, params, session) => {
+    if (method === "memory.recordStep") recorded.push([params.action, params.success, params.errorCode]);
+    if (method === "memory.finalizeChain") finalized.push(params.success);
+    return requestHost(method, params, session);
+  };
+  runtime.observeValue = async () => ({ title: "Current page" });
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "auto", returnMode: "all",
+    steps: [{ action: "navigate", url: "https://fixture.test/download" }, { action: "find", target: { query: "Current page" } }],
+    postObserve: { mode: "read" },
+  });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(dispatched, ["navigate", "find"]);
+  assert.deepEqual(result.results[0].result, download);
+  assert.equal(result.observation.title, "Current page");
+  assert.deepEqual(recorded, [["navigate", true, null], ["find", true, null]]);
+  assert.deepEqual(finalized, [true]);
+});
+
+test("a terminal HTTP 204 reports a skipped explicit post-observation", async (t) => {
+  const runtime = fixture(t, []);
+  runtime.executeStep = async () => ({ documentLoaded: false, statusCode: 204 });
+  let observations = 0;
+  runtime.observeValue = async () => { observations++; return {}; };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off",
+    steps: [{ action: "navigate", url: "https://fixture.test/no-content" }], postObserve: { mode: "read" },
+  });
+  assert.equal(observations, 0);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "partial");
+  assert.match(result.summary, /Post-observation skipped because navigation loaded no new document/);
+  assert.equal(result.results[0].result.statusCode, 204);
+});
+
 for (const [replay, statusCode] of [[false, 204], [true, 205]]) {
   test(`HTTP ${statusCode} stops ${replay ? "memory replay" : "the batch"} before acting on the old document`, async (t) => {
     const runtime = fixture(t, replay ? [
