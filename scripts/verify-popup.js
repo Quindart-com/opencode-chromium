@@ -44,6 +44,7 @@ const fixtureConsentScope = "a".repeat(64);
 let siteSettings = { consentScope: fixtureConsentScope, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
 const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
 const registryTraffic = [];
+const generationProofs = new Map();
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadDelayMs = 0;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
@@ -83,14 +84,21 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/v1/demand-index") return res.end(JSON.stringify({
         v: 1, sites: [{ site: generationSite, routes: [[{ kind: "slug", name: "item" }]] }],
       }));
-      if (req.url === "/v1/catalog-request") {
+      if (req.url === "/v1/catalog-request" || req.url === "/v1/catalog-status") {
         let body = "";
         for await (const chunk of req) body += chunk;
-        assert.deepEqual(JSON.parse(body), { v: 1, site: generationSite });
+        const { receipt } = JSON.parse(body);
+        assert.match(receipt, /^[a-f0-9-]{36}$/);
+        assert.deepEqual(JSON.parse(body), { v: 1, site: generationSite, receipt });
+        assert.ok(req.headers["x-install"]);
+        if (req.url === "/v1/catalog-status") {
+          assert.equal(req.headers["x-install"], generationProofs.get(receipt));
+          return res.end('{"state":"ready"}');
+        }
+        generationProofs.set(receipt, req.headers["x-install"]);
         await new Promise(resolve => setTimeout(resolve, 400));
         return res.end('{"state":"requested"}');
       }
-      if (req.url === "/v1/catalog-status") return res.end('{"state":"ready"}');
       throw Error(`Unexpected registry request: ${req.url}`);
     }
     if (req.url === "/fixture-bootstrap.js") { res.setHeader("Content-Type", "text/javascript"); res.end(`globalThis.chrome = { i18n: { getUILanguage: () => "en", getMessage: (key, values) => { let result = (${JSON.stringify(fixtureMessages)})[key] || key; for (const [index, value] of (Array.isArray(values) ? values : values === undefined ? [] : [values]).entries()) result = result.replaceAll("$" + (index + 1), value); return result; } }, storage: { local: { get: async () => ({localModelDeprecationDismissed:${storeFixture}}), set: async () => {} } }, runtime: { id: "fixture", getURL: value => value, getManifest: () => ({version:${JSON.stringify(fixtureVersion)}}), connect: () => ({onMessage:{addListener(){}},onDisconnect:{addListener(){}},disconnect(){}}), sendMessage: message => fetch("/rpc", {method:"POST",body:JSON.stringify(message)}).then(r=>r.json()) } };`); return; }
@@ -241,9 +249,9 @@ async function verifySiteApis(screenshotDir) {
     await list.getByText(fixtureMessages.generateApiUnavailable, { exact: true }).waitFor();
     const { enabled, sharing } = (await message("GET_SITE_SETTINGS")).result;
     assert.equal(enabled && sharing, true);
+    await capture("c-requested");
     await list.getByText(fixtureMessages.generateApiReady, { exact: true }).waitFor();
     assert.deepEqual(registryTraffic, ["/v1/demand-index", "/v1/catalog-request", "/v1/catalog-status"]);
-    await capture("c-requested");
 
     await panel.locator("#open-settings").click();
     await panel.locator("#open-assistance").click();
@@ -252,6 +260,13 @@ async function verifySiteApis(screenshotDir) {
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     assert.equal(await panel.locator(".popup-assistance .compact-upload [role=switch]").count(), 1);
     await capture("d-settings");
+
+    await panel.reload();
+    await generate.click();
+    await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
+    await panel.close();
+    await new Promise(resolve => setTimeout(resolve, 5200));
+    assert.deepEqual(registryTraffic.slice(3), ["/v1/catalog-request"], "Closing a queued popup stops status polling");
   } finally {
     await cleanup();
     if (priorRegistry === undefined) delete process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR;
@@ -855,6 +870,22 @@ try {
       }
     }
   }
+  assert.deepEqual(errors, []);
+  const legacyRequests = [];
+  await page.route("**/rpc", async route => {
+    const message = route.request().postDataJSON();
+    if (message.type === "GET_GENERATION_SITES") return route.fulfill({ json: { result: { sites: [generationSite], scope: fixtureConsentScope } } });
+    if (message.type !== "REQUEST_SITE_GENERATION") return route.fallback();
+    legacyRequests.push(message.params);
+    return route.fulfill({ json: { result: { state: "requested" } } });
+  });
+  await page.evaluate(() => sessionStorage.removeItem("review-locale"));
+  await page.clock.install();
+  await page.goto(popupUrl);
+  await page.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) }).click();
+  await page.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
+  await page.clock.fastForward(6000);
+  assert.deepEqual(legacyRequests, [{ site: generationSite, scope: fixtureConsentScope }], "Older hosts without receipts get no status RPC");
   assert.deepEqual(errors, []);
   await verifySiteApis(path.join(root, "reports/popup-review"));
   if (!process.argv.includes("--screenshots")) {

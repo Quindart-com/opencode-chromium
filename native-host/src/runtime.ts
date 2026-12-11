@@ -160,7 +160,8 @@ function reconcileSiteApis(profile: string) {
   // the popup asks before turning the merged Site APIs setting back on.
   if (reading !== Boolean(patterns.grant(profile))) patterns.configure(profile, false);
 }
-const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId, profile => patterns?.grant(profile));
+const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId,
+  profile => siteEnabled(profile) ? patterns?.grant(profile) : null);
 const uploadFiles = createUploadFiles();
 const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent: (tabId, method, params) => {
   void relay.requestExtension("firefox.event", { tabId, method, params }).catch(() => {});

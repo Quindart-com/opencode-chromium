@@ -5,6 +5,8 @@ import { sendMessage } from "./api";
 import { setSiteApis } from "./SiteSettings";
 import usePopupQuery from "./usePopupQuery";
 
+type GenerationReply = { result?: { state: SiteGenerationState; receipt?: string } };
+
 export default function GenerateApis({ available }: { available: boolean }) {
   const [painted, setPainted] = useState(false);
   useEffect(() => {
@@ -53,25 +55,30 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
   onConfirm(): void; onCancel(): void; enable(): Promise<void>;
 }) {
   const [state, setState] = useState<SiteGenerationState | "sending" | "failed" | null>(null);
+  const [receipt, setReceipt] = useState<string>();
   const [saveFailed, setSaveFailed] = useState(false);
   const disabled = unavailable || state === "sending" || state === "requested" || state === "ready";
   useEffect(() => {
-    if (state !== "requested" || unavailable || needsConsent) return;
-    let active = true, timer = 0;
-    const deadline = Date.now() + 180_000;
+    // Older hosts can queue a request but do not return a status receipt.
+    if (state !== "requested" || !receipt || unavailable || needsConsent) return;
+    let active = true, timer = 0, delay = 5000;
+    const deadline = Date.now() + 10 * 60_000;
     async function poll() {
-      const response = await sendMessage<{ result?: { state: SiteGenerationState } }>({
-        type: "REQUEST_SITE_GENERATION", params: { site, scope, statusOnly: true },
+      const response = await sendMessage<GenerationReply>({
+        type: "REQUEST_SITE_GENERATION", params: { site, scope, receipt },
       }).catch(() => null);
       if (!active) return;
       const next = response?.result?.state;
       if (next && next !== "requested") setState(next);
       else if (Date.now() >= deadline) setState("failed");
-      else timer = window.setTimeout(poll, 5000);
+      else {
+        delay = Math.min(delay * 2, 60_000);
+        timer = window.setTimeout(poll, Math.min(delay, deadline - Date.now()));
+      }
     }
-    timer = window.setTimeout(poll, 5000);
+    timer = window.setTimeout(poll, delay);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [state, site, scope, unavailable, needsConsent]);
+  }, [state, receipt, site, scope, unavailable, needsConsent]);
   async function request(turnOn = false) {
     setSaveFailed(false);
     setState("sending");
@@ -80,9 +87,10 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
       catch { setState(null); setSaveFailed(true); return; }
     }
     try {
-      const { result } = await sendMessage<{ result?: { state: SiteGenerationState } }>({
+      const { result } = await sendMessage<GenerationReply>({
         type: "REQUEST_SITE_GENERATION", params: { site, scope },
       });
+      setReceipt(result?.receipt);
       setState(result?.state ?? "failed");
     } catch { setState("failed"); }
   }

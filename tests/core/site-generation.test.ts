@@ -17,12 +17,14 @@ test("generation uses local profile rankings and sends only the requested eligib
       ["popular.example", []], ["second.example", []], ["other-profile.example", []],
     ]);
     const calls: [string, string, unknown][] = [];
+    const keys: Array<Buffer | string> = [];
     let lookups = 0;
     const generation = createSiteGeneration(db, () => profile, id => patterns.grant(id), {
       origin: () => destination,
       index: async origin => { lookups++; return index(origin); },
-      send: async (origin, route, input) => {
+      send: async (origin, route, input, key) => {
         calls.push([origin, route, input]);
+        keys.push(key);
         return { state: route === "catalog-status" ? "ready" : "requested" };
       },
     });
@@ -63,17 +65,21 @@ test("generation uses local profile rankings and sends only the requested eligib
     expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "unavailable" });
     expect(calls).toEqual([]);
     destination = "fixture";
-    expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "requested" });
-    expect(calls).toEqual([["fixture", "catalog-request", { v: 1, site: "second.example" }]]);
-    expect(await generation.request({ site: "second.example", scope, statusOnly: true })).toEqual({ state: "ready" });
-    expect(calls.at(-1)).toEqual(["fixture", "catalog-status", { v: 1, site: "second.example" }]);
+    const result = await generation.request({ site: "second.example", scope });
+    expect(result).toEqual({ state: "requested", receipt: expect.any(String) });
+    const { receipt } = result;
+    expect(calls).toEqual([["fixture", "catalog-request", { v: 1, site: "second.example", receipt }]]);
+    expect(await generation.request({ site: "popular.example", scope, receipt })).toEqual({ state: "unavailable" });
+    expect(await generation.request({ site: "second.example", scope, receipt })).toEqual({ state: "ready" });
+    expect(calls.at(-1)).toEqual(["fixture", "catalog-status", { v: 1, site: "second.example", receipt }]);
+    expect(keys[0]).toBe(keys[1]!);
     const previousLookups = lookups;
     const pending = generation.list();
     patterns.configure(profile, false);
     expect(await pending).toEqual({ sites: [] });
     expect(await generation.list()).toEqual(beforeConsent);
     expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "unavailable" });
-    expect(await generation.request({ site: "second.example", scope, statusOnly: true })).toEqual({ state: "unavailable" });
+    expect(await generation.request({ site: "second.example", scope, receipt })).toEqual({ state: "unavailable" });
     expect(lookups).toBe(previousLookups + 1);
     expect(calls).toHaveLength(2);
   } finally { db.close(); }
