@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { MemoryStore,SCHEMA_VERSION } from "../../native-host/src/memory/index.ts";
 import { safeSelector } from "../../native-host/src/memory/privacy.ts";
 import { sqliteImplementation } from "../../native-host/src/memory/config.ts";
+import { sessionMemoryCommand } from "../../native-host/src/memory/session-commands.ts";
 
 const test = (name, run) => bunTest(name, async () => {
   const cleanup = [];
@@ -59,6 +60,21 @@ test("an in-progress replay counts as an attempt without inventing a success rat
   const usage = store.status({ profileIds: ["alpha"] }).usage;
   assert.equal(usage.replay_attempts, 1);
   assert.equal(usage.replay_success_rate, null);
+});
+
+test("agent statistics ignore other profile IDs and unattributed history", async (t) => {
+  const [store] = stores(t);
+  store.enable();
+  store.recordStep({ action: "click", profileId: "work" });
+  store.recordStep({ action: "click", profileId: "personal", success: false });
+  store.recordStep({ action: "click" });
+  const params = { profileIds: ["personal"], includeUnattributed: true };
+  const stats = await sessionMemoryCommand(store, "work", "memory.stats", params);
+  assert.deepEqual(stats.scope, { profileIds: ["work"], includeUnattributed: false });
+  assert.equal(stats.counts.executions_v2, 1);
+  assert.equal(stats.counts.failed_executions_v2, 0);
+  assert.equal((await sessionMemoryCommand(store, null, "memory.stats", params)).counts.executions_v2, 0);
+  assert.equal(store.status(params).counts.executions_v2, 2);
 });
 
 test("skipped replays are reported per profile and per reason", (t) => {
