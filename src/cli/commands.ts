@@ -139,11 +139,12 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   if (command === "memory" || command === "history") return (await import("./memory.ts")).runMemoryCommand(rest);
 
   if (command === "doctor") {
+    const { connectionDoctor,formatDoctorResult } = await import("./connection-doctor.ts");
     const repairRuntime = has(rest, "--repair-runtime");
     const result = has(rest, "--connection-only")
-      ? await (await import("./connection-doctor.ts")).connectionDoctor({ profileId: valueAfter(rest, "--profile"), repairRuntime })
-      : await (await import("./doctor.ts")).runDoctor({ json: has(rest, "--json"), repairRuntime });
-    console.log(JSON.stringify(result, null, 2));
+      ? await connectionDoctor({ profileId: valueAfter(rest, "--profile"), repairRuntime })
+      : await (await import("./doctor.ts")).runDoctor({ repairRuntime });
+    console.log(process.stdout.isTTY && !has(rest, "--json") ? formatDoctorResult(result) : JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
     return;
   }

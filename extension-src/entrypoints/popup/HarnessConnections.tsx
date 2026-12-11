@@ -30,7 +30,7 @@ export default function HarnessConnections({ status, diagnostics = false, home =
   async function reconnectBridge() {
     setBridgeBusy(true); setBridgeError("");
     try { const response = await sendMessage<{ error?: string }>({ type: "RECONNECT_NATIVE_HOST" }); if (response.error) throw new Error("busy"); }
-    catch { setBridgeError(t("actionBusy")); } finally { setBridgeBusy(false); }
+    catch { setBridgeError(t("bridgeReconnectHelp")); } finally { setBridgeBusy(false); }
   }
   const actions = [local.action, ...(Array.isArray(snapshot?.actions) ? snapshot.actions : [])].filter((value): value is LocalAction => !!value).sort((a, b) => b.updatedAt - a.updatedAt);
   const feedback = bridgeError || local.error || (local.action?.kind === "reconnect" ? "" : local.feedback);

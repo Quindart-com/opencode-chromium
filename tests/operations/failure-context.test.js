@@ -53,6 +53,7 @@ test("messages are clipped and hints are chosen per code", () => {
   assert.match(long.message, /…$/);
   assert.match(failureHint("TIMEOUT"), /did not answer in time/);
   assert.match(failureHint("STALE_TARGET"), /fresh nodeId/);
+  assert.match(failureHint("NO_BROWSER_PROFILE"), /enable OpenCode Browser.+Retry in the popup/);
   assert.equal(failureHint("SOMETHING_NEW"), failureHint("BROWSER_OPERATION_FAILED"), "an unknown code still gets a hint");
 });
 
