@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
-import { EmbedQueue, MemoryStore } from "../../native-host/src/memory/index.ts";
+import { EmbedQueue, MemoryStore, SCHEMA_VERSION } from "../../native-host/src/memory/index.ts";
+import { sessionMemoryCommand } from "../../native-host/src/memory/session-commands.ts";
 
 // Token-overlap embedding: shared tokens give high cosine similarity and
 // unrelated texts stay near-orthogonal, so threshold gating is meaningful.
@@ -55,6 +56,29 @@ function seedV2Actions(store) {
   store.recordStep({ position: 1, action: "fill", hostname: "checkout.stripe.com", target: { label: "Card number", role: "textbox" }, success: true });
   store.recordStep({ position: 2, action: "click", hostname: "old-broken-site.example", target: { label: "Dead end" }, success: false, errorCode: "timeout" });
 }
+
+test("session search filters recipes and uses each profile's action history", async () => {
+  const { store, root, queue } = openMemory();
+  try {
+    const step = { action: "click", hostname: "fixture.test", target: { query: "Open menu" } };
+    store.recordStep({ ...step, chainId: "work-run", position: 0, profileId: "work" });
+    const work = store.finalizeChain({ chainId: "work-run", profileId: "work" });
+    store.recordStep({ ...step, profileId: "personal", success: false });
+    store.record({ capability: "browser.input.gesture", hostname: step.hostname, label: "Open menu" });
+    await queue.flush();
+    const search = (profile, kind) => sessionMemoryCommand(store, profile, "memory.search", {
+      query: "fixture.test click Open menu", hostname: step.hostname, kind, includeLegacy: true,
+    });
+    assert.equal((await search("work", "chain")).results[0]?.id, work.chainId);
+    assert.deepEqual((await search("personal", "chain")).results, []);
+    assert.deepEqual((await search(null, "all")).results, []);
+    assert.deepEqual((await sessionMemoryCommand(store, "personal", "memory.query", {})).events, []);
+    const [workAction] = (await search("work", "action")).results;
+    const [personalAction] = (await search("personal", "action")).results;
+    assert.deepEqual([workAction.confirmed_count, workAction.failed_count, workAction.negative], [1, 0, false]);
+    assert.deepEqual([personalAction.confirmed_count, personalAction.failed_count, personalAction.negative], [0, 1, true]);
+  } finally { store.close(); removeMemoryRoot(root); }
+});
 
 test("v2 search returns ranked high-level results with confidence semantics", async () => {
   const { store, root } = openMemory();
@@ -127,7 +151,7 @@ test("legacy v1 data is not served as replayable memory by default", async () =>
 test("memory database reports the current additive schema version", async () => {
   const { store, root } = openMemory();
   const status = store.status();
-  assert.equal(status.schema_version, 3);
+  assert.equal(status.schema_version, SCHEMA_VERSION);
   assert.equal(status.legacy_v1_tagged, false);
   store.close();
   removeMemoryRoot(root);

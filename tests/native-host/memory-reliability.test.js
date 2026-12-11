@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test as bunTest } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { MemoryStore } from "../../native-host/src/memory/index.ts";
+import { MemoryStore,SCHEMA_VERSION } from "../../native-host/src/memory/index.ts";
 import { safeSelector } from "../../native-host/src/memory/privacy.ts";
 import { sqliteImplementation } from "../../native-host/src/memory/config.ts";
 
@@ -99,7 +99,7 @@ test("schema migration creates a consistent snapshot with committed WAL data", (
   first.recordStep({ action: "click", hostname: "fixture.test" });
   first.writeMeta("schema_version", 2);
   opened.push(new MemoryStore({ root: first.root }));
-  assert.equal(opened[1].status().schema_version, 3);
+  assert.equal(opened[1].status().schema_version, SCHEMA_VERSION);
   const backup = fs.readdirSync(first.root).find((name) => name.startsWith("memory.db.backup-"));
   assert.ok(backup);
   const snapshot = new (sqliteImplementation().Database)(path.join(first.root, backup));

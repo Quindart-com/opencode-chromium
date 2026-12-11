@@ -28,10 +28,6 @@ export class ProfileStatistics {
       .all().map((row) => profileSchema.parse(row));
   }
 
-  inheritChain(target: number, sources: number[]): void {
-    for (const source of sources) this.db.prepare("INSERT OR IGNORE INTO memory_chain_profiles (item_id, profile_id) SELECT ?, profile_id FROM memory_chain_profiles WHERE item_id = ?").run(target, source);
-  }
-
   negativeActions(scope: StatisticsScope): number {
     const filter = this.filter("event", scope, "memory_usage_events.id");
     return integerField(this.db.prepare(`SELECT COUNT(DISTINCT action_id) AS n FROM memory_usage_events WHERE event_type = 'action_recorded' AND success = 0 AND action_id IN (SELECT id FROM memory_actions_v2) AND ${filter.sql}`).get(...filter.params), "n");

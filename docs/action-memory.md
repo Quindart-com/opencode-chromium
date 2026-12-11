@@ -86,6 +86,10 @@ request, never from stored memory, and stale targets fall back to normal
 exploration - never a hard failure. A corrective run records a fresh chain
 generation (`replaced_by` lineage).
 
+Browser-session recall uses the selected profile's recipes and action history.
+Older recipes with ambiguous profile ownership remain available for local
+inspection from the CLI.
+
 Recall has two stages, and the first needs no model call:
 
 - **deterministic** - repeating a chain on the same host produces the same
