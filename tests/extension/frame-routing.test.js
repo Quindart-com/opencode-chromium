@@ -59,9 +59,10 @@ test("the runtime's top-level helper world may be addressed only by contexts the
     if (method === "Page.createIsolatedWorld") return { executionContextId: 17 };
     return { result: { value: 1 } };
   });
-  const world = await router.command(1, "Page.createIsolatedWorld", { frameId: "root", worldName: "opencode-agent" }, undefined, () => {}, 1000);
+  const world = await router.command(1, "Page.createIsolatedWorld", { frameId: "main", worldName: "opencode-agent" }, undefined, () => {}, 1000);
   assert.equal(world.executionContextId, 17);
-  assert.equal(calls.find(call => call.method === "Page.createIsolatedWorld").params.grantUniveralAccess, false);
+  assert.deepEqual(calls.map(call => call.method), ["Page.getFrameTree", "Page.createIsolatedWorld"]);
+  assert.deepEqual(calls[1].params, { frameId: "root", worldName: "opencode-agent", grantUniveralAccess: false });
   await router.command(1, "Runtime.evaluate", { expression: "1", contextId: 17 }, undefined, () => {}, 1000);
   assert.equal(calls.at(-1).params.contextId, 17);
   await assert.rejects(router.command(1, "Runtime.evaluate", { expression: "1", contextId: 99 }, undefined, () => {}, 1000), { code: "UNSUPPORTED_FRAME" });

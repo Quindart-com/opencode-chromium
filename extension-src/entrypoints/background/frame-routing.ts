@@ -116,7 +116,7 @@ export class FrameRouting {
     // contexts this router created for that world may be addressed directly.
     if (mainFrame && method === "Page.createIsolatedWorld" && params.worldName === AGENT_WORLD && typeof params.frameId === "string") {
       const root = String(record(record(record(await this.request(tabId, "Page.getFrameTree", {}, deadlineAt)).frameTree).frame).id ?? "");
-      if (root && root === params.frameId) {
+      if (root && (params.frameId === "main" || root === params.frameId)) {
         const result = record(await this.request(tabId, method, { frameId: root, worldName: AGENT_WORLD, grantUniveralAccess: false }, deadlineAt));
         if (typeof result.executionContextId === "number") {
           const worlds = this.agentWorlds.get(tabId) ?? new Set<number>();

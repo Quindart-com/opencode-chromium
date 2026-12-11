@@ -8,7 +8,7 @@ function harness({ worldId = () => 7, evaluate } = {}) {
   const cdp = async (_context, _tab, method, params) => {
     calls.push({ method, params });
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } };
-    if (method === "Page.createIsolatedWorld") return { executionContextId: worldId(nextWorld++) };
+    if (method === "Page.createIsolatedWorld") return { executionContextId: worldId(nextWorld++, params) };
     if (method === "Runtime.evaluate") return evaluate ? evaluate(params, calls) : { result: { value: "ok" } };
     return {};
   };
@@ -23,7 +23,8 @@ test("plain evaluation never sends Runtime.enable and runs in a named isolated w
   assert.equal(calls.some(call => /\.enable$/.test(call.method)), false);
   const created = calls.filter(call => call.method === "Page.createIsolatedWorld");
   assert.equal(created.length, 1, "the context is cached for the tab and document");
-  assert.deepEqual(created[0].params, { frameId: "main-frame", worldName: AGENT_WORLD_NAME, grantUniveralAccess: false });
+  assert.deepEqual(created[0].params, { frameId: "main", worldName: AGENT_WORLD_NAME, grantUniveralAccess: false });
+  assert.equal(calls.some(call => call.method === "Page.getFrameTree"), false);
   const evaluations = calls.filter(call => call.method === "Runtime.evaluate");
   assert.deepEqual(evaluations.map(call => call.params.contextId), [7, 7]);
 });
@@ -53,7 +54,17 @@ test("a context that no longer exists is recreated once and the evaluation retri
   });
   assert.equal(await world.evaluate(context, 1, "x"), 11);
   assert.equal(calls.filter(call => call.method === "Page.createIsolatedWorld").length, 2);
-  assert.equal(calls.filter(call => call.method === "Page.getFrameTree").length, 2, "the frame id is refreshed with the context");
+  assert.equal(calls.filter(call => call.method === "Page.getFrameTree").length, 0);
+});
+
+test("an older extension can still create a world with the actual frame id", async () => {
+  const { calls, world, context } = harness({ worldId: (_index, { frameId }) => {
+    if (frameId === "main") throw new Error("No frame for given id found");
+    return 7;
+  } });
+  assert.equal(await world.evaluate(context, 1, "1"), "ok");
+  assert.deepEqual(calls.map(call => call.method), ["Page.createIsolatedWorld", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate"]);
+  assert.equal(calls[2].params.frameId, "main-frame");
 });
 
 test("a second missing-context failure is reported instead of looping", async () => {

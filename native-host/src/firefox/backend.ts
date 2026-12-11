@@ -235,6 +235,7 @@ export class FirefoxBackend {
     }
     if (method === "DOM.setFileInputFiles") { reference(); const r = this.objects.get(text(p.objectId, "objectId")); if (!r?.sharedId) throw new Error("Upload requires a live Firefox node"); return run("input.setFiles", { context, element: { sharedId: r.sharedId }, files: Array.isArray(p.files) ? p.files.map(file => text(file, "upload file")) : [] }); }
     if (method === "Page.navigate") return run("browsingContext.navigate", { context, url: text(p.url, "url"), wait: "interactive" });
+    if (method === "Page.createIsolatedWorld" && p.frameId === "main" && p.worldName === "opencode-agent") return { executionContextId: context };
     if (method === "Page.getFrameTree" || method === "Page.createIsolatedWorld") {
       const { frameTree, contexts } = await bridgedFrameTree({ send: run, root: context, maxDepth: number(p.maxDepth, "maxDepth", 8), maxFrames: number(p.maxFrames, "maxFrames", 50) });
       for (const child of contexts.values()) this.frameTabs.set(child, tabId);

@@ -26,20 +26,22 @@ export function isMainFrame(context: BrowserContext) {
 }
 
 export interface EvaluateOptions { userGesture?: boolean; timeoutMs?: number; runtimeTimeoutMs?: number; awaitPromise?: boolean; returnByValue?: boolean; world?: EvaluateWorld }
-interface Entry { frameId?: string; contextId?: number; unsupported?: boolean }
+interface Entry { contextId?: number; unsupported?: boolean }
 
 export function createAgentWorld({ cdp, key }: { cdp: PageCdpRequest<BrowserContext>; key(context: BrowserContext, tabId: number): string }) {
   const entries = new Map<string, Entry>();
   const pending = new Map<string, Promise<number | null>>();
 
   async function create(context: BrowserContext, tabId: number, entry: Entry) {
-    if (!entry.frameId) {
+    const createWorld = (frameId: string) => cdp(context, tabId, "Page.createIsolatedWorld", { frameId, worldName: AGENT_WORLD_NAME, grantUniveralAccess: false });
+    const world = await createWorld("main").catch(async (error: unknown) => {
+      // Older extensions forward the alias as a literal frame id. Retry only world creation.
+      if (!isMissingContextError(error) && !/stale or unowned firefox frame context/i.test(String(error))) throw error;
       const tree = record(await cdp(context, tabId, "Page.getFrameTree", {}));
       const id = record(record(tree.frameTree).frame).id;
       if (typeof id !== "string") throw new Error("Main frame id unavailable");
-      entry.frameId = id;
-    }
-    const world = await cdp(context, tabId, "Page.createIsolatedWorld", { frameId: entry.frameId, worldName: AGENT_WORLD_NAME, grantUniveralAccess: false });
+      return createWorld(id);
+    });
     // Firefox and frame-qualified routes answer with a string; only a numeric id is usable in the main frame.
     if (typeof world.executionContextId !== "number") { entry.unsupported = true; return null; }
     entry.contextId = world.executionContextId;
@@ -58,7 +60,6 @@ export function createAgentWorld({ cdp, key }: { cdp: PageCdpRequest<BrowserCont
       const inflight = pending.get(id);
       if (inflight) return inflight;
       const task = create(context, tabId, entry).catch((error: unknown) => {
-        entry.frameId = undefined;
         if (UNSUPPORTED.test(error instanceof Error ? error.message : String(error))) entry.unsupported = true;
         return null; // Transient failures fall back to the main world for this call only.
       }).finally(() => pending.delete(id));
@@ -67,7 +68,7 @@ export function createAgentWorld({ cdp, key }: { cdp: PageCdpRequest<BrowserCont
     },
     invalidate(context: BrowserContext, tabId: number) {
       const entry = entries.get(key(context, tabId));
-      if (entry && !entry.unsupported) { entry.contextId = undefined; entry.frameId = undefined; }
+      if (entry && !entry.unsupported) entry.contextId = undefined;
     },
     markUnsupported(context: BrowserContext, tabId: number) { entries.set(key(context, tabId), { unsupported: true }); },
     forgetTab(prefix: string, tabId: number) { entries.delete(`${prefix}:${tabId}`); },
