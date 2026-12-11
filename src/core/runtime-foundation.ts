@@ -40,7 +40,8 @@ export function completedStepCount(results: RunStepResult[]) {
 }
 export type StepWarning = { code: string; uncertain: boolean; message: string };
 export function navigationWithoutDocument(action: Step["action"], result: unknown) {
-  return action === "navigate" && record(result).documentLoaded === false;
+  const navigation = record(result);
+  return action === "navigate" && navigation.documentLoaded === false && navigation.isDownload !== true;
 }
 export function summarizeStepResult(item: RunStepResult) {
   if (navigationWithoutDocument(item.action, item.result)) return item;
