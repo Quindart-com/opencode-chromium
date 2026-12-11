@@ -76,6 +76,21 @@ test("a target that moves during press authorization is never pressed", async ()
   assert.equal(b.effects.some(effect => effect.method === "Input.dispatchMouseEvent"), false);
 });
 
+test("a navigation at the hit check prevents a verified press from reaching the replacement document", async () => {
+  const b = await fixture(({ expression }) => {
+    assert.match(expression, /pointerHit/);
+    b.emitDebuggerEvent({ tabId: b.tabId }, "Page.frameNavigated", { frame: { id: "main", url: "https://audit.invalid/next" } });
+    return {};
+  });
+  await b.ok("executeCdp", { tabId: b.tabId, method: "Page.createIsolatedWorld", commandParams: { frameId: "main", worldName: "opencode-agent" } });
+  const { error } = await b.call("inputGesture", { tabId: b.tabId, steps: [{
+    method: VERIFIED_MOUSE_PRESS, commandParams: { ...mouse("mousePressed").commandParams, contextId: 7, targetNodeId: "fixture-node" },
+  }] });
+  assert.equal(b.effects.some(effect => effect.method === "Input.dispatchMouseEvent"), false);
+  assert.equal(error?.data.code, "STALE_CONTEXT");
+  assert.equal(error.data.executionState, "not_started");
+});
+
 test("gesture cleanup reports failure when a dispatch can still press the button", async () => {
   const b = await fixture();
   const press = b.pauseOperation("mousePressed");

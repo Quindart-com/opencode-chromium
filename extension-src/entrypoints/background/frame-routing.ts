@@ -132,7 +132,11 @@ export class FrameRouting {
     const worlds = this.agentWorlds.get(tabId);
     const generation = mainFrame && typeof params.contextId === "number" && params.uniqueContextId === undefined && params.executionContextId === undefined
       ? worlds?.contexts.get(params.contextId) : undefined;
-    if (generation !== undefined && generation !== worlds?.generation) fail("STALE_CONTEXT", "The helper world expired before dispatch.");
+    const verifyWorld = () => {
+      if (generation !== undefined && (this.agentWorlds.get(tabId) !== worlds || generation !== worlds?.generation))
+        fail("STALE_CONTEXT", "The helper world expired before dispatch.");
+    };
+    verifyWorld();
     if (method === VERIFIED_MOUSE_PRESS && generation === undefined) fail("STALE_TARGET", "The isolated click target expired. Observe the tab again.");
     if (mainFrame && generation === undefined && (params.contextId !== undefined && !qualified || params.uniqueContextId !== undefined || params.executionContextId !== undefined)) fail("UNSUPPORTED_FRAME", "Use a discovered frameId to select an owned execution context.");
     const selected = frameId ?? (method === "Page.createIsolatedWorld" && typeof params.frameId === "string" ? params.frameId : qualified ? decodeURIComponent(qualified[1] ?? "") : typeof params.objectId === "string" ? this.objects.get(tabId)?.get(params.objectId) : undefined);
@@ -143,8 +147,9 @@ export class FrameRouting {
       if (method === "Runtime.releaseObject" && typeof params.objectId === "string") this.objects.get(tabId)?.delete(params.objectId);
       return result;
     };
+    const dispatchOptions = method === VERIFIED_MOUSE_PRESS ? { ...options, verifyCurrent: verifyWorld } : options;
     const dispatch = (routed: Record<string, unknown>, sessionId?: string) =>
-      this.request(tabId, method, routed, deadlineAt, sessionId, options);
+      this.request(tabId, method, routed, deadlineAt, sessionId, dispatchOptions);
     if (!selected || selected === "main") return remember(await dispatch(params));
     const route = await this.route(tabId, selected, deadlineAt);
     for (let ancestor: Route | undefined = route; ancestor; ancestor = ancestor.parentId ? this.frames.get(tabId)?.get(ancestor.parentId) : undefined) if (ancestor.url !== "about:srcdoc") checkUrl(ancestor.url);

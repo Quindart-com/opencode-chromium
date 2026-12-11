@@ -39,7 +39,15 @@ export function completedStepCount(results: RunStepResult[]) {
   return results.filter(result => result.ok || result.error?.executionState === "completed").length;
 }
 export type StepWarning = { code: string; uncertain: boolean; message: string };
-export function summarizeStepResult(item: RunStepResult) { const { result, ...rest } = item; const value = record(result); return { ...rest, ...(value.screenshot ? { artifact: value.screenshot } : value.artifact ? { artifact: value.artifact } : {}) }; }
+export function navigationWithoutDocument(action: Step["action"], result: unknown) {
+  return action === "navigate" && record(result).documentLoaded === false;
+}
+export function summarizeStepResult(item: RunStepResult) {
+  if (navigationWithoutDocument(item.action, item.result)) return item;
+  const { result, ...rest } = item;
+  const value = record(result);
+  return { ...rest, ...(value.screenshot ? { artifact: value.screenshot } : value.artifact ? { artifact: value.artifact } : {}) };
+}
 type OutcomeExtras = { tabTransition?: TabTransition; warnings?: StepWarning[] };
 export type StepOutcome = ({ ok: true; value: unknown; settled: unknown; executionState: string } | { ok: false; error: ReturnType<typeof errorDetails>; rawError: unknown; value: unknown; settled: unknown; executionState: string }) & OutcomeExtras;
 export type ReplayOutcome = { used: true; stepsReused: number; results: RunStepResult[]; failed?: boolean } | { used?: false; fallback: true; supersedes?: number | null } | null;

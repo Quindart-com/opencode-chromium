@@ -10,7 +10,7 @@ import { publicProfile,implicitBrowserProfile } from "./profiles.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import type { FinalizeInput,MemoryQueryInput,MemorySearchInput,MemoryStatusInput,ObserveInput,RunInput,SessionInput,Step } from "./registry.ts";
 import { requiresApproval,validateSteps } from './run-validation.ts';
-import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
+import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,navigationWithoutDocument,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
 import { RuntimeMemory } from "./runtime-memory.ts";
 import type { RuntimeOptions,RuntimeSession } from "./runtime-types.ts";
 import type { BrowserContext } from "./tool-definition.ts";
@@ -135,9 +135,11 @@ export class AgentBrowserRuntime extends RuntimeMemory {
             ? await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt)
             : undefined;
           const failed = replay.failed === true || observed?.failed === true;
-          const summary = replay.failed === true
-            ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
-            : `Replayed ${replay.stepsReused} remembered steps`;
+          const summary = replay.results.some(item => navigationWithoutDocument(item.action, item.result))
+            ? "Stopped after navigation loaded no new document"
+            : replay.failed === true
+              ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
+              : `Replayed ${replay.stepsReused} remembered steps`;
           return this.compact({
             ok: !failed,
             status: failed ? "partial" : "memory_replay",
@@ -170,7 +172,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
             continue;
           }
           const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant: memoryState?.patternGrant });
-          stopped = Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
+          stopped = navigationWithoutDocument(step.action, outcome.value) || Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
           if (!outcome.ok) {
             failed = true;
             const detail = outcome.error;

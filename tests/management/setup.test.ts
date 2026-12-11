@@ -308,15 +308,17 @@ test("setup help is noninteractive and never creates runtime or client files", (
 }, 20000);
 
 test.each([
-  ["one detected app", ["codex"], null, false, ["codex"]],
-  ["an override for that app", ["codex"], "codex", false, ["codex"]],
-  ["an override for a different app", ["codex"], "opencode", false, []],
-  ["two detected apps", ["codex", "opencode"], null, false, []],
-  ["CI with a TTY", ["codex"], null, true, null],
-] as const)("interactive setup with %s", (_label, detected, override, ci, expected) => {
+  ["one installed app", ["codex"], ["codex"], null, false, ["codex"], false],
+  ["a leftover config only", ["codex"], [], null, false, [], false],
+  ["a manually selected config-only app", ["codex"], [], null, false, ["codex"], true],
+  ["an override for an uninstalled app", ["codex"], [], "codex", false, ["codex"], false],
+  ["an installed app and an override for a different app", ["codex"], ["codex"], "opencode", false, [], false],
+  ["two installed apps", ["codex", "opencode"], ["codex", "opencode"], null, false, [], false],
+  ["CI with a TTY", ["codex"], ["codex"], null, true, null, false],
+] as const)("interactive setup with %s", (_label, detected, installed, override, ci, expected, toggle) => {
   const f = fixture();
   try {
-    const rows = f.rows.map(row => ({ ...row, installed: row.id === "codex", detected: detected.some(id => row.id === id) }));
+    const rows = f.rows.map(row => ({ ...row, installed: installed.some(id => row.id === id), detected: detected.some(id => row.id === id) }));
     const args = ["--dry-run", ...(override ? ["--config", `${override}=${path.join(f.home, "new-config")}`] : [])];
     const setup = pathToFileURL(path.resolve("src/management/setup.ts"));
     const child = spawnSync(process.execPath, ["-e", `
@@ -325,7 +327,10 @@ test.each([
       input.isTTY = process.stdout.isTTY = true;
       input.resume = input.pause = () => input;
       input.setRawMode = enabled => {
-        if (enabled) setImmediate(() => input.emit("keypress", "", { name: "return" }));
+        if (enabled) setImmediate(() => {
+          if (${toggle}) input.emit("keypress", "", { name: "space" });
+          input.emit("keypress", "", { name: "return" });
+        });
       };
       const result = await manageSetup(${JSON.stringify(args)}, false, {
         ...${JSON.stringify({ rows, home: f.home, root: f.root, dir: f.dir })},

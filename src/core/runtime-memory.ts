@@ -8,7 +8,7 @@ import { errorDetails,stopsBrowserChain } from "./failure-context.ts";
 import { screenshotResultSchema } from "./operation-results.ts";
 import type { ObserveInput,RunInput,Step } from "./registry.ts";
 import { requiresApproval } from './run-validation.ts';
-import { READ_ACTIONS,clamp,completedStepCount,isStaleTargetError,memoryMatchSchema,parseLegacyResult,rememberedStepMismatch,type MemoryCapture,type PriorResults,type ReplayOutcome,type RunStepResult,type StepExecution,type StepOutcome,type StepWarning } from "./runtime-foundation.ts";
+import { READ_ACTIONS,clamp,completedStepCount,isStaleTargetError,memoryMatchSchema,navigationWithoutDocument,parseLegacyResult,rememberedStepMismatch,type MemoryCapture,type PriorResults,type ReplayOutcome,type RunStepResult,type StepExecution,type StepOutcome,type StepWarning } from "./runtime-foundation.ts";
 import { RuntimeInteraction } from "./runtime-interaction.ts";
 import type { RuntimeSession } from "./runtime-types.ts";
 import { PAGE_PROTECTION_WARNING,TRANSITION_ACTIONS,classifyTabTransition,type TabSnapshot } from "./tab-transition.ts";
@@ -252,14 +252,14 @@ export class RuntimeMemory extends RuntimeInteraction {
     let stopped = false;
     for (const [index, step] of bound.entries()) {
       const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId: replayChainId, memoryEnabled: true, patternGrant: state?.patternGrant });
+      const noDocument = navigationWithoutDocument(step.action, outcome.value);
+      stopped = noDocument || Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
       if (outcome.ok) {
-        if (outcome.warnings?.some(stopsBrowserChain)) stopped = true;
         if (stopped || record(outcome.settled).settled === false) allOk = false;
         if (!READ_ACTIONS.has(step.action)) completedMutation = true;
-        results.push({ index, action: step.action, ok: true, ...(outcome.settled ? { settle: outcome.settled } : {}), ...(outcome.tabTransition ? { tabTransition: outcome.tabTransition } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) });
+        results.push({ index, action: step.action, ok: true, ...(noDocument ? { result: outcome.value } : {}), ...(outcome.settled ? { settle: outcome.settled } : {}), ...(outcome.tabTransition ? { tabTransition: outcome.tabTransition } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) });
         if (stopped) break;
       } else {
-        stopped = stopsBrowserChain(outcome.rawError) || Boolean(outcome.warnings?.some(stopsBrowserChain));
         allOk = false;
         const detail = outcome.error;
         uncertainMutation = !READ_ACTIONS.has(step.action) && detail.uncertain === true;
@@ -342,10 +342,10 @@ export class RuntimeMemory extends RuntimeInteraction {
       }
     }
     if (!READ_ACTIONS.has(step.action)) noteTelemetryDispatch(executionState === "completed" ? "acknowledged" : executionState === "unknown" ? "unknown" : "not_started");
+    const noDocument = navigationWithoutDocument(step.action, value);
     if (!lastError) {
       try {
-        const navigation = record(value);
-        if (step.action === "navigate" && (navigation.documentLoaded === false || navigation.isDownload === true)) {
+        if (noDocument || (step.action === "navigate" && record(value).isDownload === true)) {
           if (step.settle) throw new BrowserRuntimeError("Navigation loaded no new document. Its settle condition could not be evaluated.", { code: "SETTLE_NO_DOCUMENT" });
         } else {
           settled = await measureTelemetryStage("settle", () => this.settleStep(step, tabId, prior, session));
@@ -366,9 +366,9 @@ export class RuntimeMemory extends RuntimeInteraction {
         position: index,
         step,
         tabId,
-        success: lastError == null && !warnings.length && record(settled).settled !== false,
+        success: lastError == null && !noDocument && !warnings.length && record(settled).settled !== false,
         durationMs: Date.now() - startedAt,
-        errorCode: lastError ? errorDetails(lastError).code ?? "unknown" : record(settled).settled === false ? "SETTLE_UNVERIFIED" : null,
+        errorCode: lastError ? errorDetails(lastError).code ?? "unknown" : noDocument ? "NAVIGATION_NO_DOCUMENT" : record(settled).settled === false ? "SETTLE_UNVERIFIED" : null,
       }, session).catch(() => {});
     }
     const extras = { ...(tabTransition ? { tabTransition } : {}), ...(warnings.length ? { warnings } : {}) };

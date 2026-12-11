@@ -125,6 +125,35 @@ test("a download cannot satisfy an explicit settle with a selector from the curr
   assert.deepEqual(result.results[0].result, download);
 });
 
+for (const [replay, statusCode] of [[false, 204], [true, 205]]) {
+  test(`HTTP ${statusCode} stops ${replay ? "memory replay" : "the batch"} before acting on the old document`, async (t) => {
+    const runtime = fixture(t, replay ? [
+      { action: "navigate", hostname: "fixture.test", requiresRuntimeUrl: true },
+      { action: "click", hostname: "fixture.test", selector: "#old-page" },
+    ] : []);
+    const noDocument = { documentLoaded: false, statusCode };
+    const dispatched = [], recorded = [], finalized = [];
+    runtime.executeStep = async (step) => { dispatched.push(step.action); return noDocument; };
+    const requestHost = runtime.requestHost.bind(runtime);
+    runtime.requestHost = async (method, params, session) => {
+      if (method === "memory.recordStep") recorded.push(params);
+      if (method === "memory.finalizeChain") finalized.push(params.success);
+      return requestHost(method, params, session);
+    };
+    const result = await runtime.run({ sessionId: "fixture", memoryMode: "auto", returnMode: "summary",
+      ...(replay ? { memoryIntent: "open the page" } : {}),
+      steps: [{ action: "navigate", url: "https://fixture.test/no-content", onError: "continue" },
+        { action: "click", target: { selector: "#old-page" } }],
+    });
+    assert.deepEqual(dispatched, ["navigate"]);
+    assert.equal(result.status, "partial");
+    assert.equal(result.memory?.used === true, replay);
+    assert.deepEqual(result.results[0].result, noDocument);
+    assert.deepEqual(recorded.map(({ action, success }) => [action, success]), [["navigate", false]]);
+    assert.deepEqual(finalized, [false]);
+  });
+}
+
 test("a stale mutation without a dispatch acknowledgement requires independent verification", async (t) => {
   const runtime = fixture(t, []);
   let attempts = 0;

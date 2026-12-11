@@ -385,6 +385,7 @@ async function sendCdpCommand(tabId: number, method: string, commandParams: obje
         if (attachedTabs.get(tabId) !== ownerId || commandHealth.generation(tabId) !== epoch || tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session ||
             current.session.tabGroups?.get(tabId) !== expectedGroup)
             throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
+        options.verifyCurrent?.();
     };
     verifyCurrent();
     return dispatchCdpCommand(chrome, commandHealth, tabId, method, commandParams, { ...options, verifyCurrent }, sessionId, IS_FIREFOX ? timeoutMs =>

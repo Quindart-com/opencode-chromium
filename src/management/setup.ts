@@ -61,10 +61,11 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   if (targeted && (!targetValue || targetValue.startsWith("--") || !targetValue.split(",").every(id => id.trim()))) {
     throw new Error(`Use --targets ${harnessTargets.join(",")}, or --all for detected apps`);
   }
-  const explicit = all || managedOnly ? rows.filter(row => row.supported && (row.managed || all && !remove && (row.installed === true || configOverrides.has(row.id)))).map(row => row.id) :
+  const eligible = rows.filter(row => row.supported && (row.managed || !remove && (row.installed === true || configOverrides.has(row.id))));
+  const explicit = all || managedOnly ? eligible.filter(row => !managedOnly || row.managed).map(row => row.id) :
     targeted ? [...new Set(targetValue!.split(",").map(id => id.trim()))] : undefined;
   if (argv.includes("--json") && !explicit) return { ok: true, applied: false, harnesses: rows, runtimeDir: dir };
-  const selected = explicit ?? await selectHarnesses(rows, !remove, configOverrides);
+  const selected = explicit ?? await selectHarnesses(rows, eligible);
   if (!selected.length && !all && !managedOnly) return { ok: true, applied: false, harnesses: rows };
   for (const id of selected) if (!rows.some(row => row.id === id)) throw new Error(`Unknown harness: ${id}`);
   let succeeded = false;
