@@ -56,7 +56,7 @@ let rejectUpdatePreference = false;
 let updateStartCode = null, bridgeReconnects = 0;
 let profileLabel = "Primary";
 // Set around the rename check so the stored label arrives after the user has typed.
-let profileLoadDelayMs = 0;
+let profileLoad;
 const failedSummaryTypes = new Set();
 let additionalProfiles = [];
 const updateParams = [];
@@ -191,7 +191,10 @@ const server = http.createServer(async (req, res) => {
         result = { ok: true };
       } else result = { status: versionStatus };
       // The reply is computed now but delivered late, like a stale load racing the user's typing.
-      if (message.type === "GET_PROFILE" && profileLoadDelayMs) await new Promise(resolve => setTimeout(resolve, profileLoadDelayMs));
+      if (message.type === "GET_PROFILE" && profileLoad) {
+        profileLoad.started.resolve();
+        await profileLoad.release.promise;
+      }
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(result));
       return;
@@ -453,17 +456,27 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".profile-trigger").evaluate(el => el === document.activeElement), true);
   await page.locator(".profile-trigger").click();
-  profileLoadDelayMs = 800;
-  await page.getByRole("button", { name: "Rename this profile", exact: true }).click();
-  assert.equal(await page.getByRole("heading", { name: "Browser profile" }).evaluate(el => el === document.activeElement), true);
-  assert.equal(requests.filter(request => request.type === "GET_PROFILE_DETAILS").length, 0, "identifiers stay hidden before an explicit reveal or copy");
-  await page.getByLabel("Profile label", { exact: true }).fill("Testing");
-  await page.getByRole("button", { name: "Save label", exact: true }).click();
-  await page.getByText(fixtureMessages.profileSaved, { exact: true }).waitFor();
-  await new Promise(resolve => setTimeout(resolve, profileLoadDelayMs));
+  const waitForRpc = type => page.waitForResponse(response => response.url().endsWith("/rpc") && response.request().postDataJSON().type === type);
+  profileLoad = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  const profileRequest = page.waitForRequest(request => request.url().endsWith("/rpc") && request.postDataJSON().type === "GET_PROFILE");
+  try {
+    await page.getByRole("button", { name: "Rename this profile", exact: true }).click();
+    await profileRequest;
+    await profileLoad.started.promise;
+    assert.equal(await page.getByRole("heading", { name: "Browser profile" }).evaluate(el => el === document.activeElement), true);
+    assert.equal(requests.filter(request => request.type === "GET_PROFILE_DETAILS").length, 0, "identifiers stay hidden before an explicit reveal or copy");
+    await page.getByLabel("Profile label", { exact: true }).fill("Testing");
+    await page.getByRole("button", { name: "Save label", exact: true }).click();
+    await page.getByText(fixtureMessages.profileSaved, { exact: true }).waitFor();
+    const staleProfile = waitForRpc("GET_PROFILE");
+    profileLoad.release.resolve();
+    await (await staleProfile).finished();
+  } finally {
+    profileLoad.release.resolve();
+    profileLoad = undefined;
+  }
   const labelAfterSlowLoad = await page.getByLabel("Profile label", { exact: true }).inputValue();
   assert.equal(labelAfterSlowLoad, "Testing", `a slow profile load does not overwrite the typed label (got ${JSON.stringify(labelAfterSlowLoad)})`);
-  profileLoadDelayMs = 0;
   failedSummaryTypes.add("SET_PROFILE_LABEL");
   await page.getByLabel("Profile label", { exact: true }).fill("Unsaved name");
   await page.getByRole("button", { name: "Save label", exact: true }).click();
@@ -595,7 +608,8 @@ try {
 
   await section("Storage & cleanup");
   await page.locator("#purge-days").fill("21");
-  await page.waitForTimeout(2800);
+  const memoryPoll = page.waitForResponse(response => response.url().endsWith("/rpc") && response.request().postDataJSON().method === "memory.stats");
+  await (await memoryPoll).finished();
   assert.equal(await page.locator("#purge-days").inputValue(), "21", "polling preserves unsaved edits");
   await page.locator("#purge-days").blur();
   await page.getByText(fixtureMessages.purgeAfter.replace("$1", "21"), { exact: true }).waitFor();
@@ -691,7 +705,7 @@ try {
     updateSaveBarrier = updateStatusBarrier = undefined;
   }
   await components.filter({ hasText: fixtureMessages.componentWorker }).getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
-  await page.waitForTimeout(10100);
+  await (await waitForRpc("GET_RUNTIME_UPDATES")).finished();
   assert.equal(await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).isVisible(), true, "successful feedback survives the 10-second update poll");
 
   failedSummaryTypes.add("GET_RUNTIME_UPDATES");

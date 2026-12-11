@@ -1,0 +1,35 @@
+name: Install pinned Chromium
+description: Verify and cache the two Chrome for Testing binaries used by Playwright
+runs:
+  using: composite
+  steps:
+    - name: Read the locked Playwright version
+      id: playwright
+      shell: bash
+      run: echo "version=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: chromium
+      with:
+        path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+        key: verified-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-${{ hashFiles('.github/actions/ci-chromium/action.yml') }}
+    - name: Download and verify Chrome for Testing archives
+      if: steps.chromium.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PLAYWRIGHT_VERSION: ${{ steps.playwright.outputs.version }}
+      run: |
+        test "$PLAYWRIGHT_VERSION" = 1.65.2
+        base=https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64
+        archive=$(mktemp)
+        trap 'rm -f "$archive"' EXIT
+        install_browser() {
+          local name=$1 digest=$2 dir="$PLAYWRIGHT_BROWSERS_PATH/$3-1255"
+          curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "$base/$name.zip" -o "$archive"
+          echo "$digest  $archive" | md5sum --check --strict
+          printf '%s SHA-256 %s\n' "$name" "$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          mkdir -p "$dir"
+          unzip -q "$archive" -d "$dir"
+        }
+        # Chrome for Testing publishes these object checksums in its x-goog-hash headers.
+        install_browser chrome-linux64 b87d3ee87bef61b7ba106c40da0e0283 chromium
+        install_browser chrome-headless-shell-linux64 0492434a84607cbadea5e027be5e1b4c chromium_headless_shell

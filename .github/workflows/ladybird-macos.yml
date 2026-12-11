@@ -1,0 +1,46 @@
+name: Experimental Ladybird macOS
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ladybird-macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  npm_config_fetch_retries: 2
+
+jobs:
+  ladybird-macos-integration:
+    name: Ladybird / experimental WebDriver / Apple silicon macOS
+    runs-on: macos-15
+    timeout-minutes: 8
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/ci-dependencies
+      - uses: ./.github/actions/pack-ci-candidate
+      - name: Install the packaged consumer
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./*.tgz
+          echo "LADYBIRD_TEST_PACKAGE=$RUNNER_TEMP/ladybird-consumer/node_modules/opencode-chromium" >> "$GITHUB_ENV"
+      - name: Test pinned Ladybird alpha
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir ladybird-mount "Ladybird Test"
+          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://download.ladybird.org/macos/2026.47.7/ladybird-2026.47.7-macOS-arm64.dmg -o ladybird.dmg
+          echo 'd3647babc442aca475354b19158045cd5b5f40f4be92fe55762be8eb90727ed8  ladybird.dmg' | shasum -a 256 --check
+          hdiutil attach ladybird.dmg -mountpoint "$PWD/ladybird-mount" -nobrowse -readonly
+          trap 'hdiutil detach "$PWD/ladybird-mount"' EXIT
+          ditto ladybird-mount/Ladybird.app "Ladybird Test/Ladybird.app"
+          export LADYBIRD_TEST_DRIVER="$PWD/Ladybird Test/Ladybird.app/Contents/MacOS/WebDriver"
+          test -x "$LADYBIRD_TEST_DRIVER"
+          node "$GITHUB_WORKSPACE/scripts/verify-ladybird.js"
