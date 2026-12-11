@@ -18,7 +18,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
   npm_config_fetch_retries: 2
   npm_config_fetch_timeout: 30000
   npm_config_fetch_retry_maxtimeout: 5000

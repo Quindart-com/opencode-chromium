@@ -57,6 +57,8 @@ let updateStartCode = null, bridgeReconnects = 0;
 let profileLabel = "Primary";
 // Set around the rename check so the stored label arrives after the user has typed.
 let profileLoad;
+const delayedProfileLabel = "Delayed profile";
+let polledQuotaBytes;
 const failedSummaryTypes = new Set();
 let additionalProfiles = [];
 const updateParams = [];
@@ -157,7 +159,10 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "SET_UPLOAD_SETTINGS") { uploadSettings = { allowWithoutConfirmation: message.allowWithoutConfirmation === true }; result = { result: uploadSettings }; }
       else if (message.type === "MEMORY_CALL") {
         if (message.method === "memory.profiles") result = { currentProfileId: "primary", profiles: [...store.profiles.list().map((profile) => ({ ...profile, connected: true })), ...additionalProfiles] };
-        else if (message.method === "memory.stats") result = store.status(message.params);
+        else if (message.method === "memory.stats") {
+          result = store.status(message.params);
+          if (polledQuotaBytes !== undefined) result.quota_bytes = polledQuotaBytes;
+        }
         else if (message.method === "memory.configure") result = store.configure(message.params);
         else if (message.method === "memory.enable") result = store.enable();
         else if (message.method === "memory.disable") result = store.disable();
@@ -191,9 +196,9 @@ const server = http.createServer(async (req, res) => {
         result = { ok: true };
       } else result = { status: versionStatus };
       // The reply is computed now but delivered late, like a stale load racing the user's typing.
-      if (message.type === "GET_PROFILE" && profileLoad) {
-        profileLoad.started.resolve();
-        await profileLoad.release.promise;
+      if (message.type === "GET_PROFILE" && profileLoad && req.headers["x-fixture-rename"] === "true") {
+        result.profile.profileLabel = delayedProfileLabel;
+        await profileLoad.promise;
       }
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(result));
@@ -314,7 +319,10 @@ try {
     }, management: { getSelf: async () => JSON.parse(sessionStorage.getItem("store-review-install") || "{}") }, runtime: {
       id: "fixture", getURL: value => value, getManifest: () => ({ version }),
       connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, disconnect() {} }),
-      sendMessage: message => fetch("/rpc", { method: "POST", body: JSON.stringify(message) }).then(response => response.json()),
+      sendMessage: message => fetch("/rpc", {
+        method: "POST", body: JSON.stringify(message),
+        headers: message.type === "GET_PROFILE" && document.querySelector("#profile-form") ? { "x-fixture-rename": "true" } : {},
+      }).then(response => response.json()),
     } };
   }, { messages: fixtureMessages, version: currentVersion });
   const screenshotDir = path.join(root, process.argv.includes("--screenshots") ? "docs/images/extension" : "reports/popup-review");
@@ -456,27 +464,35 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".profile-trigger").evaluate(el => el === document.activeElement), true);
   await page.locator(".profile-trigger").click();
-  const waitForRpc = type => page.waitForResponse(response => response.url().endsWith("/rpc") && response.request().postDataJSON().type === type);
-  profileLoad = { started: Promise.withResolvers(), release: Promise.withResolvers() };
-  const profileRequest = page.waitForRequest(request => request.url().endsWith("/rpc") && request.postDataJSON().type === "GET_PROFILE");
+  profileLoad = Promise.withResolvers();
+  const profileRequests = [];
+  const bothProfileRequests = page.waitForEvent("request", request => {
+    if (request.url().endsWith("/rpc") && request.headers()["x-fixture-rename"] === "true") profileRequests.push(request);
+    return profileRequests.length === 2;
+  });
+  const profileInput = page.getByLabel("Profile label", { exact: true });
   try {
     await page.getByRole("button", { name: "Rename this profile", exact: true }).click();
-    await profileRequest;
-    await profileLoad.started.promise;
+    await bothProfileRequests;
     assert.equal(await page.getByRole("heading", { name: "Browser profile" }).evaluate(el => el === document.activeElement), true);
     assert.equal(requests.filter(request => request.type === "GET_PROFILE_DETAILS").length, 0, "identifiers stay hidden before an explicit reveal or copy");
-    await page.getByLabel("Profile label", { exact: true }).fill("Testing");
-    await page.getByRole("button", { name: "Save label", exact: true }).click();
-    await page.getByText(fixtureMessages.profileSaved, { exact: true }).waitFor();
-    const staleProfile = waitForRpc("GET_PROFILE");
-    profileLoad.release.resolve();
-    await (await staleProfile).finished();
+    await profileInput.fill("Testing");
+    profileLoad.resolve();
+    await Promise.all(profileRequests.map(async request => {
+      const response = await request.response();
+      assert.ok(response?.ok(), "both held profile reads completed");
+      await response.finished();
+    }));
+    // The shell shows the loaded name, and the form enables Copy selector once its own profile is set.
+    await page.locator(".subpage-header p").filter({ hasText: delayedProfileLabel }).waitFor();
+    await page.getByRole("button", { name: fixtureMessages.copySelectorAction, exact: true }).and(page.locator(":enabled")).waitFor();
+    assert.equal(await profileInput.inputValue(), "Testing", "a slow profile load does not overwrite the typed label");
   } finally {
-    profileLoad.release.resolve();
+    profileLoad.resolve();
     profileLoad = undefined;
   }
-  const labelAfterSlowLoad = await page.getByLabel("Profile label", { exact: true }).inputValue();
-  assert.equal(labelAfterSlowLoad, "Testing", `a slow profile load does not overwrite the typed label (got ${JSON.stringify(labelAfterSlowLoad)})`);
+  await page.getByRole("button", { name: "Save label", exact: true }).click();
+  await page.getByText(fixtureMessages.profileSaved, { exact: true }).waitFor();
   failedSummaryTypes.add("SET_PROFILE_LABEL");
   await page.getByLabel("Profile label", { exact: true }).fill("Unsaved name");
   await page.getByRole("button", { name: "Save label", exact: true }).click();
@@ -608,8 +624,11 @@ try {
 
   await section("Storage & cleanup");
   await page.locator("#purge-days").fill("21");
-  const memoryPoll = page.waitForResponse(response => response.url().endsWith("/rpc") && response.request().postDataJSON().method === "memory.stats");
-  await (await memoryPoll).finished();
+  polledQuotaBytes = 600 * 1024 * 1024;
+  // The slider updates in the same effect that would reset the edited purge value.
+  await page.locator("#quota-now").filter({ hasText: /^600\.0 MiB$/ }).waitFor();
+  await page.waitForFunction(() => document.querySelector("#quota-slider")?.value === "600");
+  polledQuotaBytes = undefined;
   assert.equal(await page.locator("#purge-days").inputValue(), "21", "polling preserves unsaved edits");
   await page.locator("#purge-days").blur();
   await page.getByText(fixtureMessages.purgeAfter.replace("$1", "21"), { exact: true }).waitFor();
@@ -704,8 +723,10 @@ try {
     releaseSave(); releaseStatus();
     updateSaveBarrier = updateStatusBarrier = undefined;
   }
-  await components.filter({ hasText: fixtureMessages.componentWorker }).getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
-  await (await waitForRpc("GET_RUNTIME_UPDATES")).finished();
+  const worker = components.filter({ hasText: fixtureMessages.componentWorker });
+  await worker.getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
+  runtimeUpdates.components.find(component => component.component === "active-worker").version = "1.9.3";
+  await worker.getByText("1.9.3", { exact: true }).waitFor();
   assert.equal(await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).isVisible(), true, "successful feedback survives the 10-second update poll");
 
   failedSummaryTypes.add("GET_RUNTIME_UPDATES");
