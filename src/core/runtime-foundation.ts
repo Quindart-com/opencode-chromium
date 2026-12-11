@@ -44,7 +44,7 @@ export function summarizeStepResult(item: RunStepResult) { const { result, ...re
 type OutcomeExtras = { tabTransition?: TabTransition; warnings?: StepWarning[] };
 export type StepOutcome = ({ ok: true; value: unknown; settled: unknown; executionState: string } | { ok: false; error: ReturnType<typeof errorDetails>; rawError: unknown; value: unknown; settled: unknown; executionState: string }) & OutcomeExtras;
 export type ReplayOutcome = { used: true; stepsReused: number; results: RunStepResult[]; failed?: boolean } | { used?: false; fallback: true; supersedes?: number | null } | null;
-export type StepExecution = { step: Step; index: number; tabId: number; prior: PriorResults; session: RuntimeSession; chainId: string; memoryEnabled: boolean; patternGrant?: string };
+export type StepExecution = { step: Step; index: number; tabId: number; prior: PriorResults; session: RuntimeSession; chainId: string; memoryEnabled: boolean; patternGrant?: string; reusedTab?: "session" | "settled" };
 export type ScreenshotOptions = { fullPage?: boolean; format?: "png" | "jpeg" | "webp"; quality?: number; timeoutMs?: number; delivery?: "artifact" | "inline" };
 export type ResultPayload = Record<string, unknown> & { ok: boolean; status: string; sessionId: string; summary?: string };
 export const APPROVAL_TTL_MS = 5 * 60 * 1000;
@@ -132,7 +132,7 @@ export function rememberedStepMismatch(remembered: RecipeStep, source: Step | un
 
 export class RuntimeFoundation {
   readonly operationScope = new AsyncLocalStorage<{ frameId?: string; deadlineAt?: number; inputMode?: "auto" | "pointer" | "dom" }>();
-  readonly claimScope = new AsyncLocalStorage<{ sessionId: string; profileId: string }>();
+  readonly runScope = new AsyncLocalStorage<RuntimeSession>();
   readonly artifacts: ArtifactStore;
   readonly ladybird = new LadybirdBackend();
   readonly approvalTtlMs: number;
@@ -173,8 +173,8 @@ export class RuntimeFoundation {
   }
 
   async requestHost(method: string, params: Record<string, unknown> = {}, session: RuntimeSession | null = null) {
-    const claim = this.claimScope.getStore();
-    const profileId = claim && claim.sessionId === session?.sessionId ? claim.profileId : session?.profileId;
+    const run = this.runScope.getStore();
+    const profileId = run && run.sessionId === session?.sessionId ? run.profileId : session?.profileId;
     if (profileId === LADYBIRD_PROFILE && this.hostRequest === browserRequest && method.startsWith("memory.")) return this.ladybird.requestMemory(method, params);
     return this.hostRequest(method, params, profileId ? { profileId } : {});
   }
@@ -214,11 +214,11 @@ export class RuntimeFoundation {
     const definition = (this.observationOperations as Record<string, BrowserOperation>)[name] ?? tools[name];
     if (!definition) throw new Error(`Legacy operation is unavailable: ${name}`);
     const parsed = z.object(definition.args).parse(args ?? {});
-    const owner = this.sessions.get(sessionId);
+    const run = this.runScope.getStore();
+    const owner = run?.sessionId === sessionId ? run : this.sessions.get(sessionId);
     const scope = this.operationScope.getStore();
-    const claim = this.claimScope.getStore();
     const context = { ...scope, sessionID: sessionId, agent: "agent-browser-core", urlPolicy: this.urlPolicy, filePolicy: this.filePolicy,
-      ...(claim?.sessionId === sessionId ? { profileId: claim.profileId } : {}),
+      ...(run?.sessionId === sessionId && run.profileId ? { profileId: run.profileId } : {}),
       ...(scope?.inputMode ?? owner?.inputMode ? { inputMode: scope?.inputMode ?? owner?.inputMode } : {}),
       ...(owner?.cursor === false ? { cursor: false } : {}),
       ...(owner?.guardedHosts.size ? { guardedHosts: owner.guardedHosts } : {}),

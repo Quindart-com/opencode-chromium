@@ -57,16 +57,11 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         }
         if (stored.claim) {
           const claim = stored.claim, session = this.getSession(sessionId);
-          return await this.claimScope.run({ sessionId, profileId: claim.profileId }, async () => {
+          const claimed = { ...session, profileId: claim.profileId, activeTabId: claim.tab.id };
+          return await this.runScope.run(claimed, async () => {
             const tab = await this.commitTabClaim(session, claim, stored.expiresAt);
             if (!stored.request) return { ...contractMetadata(), ok: true, status: "ready", sessionId, profileId: claim.profileId, activeTabId: tab.id, environment: session.environment ?? {}, result: tab };
-            // The chain keeps its approved target if another call changes the session selection.
-            const claimed = { ...session, profileId: claim.profileId, activeTabId: tab.id };
-            try {
-              return await this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context.deadlineAt, claimed);
-            } finally {
-              if (session.profileId === claim.profileId && session.activeTabId === tab.id) session.activeTabId = claimed.activeTabId;
-            }
+            return this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context.deadlineAt, claimed);
           });
         }
         if (!stored.request) throw new Error("Approval requires a browser action");
@@ -107,12 +102,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
   }
 
   private async runRequest(request: RunInput & { steps: Step[] }, sessionId: string, approved: boolean, deadlineAt?: number, claimedSession?: RuntimeSession) {
-    const session = claimedSession ?? this.getSession(sessionId);
-    session.activeRuns = (session.activeRuns ?? 0) + 1;
-    try {
-      if (request.inputMode) session.inputMode = request.inputMode;
-      if (request.cursor !== undefined) session.cursor = request.cursor;
-      if (!claimedSession) await this.selectProfile(session, request.profile);
+    const owner = this.getSession(sessionId);
+    const run = async (session: RuntimeSession) => {
       // A new tab whose first step opens a page an agent tab already shows reuses that tab and skips the
       // navigation, keeping its state. An explicit reload step still refreshes it.
       const first = request.steps[0];
@@ -121,6 +112,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const reused = reuse?.reused;
       const openElsewhere = reuse?.openElsewhere ? { note: "Another agent still controls this page, so this run opened its own tab. That agent can finalize the tab to let others pick it up." } : undefined;
       const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab);
+      if (!claimedSession && owner.profileId === session.profileId) owner.activeTabId = tabId;
       let correctiveCandidate: number | null = null;
       // Site capabilities use live consent and receipts. A learned page recipe
       // cannot stand in for their results or replay a proposal.
@@ -163,14 +155,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const memoryEnabled = memoryRequested && this.memoryRecordingEnabled(memoryState);
       try {
         for (const [index, step] of request.steps.entries()) {
-          if (index === 0 && reused) {
-            results.push({ index, id: step.id ?? null, action: step.action, ok: true,
-              result: { tabId, url: step.url, reusedTab: reused, note: reused === "settled"
-                ? "Picked up a finished agent tab already on this page; use a reload step for a fresh load."
-                : "This session already had the page open; use a reload step for a fresh load." } });
-            continue;
-          }
-          const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant: memoryState?.patternGrant });
+          const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant: memoryState?.patternGrant, reusedTab: index === 0 ? reused : undefined });
           stopped = Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
           if (!outcome.ok) {
             failed = true;
@@ -226,7 +211,20 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         ...(openElsewhere ? { openElsewhere } : {}),
         ...(postObservation !== undefined ? { observation: postObservation } : {}),
       }, sessionId, clamp(request.maxChars, 4096, 512, 20000), "run");
-    } finally { session.activeRuns -= 1; }
+    };
+    // Count every chain on the shared session, including approved claims. Keep the
+    // selected profile and tab stable through dispatch, replay and post-observation.
+    owner.activeRuns = (owner.activeRuns ?? 0) + 1;
+    try {
+      const selection = claimedSession ?? owner;
+      const profile = claimedSession ? null : await this.selectProfile(owner, request.profile);
+      if (request.inputMode) selection.inputMode = request.inputMode;
+      if (request.cursor !== undefined) selection.cursor = request.cursor;
+      if (claimedSession) return await run(claimedSession);
+      const profileId = profile?.profileId ?? owner.profileId;
+      const session = { ...owner, profileId, activeTabId: owner.profileId === profileId ? owner.activeTabId : null };
+      return await this.runScope.run(session, () => run(session));
+    } finally { owner.activeRuns -= 1; }
   }
 
   async observe(args: ObserveInput, context: BrowserContext = {}) {

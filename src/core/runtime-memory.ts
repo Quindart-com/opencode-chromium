@@ -122,6 +122,8 @@ export class RuntimeMemory extends RuntimeInteraction {
         case "close": {
           const result = await this.invoke("browser_close_tab", ({ tabId }), session.sessionId);
           session.configuredTabs?.delete(`${session.profileId}:${tabId}`);
+          const owner = this.sessions.get(session.sessionId);
+          if (owner?.profileId === session.profileId && owner.activeTabId === tabId) owner.activeTabId = null;
           session.activeTabId = null;
           return result;
         }
@@ -315,20 +317,24 @@ export class RuntimeMemory extends RuntimeInteraction {
     }, session);
   }
 
-  async executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant }: StepExecution): Promise<StepOutcome> {
+  async executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant, reusedTab }: StepExecution): Promise<StepOutcome> {
     const startedAt = Date.now();
     const label = step.target?.query;
     const canShare = patternGrant && memoryEnabled && typeof label === "string" && Object.keys(step.target ?? {}).every(key => key === "query" || key === "role") &&
       (step.action === "find" || (step.action === "assert" && step.condition !== "not-exists"));
     const ticket = canShare ? await this.requestHost("memory.beginPattern", { sessionId: session.sessionId, tabId, patternGrant, query: label }, session).catch(() => null) : null;
     const attempts = READ_ACTIONS.has(step.action) ? (step.retry ?? 0) + 1 : 1;
-    let value;
+    // Reuse skips dispatch and its automatic wait. Explicit conditions and step
+    // references still use the normal policy, including onError and timeouts.
+    let value: unknown = reusedTab && { tabId, url: step.url, reusedTab, note: reusedTab === "settled"
+      ? "Picked up a finished agent tab already on this page; use a reload step for a fresh load."
+      : "This session already had the page open; use a reload step for a fresh load." };
     let lastError = null;
     let settled = null;
     let executionState = "not_started";
     const watchTab = TRANSITION_ACTIONS.has(step.action);
     const tabsBefore = watchTab ? await this.sessionTabs(session) : null;
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
+    for (let attempt = 0; !reusedTab && attempt < attempts; attempt += 1) {
       if (attempt > 0) noteTelemetryRetry();
       try {
         value = await measureTelemetryStage("action", () => this.executeStep(step, tabId, prior, session, chainId, index));
@@ -341,8 +347,8 @@ export class RuntimeMemory extends RuntimeInteraction {
         if (record(error).retryable === false || stopsBrowserChain(error)) break;
       }
     }
-    if (!READ_ACTIONS.has(step.action)) noteTelemetryDispatch(executionState === "completed" ? "acknowledged" : executionState === "unknown" ? "unknown" : "not_started");
-    if (!lastError) {
+    if (!reusedTab && !READ_ACTIONS.has(step.action)) noteTelemetryDispatch(executionState === "completed" ? "acknowledged" : executionState === "unknown" ? "unknown" : "not_started");
+    if (!lastError && (!reusedTab || step.settle)) {
       try {
         settled = await measureTelemetryStage("settle", () => this.settleStep(step, tabId, prior, session));
       } catch (error) {

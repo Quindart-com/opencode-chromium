@@ -124,17 +124,63 @@ test("a settled tab from another agent is picked up, and a busy one is only repo
   } finally { await close(); }
 });
 
-test("no tab is reused while another run in the same session is active", async () => {
+test("a reused page must satisfy explicit settle conditions before later steps run", async () => {
+  for (const source of ["session", "settled"]) {
+    const { runtime, executed, close } = runtimeWithTabs(
+      source === "session" ? [{ id: 8, url: steps[0].url }] : [], () => ({ id: 8, reusedTab: "settled" }),
+    );
+    try {
+      const invoke = runtime.invoke;
+      let ready = false;
+      runtime.invoke = async (name, args) => {
+        if (name !== "browser_locator_count") return invoke(name, args);
+        assert.deepEqual(args, { tabId: 8, selector: "#ready" });
+        return { count: Number(ready) };
+      };
+      delete runtime.settleStep;
+      const settle = { condition: "exists", target: { selector: "#ready" }, timeoutMs: 100 };
+      const request = { sessionId: "s", tab: { mode: "new" }, steps: [{ ...steps[0], settle }, { action: "find", value: "ready" }], returnMode: "all" };
+      const absent = await runtime.run(request);
+      assert.equal(absent.ok, false, JSON.stringify(absent));
+      assert.equal(absent.results[0].error.code, "SETTLE_TIMEOUT");
+      assert.equal(absent.results[0].error.uncertain, false);
+      assert.deepEqual(executed, []);
+      ready = true;
+      const present = await runtime.run(request);
+      assert.equal(present.ok, true, JSON.stringify(present));
+      assert.equal(present.results[0].result.reusedTab, source);
+      assert.deepEqual(present.results[0].settle, { condition: "exists", settled: true });
+      assert.deepEqual(executed, [["find", 8]]);
+    } finally { await close(); }
+  }
+});
+
+test("overlapping runs select separate tabs and observe their own results", async () => {
   const { runtime, close } = runtimeWithTabs([{ id: 8, url: steps[0].url }], params => {
     assert.equal(params.reuseUrl, undefined);
     return { id: 99 };
   });
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  runtime.executeStep = async (_, tabId) => {
+    if (tabId === 8) { started.resolve(); await resume.promise; }
+    return { tabId };
+  };
+  runtime.observeValue = async (_, tabId) => ({ tabId });
+  const request = { sessionId: "s", tab: { mode: "new" }, steps, postObserve: { mode: "read" } };
+  const first = runtime.run(request);
   try {
-    runtime.getSession("s").activeRuns = 1;
-    const result = await runtime.run({ sessionId: "s", tab: { mode: "new" }, steps });
-    assert.equal(result.tabId, 99, JSON.stringify(result));
+    await Promise.race([started.promise, first.then(result => assert.fail(JSON.stringify(result)))]);
+    const second = await runtime.run(request);
+    assert.equal(second.tabId, 99, JSON.stringify(second));
+    assert.equal(second.observation.tabId, 99);
     assert.equal(runtime.getSession("s").activeRuns, 1);
-  } finally { await close(); }
+    resume.resolve();
+    const result = await first;
+    assert.equal(result.observation.tabId, 8);
+    assert.equal(result.tabId, 8);
+    assert.equal(runtime.getSession("s").activeTabId, 99);
+    assert.equal(runtime.getSession("s").activeRuns, 0);
+  } finally { resume.resolve(); await first; await close(); }
 });
 
 test("an explicit reload in the current tab still runs", async () => {
