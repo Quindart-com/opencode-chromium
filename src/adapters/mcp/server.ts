@@ -196,7 +196,13 @@ export async function serveStdio(options: ServerOptions, runtime: AgentBrowserRu
   const server = await createServer({ runtime, fallbackSessionId });
   const onclose = server.server.onclose;
   server.server.onclose = () => { onclose?.(); void runtime.close(); };
-  await server.connect(new StdioServerTransport());
+  const transport = new StdioServerTransport();
+  const send = transport.send.bind(transport);
+  transport.send = async message => {
+    await send(message);
+    if ("result" in message && Array.isArray(message.result.tools)) void runtime.legacyToolsPromise.catch(() => {});
+  };
+  await server.connect(transport);
   return server;
 }
 
