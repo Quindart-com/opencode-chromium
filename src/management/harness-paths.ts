@@ -3,6 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { harnessEnv,type HarnessId } from "../shared/harnesses.ts";
 
+function preferExistingLegacy(current: string, legacy: string) {
+  return !fs.existsSync(current) && fs.existsSync(legacy) ? legacy : current;
+}
+
 /** Standard config locations, respecting each harness's environment overrides. */
 export function harnessConfigPath(client: HarnessId, home = os.homedir()) {
   const target = client === "opencode-mcp" ? "opencode" : client;
@@ -16,14 +20,11 @@ export function harnessConfigPath(client: HarnessId, home = os.homedir()) {
   if (client === "dsh") return path.join(process.env.DSH_HOME ?? path.join(home, ".dsh"), "profiles", "web", "cordis.patch.yml");
   if (client === "claude-code") return path.join(process.env.CLAUDE_CONFIG_DIR ?? home, ".claude.json");
   if (client === "claude-desktop") return path.join(process.platform === "win32" ? roaming : appSupport, "Claude", "claude_desktop_config.json");
-  if (client === "antigravity") {
-    const current = path.join(home, ".gemini", "config", "mcp_config.json");
-    const legacy = path.join(home, ".gemini", "antigravity", "mcp_config.json");
-    return !fs.existsSync(current) && fs.existsSync(legacy) ? legacy : current;
-  }
+  if (client === "antigravity") return preferExistingLegacy(path.join(home, ".gemini", "config", "mcp_config.json"), path.join(home, ".gemini", "antigravity", "mcp_config.json"));
   if (client === "codex") return path.join(process.env.CODEX_HOME ?? path.join(home, ".codex"), "config.toml");
   if (client === "cursor") return path.join(home, ".cursor", "mcp.json");
-  if (client === "windsurf") return path.join(process.platform === "win32" ? roaming : xdgConfig, "devin", "mcp_config.json");
+  if (client === "windsurf") return preferExistingLegacy(path.join(process.platform === "win32" ? roaming : xdgConfig, "devin", "mcp_config.json"),
+    path.join(home, ".codeium", "windsurf", "mcp_config.json"));
   if (client === "vscode") return path.join(process.platform === "win32" ? roaming : process.platform === "darwin" ? appSupport : xdgConfig, "Code", "User", "mcp.json");
   if (client === "gemini-cli") return path.join(process.env.GEMINI_CLI_HOME ?? home, ".gemini", "settings.json");
   if (client === "cline") {

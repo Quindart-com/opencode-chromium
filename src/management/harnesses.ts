@@ -45,7 +45,10 @@ export function harnessVersion(binary: string | null): string | null {
   const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 3000, windowsHide: true });
   return result.status === 0 ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] ?? null : null;
 }
-export function detectHarnesses(home = os.homedir(), { versions = true } = {}): Harness[] {
+export function harnessServerPath(dir: string, client: HarnessId) {
+  return path.join(dir, client === "opencode" ? "plugin.mjs" : "mcp.mjs");
+}
+export function detectHarnesses(home = os.homedir(), { versions = true, dir = runtimeDir() } = {}): Harness[] {
   return harnessTargets.map(id => {
     const definition = harnessDefinitions[id], supported = id !== "claude-desktop" || process.platform !== "linux";
     let filePath = harnessConfigPath(id, home);
@@ -74,7 +77,7 @@ export function detectHarnesses(home = os.homedir(), { versions = true } = {}): 
     return { id, label: definition.label, configPath: filePath, supported, installed, detected: Boolean(installed || config),
       version: id !== "antigravity" && !editor && (versions || /\.(cmd|ps1)$/i.test(binary ?? "")) ? harnessVersion(binary) : null,
       executable: binary, restart: editor || id === "claude-desktop" || id === "antigravity" ? "desktop" as const : "terminal" as const,
-      managed: config && managedConfiguration(fs.readFileSync(filePath, "utf8"), id, path.join(runtimeDir(), "plugin.mjs")) };
+      managed: config && managedConfiguration(fs.readFileSync(filePath, "utf8"), id, harnessServerPath(dir, id)) };
   });
 }
 
@@ -88,6 +91,6 @@ export function planHarness(harness: Harness, runtimeDir: string, action: "insta
   const before = fs.existsSync(harness.configPath) ? fs.readFileSync(harness.configPath, "utf8") : null;
   const after = planConfiguration(before ?? "", { client: harness.id, action,
     interpreter: interpreter ?? (action === "install" && harness.id !== "opencode" ? chooseNodeRuntime(runtimeDir) : undefined),
-    version: harness.version ?? undefined, serverPath: path.join(runtimeDir, harness.id === "opencode" ? "plugin.mjs" : "mcp.mjs") });
+    version: harness.version ?? undefined, serverPath: harnessServerPath(runtimeDir, harness.id) });
   return { filePath: harness.configPath, before, after: action === "uninstall" && before === null ? null : after };
 }
