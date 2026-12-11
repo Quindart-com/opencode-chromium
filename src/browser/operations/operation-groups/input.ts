@@ -7,7 +7,7 @@ import { domSnapshotExpression } from '../snapshot-expressions.ts';
 
 export function createInputOperations(dependencies: Dependencies) {
   const views = new Map<string, NativeView>();
-  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
+  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, ensureAttached, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
   return {
       browser_move: defineTabOperation({
         description: "Move the visible OpenCode cursor overlay in a Chromium tab.",
@@ -237,6 +237,7 @@ export function createInputOperations(dependencies: Dependencies) {
           const profileId = await resolveSessionProfileId(context);
           const target = { ...context, profileId };
           const key = JSON.stringify([sessionKey(context), profileId, args.tabId]);
+          await ensureAttached(target, args.tabId, profileId);
           const [snapshot, metrics] = await Promise.all([
             cdp(target, args.tabId, "DOMSnapshot.captureSnapshot", { computedStyles: VIEW_STYLES, includeDOMRects: false }),
             cdp(target, args.tabId, "Page.getLayoutMetrics", {}),
