@@ -90,6 +90,7 @@ const server = http.createServer(async (req, res) => {
         await new Promise(resolve => setTimeout(resolve, 400));
         return res.end('{"state":"requested"}');
       }
+      if (req.url === "/v1/catalog-status") return res.end('{"state":"ready"}');
       throw Error(`Unexpected registry request: ${req.url}`);
     }
     if (req.url === "/fixture-bootstrap.js") { res.setHeader("Content-Type", "text/javascript"); res.end(`globalThis.chrome = { i18n: { getUILanguage: () => "en", getMessage: (key, values) => { let result = (${JSON.stringify(fixtureMessages)})[key] || key; for (const [index, value] of (Array.isArray(values) ? values : values === undefined ? [] : [values]).entries()) result = result.replaceAll("$" + (index + 1), value); return result; } }, storage: { local: { get: async () => ({localModelDeprecationDismissed:${storeFixture}}), set: async () => {} } }, runtime: { id: "fixture", getURL: value => value, getManifest: () => ({version:${JSON.stringify(fixtureVersion)}}), connect: () => ({onMessage:{addListener(){}},onDisconnect:{addListener(){}},disconnect(){}}), sendMessage: message => fetch("/rpc", {method:"POST",body:JSON.stringify(message)}).then(r=>r.json()) } };`); return; }
@@ -240,7 +241,8 @@ async function verifySiteApis(screenshotDir) {
     await list.getByText(fixtureMessages.generateApiUnavailable, { exact: true }).waitFor();
     const { enabled, sharing } = (await message("GET_SITE_SETTINGS")).result;
     assert.equal(enabled && sharing, true);
-    assert.deepEqual(registryTraffic, ["/v1/demand-index", "/v1/catalog-request"]);
+    await list.getByText(fixtureMessages.generateApiReady, { exact: true }).waitFor();
+    assert.deepEqual(registryTraffic, ["/v1/demand-index", "/v1/catalog-request", "/v1/catalog-status"]);
     await capture("c-requested");
 
     await panel.locator("#open-settings").click();

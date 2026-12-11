@@ -23,7 +23,7 @@ test("generation uses local profile rankings and sends only the requested eligib
       index: async origin => { lookups++; return index(origin); },
       send: async (origin, route, input) => {
         calls.push([origin, route, input]);
-        return { state: "requested" };
+        return { state: route === "catalog-status" ? "ready" : "requested" };
       },
     });
     expect(await generation.list()).toEqual({ sites: [], scope: expect.any(String) });
@@ -65,13 +65,16 @@ test("generation uses local profile rankings and sends only the requested eligib
     destination = "fixture";
     expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "requested" });
     expect(calls).toEqual([["fixture", "catalog-request", { v: 1, site: "second.example" }]]);
+    expect(await generation.request({ site: "second.example", scope, statusOnly: true })).toEqual({ state: "ready" });
+    expect(calls.at(-1)).toEqual(["fixture", "catalog-status", { v: 1, site: "second.example" }]);
     const previousLookups = lookups;
     const pending = generation.list();
     patterns.configure(profile, false);
     expect(await pending).toEqual({ sites: [] });
     expect(await generation.list()).toEqual(beforeConsent);
     expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "unavailable" });
+    expect(await generation.request({ site: "second.example", scope, statusOnly: true })).toEqual({ state: "unavailable" });
     expect(lookups).toBe(previousLookups + 1);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
   } finally { db.close(); }
 });

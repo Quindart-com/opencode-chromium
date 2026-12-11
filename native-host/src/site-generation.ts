@@ -6,7 +6,7 @@ import { configuredRegistryOrigin, signedRegistryRequest } from "../../src/site-
 import { publisherDemandIndex } from "../../src/site-registry/demand-policy.ts";
 import type { Database } from "./memory/database.ts";
 
-const inputSchema = z.strictObject({ site: catalogSite, scope: z.string().regex(/^[a-f0-9]{64}$/) });
+const inputSchema = z.strictObject({ site: catalogSite, scope: z.string().regex(/^[a-f0-9]{64}$/), statusOnly: z.literal(true).optional() });
 const resultSchema = z.strictObject({ state: z.enum(["requested", "ready", "unavailable"] satisfies SiteGenerationState[]) });
 const hostnameRow = z.object({ hostname: catalogSite });
 
@@ -44,7 +44,7 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
       return { sites: [...supported, ...unavailable], scope, unavailable };
     },
     async request(input: unknown) {
-      const { site, scope } = inputSchema.parse(input);
+      const { site, scope, statusOnly } = inputSchema.parse(input);
       const profile = activeProfile();
       const grant = profile && patternGrant(profile);
       if (!profile || !grant) return { state: "unavailable" };
@@ -56,9 +56,9 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
       if (!current(profile, destination, grant) || !hostnames.filter(hostname => supported.has(hostname)).slice(0, 3).includes(site))
         return { state: "unavailable" };
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-      const result = await send(destination, "catalog-request", { v: 1, site },
+      const result = await send(destination, statusOnly ? "catalog-status" : "catalog-request", { v: 1, site },
         privateKey.export({ format: "pem", type: "pkcs8" }), AbortSignal.timeout(8000));
-      return resultSchema.parse(result);
+      return current(profile, destination, grant) ? resultSchema.parse(result) : { state: "unavailable" };
     },
   };
 }

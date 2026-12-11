@@ -54,7 +54,24 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
 }) {
   const [state, setState] = useState<SiteGenerationState | "sending" | "failed" | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
-  const disabled = unavailable || (state !== null && state !== "failed");
+  const disabled = unavailable || state === "sending" || state === "requested" || state === "ready";
+  useEffect(() => {
+    if (state !== "requested" || unavailable || needsConsent) return;
+    let active = true, timer = 0;
+    const deadline = Date.now() + 180_000;
+    async function poll() {
+      const response = await sendMessage<{ result?: { state: SiteGenerationState } }>({
+        type: "REQUEST_SITE_GENERATION", params: { site, scope, statusOnly: true },
+      }).catch(() => null);
+      if (!active) return;
+      const next = response?.result?.state;
+      if (next && next !== "requested") setState(next);
+      else if (Date.now() >= deadline) setState("failed");
+      else timer = window.setTimeout(poll, 5000);
+    }
+    timer = window.setTimeout(poll, 5000);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [state, site, scope, unavailable, needsConsent]);
   async function request(turnOn = false) {
     setSaveFailed(false);
     setState("sending");
@@ -73,12 +90,13 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
     state === "ready" ? "generateApiReady" : unavailable || state === "unavailable" ? "generateApiUnavailable" : "generateApi");
   return <li>
     <div className="generate-api-row"><span>{site}</span>
+      {state === "unavailable" && !unavailable && <span role="status">{label}</span>}
       {disabled ? <span role="status">{label}</span> : <button className="button-mini" type="button" aria-label={t("generateApiFor", site)}
         disabled={confirming} onClick={event => {
           if (!event.nativeEvent.isTrusted) return;
           if (needsConsent) onConfirm();
           else void request();
-        }}>{state === "failed" ? t("retry") : label}</button>}
+        }}>{state === "failed" || state === "unavailable" ? t("retry") : label}</button>}
     </div>
     {confirming && <div className="generate-api-confirm">
       <p>{t("generateApiConsent")}</p>
