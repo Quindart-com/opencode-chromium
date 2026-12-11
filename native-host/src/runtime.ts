@@ -156,8 +156,9 @@ function reconcileSiteApis(profile: string) {
   if (!patterns?.consentScope(profile)) return;
   const reading = siteEnabled(profile);
   patterns.reconcileDestination(profile);
-  if (reading !== Boolean(patterns.grant(profile)))
-    patterns.configure(profile, true, false, () => configureSite(profile, true, true));
+  // A profile with only one legacy setting on never gains the other silently;
+  // the popup asks before turning the merged Site APIs setting back on.
+  if (reading !== Boolean(patterns.grant(profile))) patterns.configure(profile, false);
 }
 const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId, profile => patterns?.grant(profile));
 const uploadFiles = createUploadFiles();
