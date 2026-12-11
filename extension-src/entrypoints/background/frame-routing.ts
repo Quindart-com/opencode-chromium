@@ -1,6 +1,7 @@
 import type { Browser } from "wxt/browser";
 import { VERIFIED_MOUSE_PRESS } from "../../../src/shared/cdp.ts";
 import { beforeDeadline, deadlineError } from "../../../src/shared/deadline.ts";
+import { frameCommandError } from "../../../src/shared/execution-state.ts";
 import { frameGeometryFunction } from "../../../src/shared/frame-geometry.ts";
 import { record } from "../../../src/shared/values.ts";
 
@@ -13,7 +14,7 @@ export type CdpDispatch = {
 };
 export type SendCdp = (tabId: number, method: string, params: object, timing?: number | CdpDispatch, sessionId?: string) => Promise<unknown>;
 const AGENT_WORLD = "opencode-agent";
-function fail(code: string, message: string): never { throw Object.assign(new Error(message), { code, uncertain: false, executionState: "not_started" }); }
+function fail(code: string, message: string): never { throw frameCommandError(code, message); }
 
 /** Only child iframe sessions rooted in an already-owned tab enter this router. */
 export class FrameRouting {
