@@ -32,7 +32,7 @@ function event() {
   };
 }
 
-export function createAuditBrowser(engine = "chrome") {
+export function createAuditBrowser(engine = "chrome", evaluate) {
   const tabs = new Map();
   const groups = new Map([[900, { id: 900, windowId: 1, title: "Personal", color: "purple" }]]);
   const storage = { OPENCODE_BROWSER_PROFILE: { profileId: profile_id } };
@@ -203,6 +203,9 @@ export function createAuditBrowser(engine = "chrome") {
         },
         sendCommand: ({ tabId }, method, params, done) => {
           effects.push({ method, id: tabId });
+          if (evaluate && method === "Page.getFrameTree") return done({ frameTree: { frame: { id: "main" } } });
+          if (evaluate && method === "Page.createIsolatedWorld") return done({ executionContextId: 7 });
+          if (evaluate && method === "Runtime.evaluate") return done(evaluate(params));
           if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed" && pendingOperations.has("mousePressed")) {
             void pauseIfRequested("mousePressed").then(() => { pressed.add(tabId); done({}); });
             return;

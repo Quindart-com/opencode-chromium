@@ -180,9 +180,11 @@ const SHARED_CHROMIUM_ROOTS = ["chrome"];
 // already registered. Keeping an existing registration matters because a
 // browser's executable can live somewhere we do not look, and never removing
 // one keeps this from breaking a working setup.
-export function linkTargets(dir = runtimeDir()) {
-  const registered = browserIds().filter((browser) => readRegistration(browser, dir).registered);
-  return [...new Set([...installedBrowsers(), ...SHARED_CHROMIUM_ROOTS, ...registered])];
+export function linkTargets(dir = runtimeDir(), inventory = {
+  registered: browserIds().filter(browser => readRegistration(browser, dir).registered),
+  installed: installedBrowsers(),
+}) {
+  return [...new Set([...inventory.installed, ...SHARED_CHROMIUM_ROOTS, ...inventory.registered])];
 }
 
 export function linkRuntime({ root = packageRoot(), dir = runtimeDir(), dryRun = false, browsers = null }: { root?: string; dir?: string; dryRun?: boolean; browsers?: string[] | null } = {}) {

@@ -103,6 +103,8 @@ registerControlled("getCdpEvents", (params, tabId) => {
         events = events.filter((event: { method: string }) => methods.has(event.method));
     if (prefix)
         events = events.filter((event: { method: string }) => event.method.startsWith(prefix));
+    if (params.documentLoaderId)
+        events = events.filter((event: { params: Record<string, unknown> }) => event.params.type === "Document" && event.params.loaderId === params.documentLoaderId);
     return { events: events.slice(-limit), dialogs: { open: commandHealth.dialog(tabId) ? [{ tabId, ...commandHealth.dialog(tabId) }] : [] }, health: commandHealth.snapshot([tabId])[0] };
 });
 registerControlled("clearCdpEvents", (_params, tabId) => {

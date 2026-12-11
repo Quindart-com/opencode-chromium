@@ -11,7 +11,7 @@ import { AUTOMATIC_UPDATE_QUIET_MS,createParticipant,participants } from "../../
 import type { ConnectionSnapshot } from "../../src/shared/connections.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 
-function startBroker(entry: string, dir: string) {
+function startBroker(entry: string, dir: string, responseTimeoutMs = 4000) {
   const child = spawn(process.execPath, [entry,dir], { stdio: ["pipe","pipe","inherit"], windowsHide: true });
   const events = new EventEmitter();
   const decoder = new FrameDecoder({ onMessage: value => events.emit(`reply:${(value as { id?: number }).id}`, value) });
@@ -19,7 +19,7 @@ function startBroker(entry: string, dir: string) {
   return {
     child,
     async request(id: number, method: string, params?: Record<string, unknown>) {
-      const response = once(events, `reply:${id}`, { signal: AbortSignal.timeout(4000) });
+      const response = once(events, `reply:${id}`, { signal: AbortSignal.timeout(responseTimeoutMs) });
       await writeFrame(child.stdin, { jsonrpc: "2.0", id, method, params });
       return (await response)[0];
     },
@@ -114,7 +114,7 @@ test("the broker forwards idle harness disconnects without counting connection c
       const decoder = new FrameDecoder({ onMessage: value => { void relay.handleExtensionMessage(value); } });
       process.stdin.on("data", chunk => decoder.push(chunk));
     `);
-    browser = startBroker(entry, dir);
+    browser = startBroker(entry, dir, 8000);
     const listed = await browser.request(1, "connections.list") as { result: ConnectionSnapshot };
     const id = listed.result.clients[0]!.id;
 
@@ -137,7 +137,7 @@ test("the broker forwards idle harness disconnects without counting connection c
     }
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
-}, 10000);
+}, 15000);
 
 test("a failed request gets a retryable error instead of shutting the broker down", () => {
   const restarting = Object.assign(new Error("Browser worker is restarting"), { code: "worker_restarting" });

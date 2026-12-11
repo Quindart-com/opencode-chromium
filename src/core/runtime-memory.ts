@@ -344,7 +344,12 @@ export class RuntimeMemory extends RuntimeInteraction {
     if (!READ_ACTIONS.has(step.action)) noteTelemetryDispatch(executionState === "completed" ? "acknowledged" : executionState === "unknown" ? "unknown" : "not_started");
     if (!lastError) {
       try {
-        settled = await measureTelemetryStage("settle", () => this.settleStep(step, tabId, prior, session));
+        const navigation = record(value);
+        if (step.action === "navigate" && (navigation.documentLoaded === false || navigation.isDownload === true)) {
+          if (step.settle) throw new BrowserRuntimeError("Navigation loaded no new document. Its settle condition could not be evaluated.", { code: "SETTLE_NO_DOCUMENT" });
+        } else {
+          settled = await measureTelemetryStage("settle", () => this.settleStep(step, tabId, prior, session));
+        }
       } catch (error) {
         if (step.settle || stopsBrowserChain(error)) lastError = error;
         else settled = { settled: false, degraded: true, error: errorDetails(error) };

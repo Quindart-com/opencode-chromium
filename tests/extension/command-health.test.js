@@ -77,19 +77,19 @@ test("finalize preserves a dialog-blocked tab and independently releases safe us
 
 test("a late debugger attachment is detached and cannot restore expired ownership", async () => {
   const health = new CommandHealth(), attachedTabs = new Map();
-  let complete, detached = 0;
+  const completion = Promise.withResolvers(), detached = Promise.withResolvers();
   const attach = createDebuggerAttacher({ withTabLock: (...args) => health.run(...args), attachedTabs,
     getTab: async () => ({ url: "https://fixture.test" }), isBrowserInternalUrl: () => false, DEBUGGER_VERSION: "1.3", DEFAULT_CDP_TIMEOUT_MS: 1000,
-    errorMessage: error => error.message, chrome: { debugger: { attach: () => new Promise(resolve => { complete = resolve; }), detach: async () => { detached++; } } },
+    errorMessage: error => error.message, chrome: { debugger: { attach: () => completion.promise, detach: async () => { detached.resolve(); } } },
     sendCdpCommand: async () => {}, generation: id => health.generation(id), trackPending: (id, task) => health.track(id, task),
   });
-  await assert.rejects(attach(1, "session", Date.now() + 45), { code: "TIMEOUT", executionState: "not_started" });
+  await assert.rejects(attach(1, "session", Date.now() + 250), { code: "TIMEOUT", executionState: "not_started" });
   assert.equal(health.idle(), false);
   await assert.rejects(health.run(1, async () => "must not dispatch"), { code: "TAB_UNHEALTHY" });
   assert.equal(await health.run(2, async () => "healthy"), "healthy");
-  complete();
-  await new Promise(resolve => setTimeout(resolve, 5));
-  assert.equal(detached, 1);
+  completion.resolve();
+  await detached.promise;
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(attachedTabs.size, 0);
   assert.equal(health.idle(), true);
 });
