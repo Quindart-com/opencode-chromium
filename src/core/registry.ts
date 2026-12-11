@@ -280,6 +280,11 @@ export function createMemoryRegistry(runtime: Pick<RuntimePort, "memoryStatus" |
   };
 }
 
+export function createToolRegistry(runtime: RuntimePort & TelemetryReporter, memory: () => boolean) {
+  const core = createCoreRegistry(runtime);
+  return { ...core, ...(memory() ? createMemoryRegistry(runtime) : {}) };
+}
+
 export { environmentSchema,observationSchema,resultSchema,settleSchema,stepSchema,targetSchema };
 
 export type Step = z.output<typeof stepSchema>;
