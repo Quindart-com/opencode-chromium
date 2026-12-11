@@ -6,6 +6,7 @@ import { participantActive,participantBusy,participants,reapParticipants } from 
 import { errorMessage } from "../core/errors.ts";
 import { inspectBrowserMarketplace } from "../management/marketplace.ts";
 import { isFirefoxRegistration,readProfileRegistrations } from "../shared/profile-registry.ts";
+import { MINIMUM_NODE_MAJOR } from "../shared/node-runtime.ts";
 import { inspectProjectBrowserPlugin } from "./codex-marketplace.ts";
 import { connectionDoctor } from "./connection-doctor.ts";
 import { firefoxHealth } from "./firefox.ts";
@@ -19,7 +20,7 @@ function check(name: string, ok: unknown, details: Record<string, unknown> = {})
   return { name, ok: Boolean(ok), ...details };
 }
 
-export async function runDoctor({ json = false, repairRuntime = false } = {}) {
+export async function runDoctor({ repairRuntime = false } = {}) {
   const info = packageInfo();
   const dist = path.join(info.root, "dist");
   const artifactDir = process.env.AGENT_BROWSER_ARTIFACT_DIR ?? process.env.OPENCODE_BROWSER_ARTIFACT_DIR ?? path.join(os.tmpdir(), "opencode-browser-plugin-artifacts");
@@ -30,15 +31,17 @@ export async function runDoctor({ json = false, repairRuntime = false } = {}) {
   } finally {
     agent.close();
   }
+  const supportedNode = Number.parseInt(process.versions.node, 10) >= MINIMUM_NODE_MAJOR;
+  const nextNode = `Install Node.js ${MINIMUM_NODE_MAJOR} or newer and rerun doctor.`;
   const checks = [
-    check("node", Number.parseInt(process.versions.node, 10) >= 20, { version: process.versions.node }),
-    check("runtime", Boolean(process.versions.bun) || Number.parseInt(process.versions.node, 10) >= 20, { bun: process.versions.bun ?? null, node: process.versions.node }),
+    check("node", supportedNode, { version: process.versions.node, ...(!supportedNode ? { next: nextNode } : {}) }),
+    check("runtime", Boolean(process.versions.bun) || supportedNode, { bun: process.versions.bun ?? null, node: process.versions.node, ...(!supportedNode && !process.versions.bun ? { next: nextNode } : {}) }),
     check("package", info.name === "opencode-chromium" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(info.version ?? ""), { name: info.name, version: info.version }),
     check("build", fs.existsSync(path.join(dist, "build-manifest.json")), { path: "dist" }),
     check("four-tools", tools.length === 4, { tools: tools.map((tool) => tool.name) }),
     check("artifact-directory", (() => { try { fs.mkdirSync(artifactDir, { recursive: true }); return fs.statSync(artifactDir).isDirectory(); } catch { return false; } })(), { configured: Boolean(process.env.AGENT_BROWSER_ARTIFACT_DIR ?? process.env.OPENCODE_BROWSER_ARTIFACT_DIR) }),
-    check("extension", fs.existsSync(path.join(info.root, "extension", "manifest.json")), { installed: false, message: "Use check:extension for browser-profile discovery." }),
-    check("native-host", fs.existsSync(path.join(info.root, "native-host", "dist", "runtime.js")), { installed: false, message: "Use install:native-host to register the host." }),
+    check("extension", fs.existsSync(path.join(info.root, "extension", "manifest.json")), { message: "Bundled Chromium extension files." }),
+    check("native-host", fs.existsSync(path.join(info.root, "native-host", "dist", "runtime.js")), { message: "Bundled native host files." }),
     check("semantic-cache", true, { configured: Boolean(process.env.AGENT_BROWSER_SEMANTIC_DIR ?? process.env.OPENCODE_BROWSER_SEMANTIC_DIR) }),
     check("qwen-cache", true, { configured: Boolean(process.env.AGENT_BROWSER_SEMANTIC_DIR ?? process.env.OPENCODE_BROWSER_SEMANTIC_DIR) }),
     check("schema-budget", Buffer.byteLength(JSON.stringify(tools)) < MAX_SCHEMA_BYTES, { bytes: Buffer.byteLength(JSON.stringify(tools)), maxBytes: MAX_SCHEMA_BYTES }),
@@ -64,10 +67,11 @@ export async function runDoctor({ json = false, repairRuntime = false } = {}) {
       removed: before.length - rows.length, repairCommand: "opencode-chromium doctor --repair-runtime --json",
       message: "Repair removes only dead, idle process records. Sessions and approvals are retained." }));
   } catch { checks.push(check("runtime-participants", false, { message: "Runtime process metadata could not be read. Preserve it and inspect locally before repairing." })); }
-  const skillInstallCommand = skillHealth.clients.length ? "opencode-chromium setup --targets " + skillHealth.clients.join(",") : "opencode-chromium setup --all";
+  const skillInstallCommand = "npx -y opencode-chromium@latest setup" + (skillHealth.clients.length ? " --targets " + skillHealth.clients.join(",") : " --all");
   const staleSkillTargets = skillHealth.skills.filter(skill => !skill.parity).map(skill => skill.path);
   checks.push(
-    check("client-configuration", skillHealth.clients.length > 0, { clients: skillHealth.clients, installCommand: skillInstallCommand }),
+    check("client-configuration", skillHealth.clients.length > 0, { clients: skillHealth.clients, installCommand: skillInstallCommand,
+      ...(!skillHealth.clients.length ? { next: "Run npx -y opencode-chromium@latest setup and select your agent app." } : {}) }),
     check("skill-source", skillHealth.source, { path: "skills/opencode-browser-plugin" }),
     check("skill-installed", skillHealth.source && skillHealth.skills.every(skill => skill.installed), { locations: skillHealth.skills.map(skill => skill.path), nativePlugins: skillHealth.nativePlugins, installCommand: skillInstallCommand }),
     check("skill-parity", staleSkillTargets.length === 0, { stale: staleSkillTargets, installCommand: skillInstallCommand }),
@@ -80,7 +84,5 @@ export async function runDoctor({ json = false, repairRuntime = false } = {}) {
   );
   const connection = await connectionDoctor();
   checks.push(...connection.checks);
-  const report = { ok: checks.every((item) => item.ok), ...info, checks, generatedAt: new Date().toISOString() };
-  if (json) return report;
-  return report;
+  return { ok: checks.every((item) => item.ok), ...info, checks, generatedAt: new Date().toISOString() };
 }

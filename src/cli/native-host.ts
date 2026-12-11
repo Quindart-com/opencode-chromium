@@ -163,14 +163,14 @@ export function planNativeHosts(targetDir = runtimeDir(), node = chooseNodeRunti
   const browsers = new Set([...installedBrowsers(), ...browserIds().filter(browser => readRegistration(browser, targetDir).registered)]);
   for (const browser of browsers) {
     const ids = resolveExtensionIds({ browser, targetDir }).extensionIds;
-    if (!ids.length && BROWSERS[browser]?.engine !== "gecko") ids.push("hdljmmpfnhojebplbbgdgejoobmjcbml");
+    if (!ids.length && BROWSERS[browser]?.engine !== "gecko") ids.push(PRODUCT.chromiumExtensionId);
     const id = BROWSERS[browser]?.engine === "gecko" ? "firefox" : browser;
     const filePath = process.platform === "win32" ? path.join(targetDir, `${HOST_NAME}.${id}.json`) : path.join(nativeMessagingDir(browser) ?? targetDir, `${HOST_NAME}.json`);
     if (seen.has(filePath)) continue; seen.add(filePath);
     add(filePath, manifestSource(browser, ids, hostPath, "OpenCode Browser native messaging host") + "\n");
     if (process.platform === "win32") registry.push({ key: requiredRegistryKey(browser), before: registryManifestPath(browser), after: filePath });
   }
-  return { changes, registry, hostPath, warnings: [] as string[] };
+  return { changes, registry, hostPath, warnings: browsers.size ? [] : ["Install a supported browser, then rerun setup to register its native host."] };
 }
 export function applyRegistryChanges(changes: RegistryChange[], restore = false) {
   const completed = [];
@@ -183,7 +183,7 @@ export function applyRegistryChanges(changes: RegistryChange[], restore = false)
     }
   } catch (error) {
     if (!restore) applyRegistryChanges(completed.reverse(), true);
-    throw error;
+    throw new Error("Rerun setup in a local Windows terminal under the same account as your browser to register the native host.", { cause: error });
   }
 }
 

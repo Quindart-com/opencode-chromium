@@ -60,7 +60,7 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   const explicit = argv.includes("--all") ? rows.filter(row => (row.managed || !remove && (row.installed === true || configOverrides.has(row.id))) && row.supported).map(row => row.id) :
     argv.includes("--targets") ? [...new Set(targetValue!.split(",").map(id => id.trim()))] : undefined;
   if (argv.includes("--json") && !explicit) return { ok: true, applied: false, harnesses: rows, runtimeDir: dir };
-  const selected = explicit ?? await selectHarnesses(rows);
+  const selected = explicit ?? await selectHarnesses(rows, !remove);
   if (!selected.length && !argv.includes("--all")) return { ok: true, applied: false, harnesses: rows };
   for (const id of selected) if (!rows.some(row => row.id === id)) throw new Error(`Unknown harness: ${id}`);
   const root = environment.root ?? packageRoot();
@@ -133,7 +133,7 @@ export async function manageSetup(argv: string[], remove = false, environment: S
 }
 
 export function formatSetupResult(result: Awaited<ReturnType<typeof manageSetup>>): string {
-  if (!result.applied && !("dryRun" in result)) return "No changes made. Run setup --all to connect detected apps, or setup --targets codex to choose one app.";
+  if (!result.applied && !("dryRun" in result)) return "Rerun npx -y opencode-chromium@latest setup and check your agent app before pressing Enter.";
   const targets = "targets" in result ? result.targets : [];
   const changed = "changedFiles" in result ? result.changedFiles : [];
   const preview = "dryRun" in result && result.dryRun;
@@ -143,8 +143,20 @@ export function formatSetupResult(result: Awaited<ReturnType<typeof manageSetup>
     `${changed.length} file${changed.length === 1 ? "" : "s"} ${preview ? "would change" : "changed"}.`];
   if ("nativePlugins" in result && result.nativePlugins.length) lines.push("Codex uses its enabled native browser plugin; no duplicate MCP server or skill was added.");
   if ("pluginUpdates" in result) for (const entry of result.pluginUpdates) lines.push(`${entry.id}: ${entry.instruction} Run: ${entry.command}`);
+  if (preview || completed === "Disconnected") {
+    if ("browserSetup" in result) lines.push(result.browserSetup);
+  } else {
+    lines.push("Install or enable OpenCode Browser in the browser profile you want to use.",
+      `  Chromium: https://chromewebstore.google.com/detail/opencode-chromium/${PRODUCT.chromiumExtensionId}`,
+      "  Firefox: https://addons.mozilla.org/firefox/addon/opencode-browser-plugin/",
+      "Follow the Firefox Remote Agent instructions at https://github.com/Quindart-com/opencode-chromium/blob/master/docs/firefox.md",
+      "Open the extension popup and choose Retry if it shows the bridge is disconnected.");
+  }
   if ("pendingReload" in result) for (const entry of result.pendingReload) lines.push(`${entry.id}: ${entry.instruction}`);
-  if ("browserSetup" in result) lines.push(result.browserSetup);
+  if (!preview && completed !== "Disconnected") {
+    if (targets.length) lines.push("Ask your agent to open https://example.com using the browser tools.");
+    else lines.push("Run npx -y opencode-chromium@latest setup and select your agent app to connect its tools.");
+  }
   if ("warnings" in result) for (const warning of result.warnings) lines.push(`Warning: ${warning}`);
   return lines.join("\n");
 }

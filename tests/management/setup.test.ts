@@ -53,6 +53,8 @@ test("targeted setup previews all changes, registers a host, preserves unrelated
     expect(preview.browserSetup).toStartWith("Will register");
     const first = await manageSetup(["--targets", "codex", "--json"], false, f.environment);
     expect(first.targets).toEqual(["codex"]);
+    expect(formatSetupResult(first)).toContain("https://chromewebstore.google.com/");
+    expect(formatSetupResult(first)).toContain("Ask your agent to open https://example.com using the browser tools.");
     expect(first.backups).toHaveLength(1);
     expect(fs.existsSync(f.registration)).toBe(true);
     const installed = parseToml(fs.readFileSync(f.rows[0]!.configPath, "utf8"));
