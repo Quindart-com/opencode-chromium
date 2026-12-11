@@ -131,4 +131,33 @@ test("agent text drops only exact repeats and keeps every distinct value", async
   // Partial result lists keep their original indexes, and a view without the header keeps url and title.
   assert.deepEqual(agentText({ results: [{ index: 3, ok: false }] }), { results: [{ index: 3, ok: false }] });
   assert.deepEqual(agentText({ result: { url, title: "Other", view: "no header" } }), { result: { url, title: "Other", view: "no header" } });
+  assert.equal(agentText({ result: { url: url.slice(0, -1), view } }).result.url, url.slice(0, -1));
+});
+
+test("compact observation text inherits only identical context and keeps structured fields", async () => {
+  const runtime = fakeRuntime();
+  const uri = "browser://sessions/s/artifacts/abc";
+  runtime.observe = async () => ({
+    ok: true, status: "observed", sessionId: "s", pluginVersion: "3.0.4", profileId: "p",
+    artifact: { uri, artifactId: "abc", sessionId: "s" },
+    result: { observation: { frameId: "main" }, elements: [
+      { node_id: "link", frameId: "main" }, { node_id: "in-frame", frameId: "child" },
+    ] },
+  });
+  const { tools, dispose } = await registeredOpenCodeTools(runtime);
+  try {
+    const response = await tools.get("browser_observe").execute({ mode: "visual", profile: "p" }, {});
+    const text = JSON.parse(response.output);
+    assert.equal(text.pluginVersion, undefined);
+    assert.equal(text.profileId, undefined);
+    assert.deepEqual(text.artifact, { uri });
+    assert.deepEqual(text.result.elements, [{ node_id: "link" }, { node_id: "in-frame", frameId: "child" }]);
+    assert.equal(text.result.observation.frameId, "main");
+    assert.equal(response.structuredContent.pluginVersion, "3.0.4");
+    assert.equal(response.structuredContent.profileId, "p");
+    assert.equal(response.structuredContent.artifact.artifactId, "abc");
+    assert.equal(response.structuredContent.result.elements[0].frameId, "main");
+  } finally {
+    await dispose();
+  }
 });

@@ -28,6 +28,8 @@ stdio reserves stdout for MCP JSON-RPC. HTTP is loopback-only by default and ref
 
 Artifacts are registered as resources using `browser://sessions/{sessionId}/artifacts/{artifactId}`. Screenshots and oversized values are not injected into the ordinary model context.
 
+Programmatic clients can use `structuredContent` for the complete reply. The text can omit the plugin version, an echoed profile ID, and artifact IDs already in the URI. An element without a `frameId` inherits `observation.frameId`. Treat node and document IDs as opaque strings.
+
 ## Reading pages
 
 `browser_observe` with `mode: "read"` returns the page as compact text instead of pixels. Each control gets a short line with a ref and a click point, such as `[1042] link "Frontend engineer" @768,528`. Pass `postObserve: { "mode": "read" }` to `browser_run` to read the page again after a set of actions.

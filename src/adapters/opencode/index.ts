@@ -38,8 +38,8 @@ function imageAttachments(result: unknown, runtime: Pick<AgentBrowserRuntime, "a
 
 function sanitizeImagePayloads(value: unknown): unknown { return sanitizeImages(value, "attachment"); }
 
-function concise(result: unknown) {
-  return artifactResultText(result, sanitizeImagePayloads(result), 4096, "The complete result is available through the artifact URI.");
+function concise(sanitized: unknown, args: unknown) {
+  return artifactResultText(sanitized, 4096, "Read artifact.uri for the full result.", record(args).profile);
 }
 
 function executeTool(runtime: AgentBrowserRuntime, name: string, definition: RuntimeTool, args: unknown, context: BrowserContext, agent: string) {
@@ -60,11 +60,12 @@ function nativeTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
     async execute(args: unknown, context: BrowserContext = {}) {
       markBrowserClientUsed();
       const result = await executeTool(runtime, name, definition, args, context, "opencode-v2");
-      const output = concise(result);
+      const structuredContent = sanitizeImagePayloads(result);
+      const output = concise(structuredContent, args);
       return {
         output,
         content: [{ type: "text", text: output }],
-        structuredContent: sanitizeImagePayloads(result),
+        structuredContent,
         attachments: imageAttachments(result, runtime),
         ...contractMetadata(),
       };
@@ -80,7 +81,7 @@ function legacyTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
       const result = await executeTool(runtime, name, definition, args, context, "opencode");
       return {
         title: typeof record(result).summary === "string" ? String(record(result).summary) : `Completed ${name}`,
-        output: concise(result),
+        output: concise(sanitizeImagePayloads(result), args),
         attachments: imageAttachments(result, runtime),
         metadata: { ...contractMetadata(), tool: name, sessionId: record(result).sessionId ?? null },
       };
