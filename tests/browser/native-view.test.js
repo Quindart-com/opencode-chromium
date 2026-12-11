@@ -12,13 +12,19 @@ import { failureHint } from "../../src/core/failure-context.ts";
 test("a background read uses its layout viewport and a genuinely unrendered tab explains how to recover", async () => {
   const document = snapshot(["body", {}, [0, 0, 800, 600], [["p", {}, [8, 8, 100, 20], ["Delivery ready"]]]]);
   const visual = { clientWidth: 0, clientHeight: 0 }, layout = { clientWidth: 800, clientHeight: 600 };
+  const commands = [];
   const operations = createInputOperations({
     sessionKey: () => "background-read",
     resolveSessionProfileId: async () => "test-profile",
-    cdp: async (_context, _tab, method) => method === "DOMSnapshot.captureSnapshot" ? document : { cssVisualViewport: visual, cssLayoutViewport: layout },
+    ensureAttached: async () => { commands.push("attach"); },
+    cdp: async (_context, _tab, method) => {
+      commands.push(method);
+      return method === "DOMSnapshot.captureSnapshot" ? document : { cssVisualViewport: visual, cssLayoutViewport: layout };
+    },
   });
   const read = async () => JSON.parse(await operations.browser_read_view.execute({ tabId: 1, delta: true }, {}));
   assert.match((await read()).view, /Delivery ready/);
+  assert.deepEqual(commands, ["attach", "DOMSnapshot.captureSnapshot", "Page.getLayoutMetrics"]);
   assert.equal((await read()).delta, true);
   layout.clientWidth = 0;
   await assert.rejects(read, { code: "VIEWPORT_UNAVAILABLE", message: /no rendered viewport/ });
@@ -35,6 +41,7 @@ test("delta history stays with the selected browser profile", async () => {
   const operations = createInputOperations({
     sessionKey: () => "same-session",
     resolveSessionProfileId: async () => selected,
+    ensureAttached: async () => {},
     cdp: async (context, _tab, method) => {
       if (method !== "DOMSnapshot.captureSnapshot") return { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } };
       return snapshot(["body", {}, [0, 0, 800, 600], [["p", {}, [8, 8, 120, 20], [label[context.profileId ?? selected]]]]]);
