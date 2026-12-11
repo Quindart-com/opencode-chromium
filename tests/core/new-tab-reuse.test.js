@@ -6,7 +6,7 @@ import { spyOn, test } from "bun:test";
 import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
 import { ArtifactStore } from "../../src/core/artifacts.ts";
 import { parseOperationResult } from "../../src/core/operation-results.ts";
-import { BrowserHostClient, browserRequest } from "../../src/browser/client.ts";
+import { BrowserHostClient, BrowserHostRpcError, browserRequest } from "../../src/browser/client.ts";
 
 function runtimeWithTabs(tabs, create = () => ({ id: 99 }), getLiveTab = tab => ({ ...tab, navigationPending: false })) {
   const runtime = new AgentBrowserRuntime({
@@ -71,6 +71,36 @@ test("live navigation state prevents reusing the active tab even when its commit
     assert.equal(result.tabId, 99);
     assert.deepEqual(requests, ["getTabs", "getTab", "createTab"]);
     assert.deepEqual(executed, [["navigate", 99], ["click", 99]]);
+  } finally { await close(); }
+});
+
+test("a new tab is created when matching candidates disappear or lose ownership", async () => {
+  const failures = [
+    new BrowserHostRpcError("Tab is unavailable", { data: { code: "TAB_NOT_FOUND" } }),
+    new BrowserHostRpcError("Ownership was revoked", { data: { code: "TAB_OWNERSHIP_REVOKED" } }),
+    new BrowserHostRpcError("No tab with id: 3."),
+    new BrowserHostRpcError("Tab 4 is not controlled by this session"),
+  ];
+  const { runtime, requests, executed, close } = runtimeWithTabs(
+    [1, 2, 3, 4, 5].map(id => ({ id, url: steps[0].url })), undefined, ({ id }) => {
+      if (id === 5) return { id: 6 };
+      throw failures[id - 1];
+    },
+  );
+  try {
+    const result = await runtime.run({ sessionId: "s", tab: { mode: "new" }, steps });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(requests, ["getTabs", ...Array(5).fill("getTab"), "createTab"]);
+    assert.deepEqual(executed, [["navigate", 99], ["click", 99]]);
+  } finally { await close(); }
+});
+
+test("a transport error during the live reuse check is surfaced before creation", async () => {
+  const failure = new Error("Browser host connection closed");
+  const { requests, close } = runtimeWithTabs([{ id: 7, url: steps[0].url }], undefined, () => { throw failure; });
+  try {
+    await assert.rejects(browserRequest("createTab", { reuseUrl: steps[0].url }, { ipcPath: "new-tab-fixture", recover: false }), error => error === failure);
+    assert.deepEqual(requests, ["getTabs", "getTab"]);
   } finally { await close(); }
 });
 

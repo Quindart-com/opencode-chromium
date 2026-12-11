@@ -94,6 +94,7 @@ test("a create request picks up an unchanged finished tab or reports a busy tab 
   const url = "https://audit.invalid/fixture";
   const tabId = await b.create();
   b.update(tabId, { url, title: "Busy tab title" }, true);
+  assert.equal((await b.call("getTabsAt", { url }, "another")).error?.code, -32601);
   const busy = await b.ok("createTab", { reuseUrl: url }, "another");
   assert.notEqual(busy.id, tabId);
   assert.equal(busy.openElsewhere, true);
@@ -115,6 +116,21 @@ test("a controlled tab reports pending navigation from either a pending URL or l
   }
   b.update(tabId, { status: "complete" }, false);
   assert.equal((await b.ok("getTab", { tabId })).navigationPending, false);
+});
+
+test("navigation starting during pickup prevents the tab from being returned as acquired", async () => {
+  const b = await fixture();
+  const url = "https://audit.invalid/fixture";
+  const tabId = await b.create();
+  b.update(tabId, { url }, true);
+  await b.ok("finalizeTabs", { keep: [{ tabId, status: "deliverable" }] });
+  const save = b.pauseOperation("persistSessions");
+  const reclaim = b.call("reclaimTab", { tabId, url }, "another");
+  await save.entered;
+  b.update(tabId, { status: "loading" }, false);
+  save.resume();
+  assert.equal((await reclaim).error?.data?.code, "TAB_OWNERSHIP_REVOKED");
+  assert.deepEqual((await b.ok("getTabs", {}, "another")).tabs, []);
 });
 
 for (const fault of ["group", "color", "persistSessions"]) {

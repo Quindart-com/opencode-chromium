@@ -51,3 +51,14 @@ test("a settled tab that changed since it was finalized, or a tab still in use, 
   await assert.rejects(() => claims.reclaim({ session_id: "c", profile_id: profile, tabId: 2, url: page }), { code: "TAB_RECLAIM_APPROVAL_REQUIRED" });
   assert.deepEqual(tracked, []);
 });
+
+for (const state of [{ status: "loading" }, { pendingUrl: page }]) {
+  test(`a finalized tab with ${Object.keys(state)[0]} navigation is never picked up`, async () => {
+    const { claims, tabs, tracked } = fixture();
+    const params = { session_id: "c", profile_id: profile, url: page };
+    Object.assign(tabs.get(1), state);
+    assert.deepEqual((await claims.openAt(params)).tabs, [{ id: 2, status: "in-use" }]);
+    await assert.rejects(() => claims.reclaim({ ...params, tabId: 1 }), { code: "TAB_RECLAIM_APPROVAL_REQUIRED" });
+    assert.deepEqual(tracked, []);
+  });
+}

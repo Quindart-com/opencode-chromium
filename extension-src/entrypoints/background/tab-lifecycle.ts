@@ -4,7 +4,7 @@ import type { CommandHealth } from "./command-health.ts";
 import type { CommandParams } from "./command-schema.ts";
 import { type createSessionStorage,MAX_FINALIZED_TABS,type FinalizedTab } from "./session-storage.ts";
 import { assignSessionGroup,matchesAcquiredUrl,matchesSessionGroup,readGreenSessionTab,readSessionGroupTab,releaseSessionGroup } from "./tab-groups.ts";
-import { assertTabAccess,browserGroupId,isBrowserInternalUrl,ownershipError,type TabOwnershipTransitions } from "./tab-ownership.ts";
+import { assertTabAccess,browserGroupId,isBrowserInternalUrl,ownershipError,tabNavigationPending,type TabOwnershipTransitions } from "./tab-ownership.ts";
 import type { ExtensionSession,TabOwner } from "./types.ts";
 
 export function createTabLifecycle({
@@ -105,7 +105,7 @@ export function createTabLifecycle({
             }
             if (IS_FIREFOX) return live;
             const current = await readGreenSessionTab(chrome, session, tabId);
-            if (current && (!receipt || consumedReviews.get(tabId) === receipt) &&
+            if (current && (!receipt || (consumedReviews.get(tabId) === receipt && !tabNavigationPending(current))) &&
                 current.windowId === live.windowId && matchesAcquiredUrl(live, current, origin === "agent")) return current;
             const restored = await releaseSessionGroup(chrome, session, tabId).catch(() => false);
             await untrackTab(sessionId, tabId);

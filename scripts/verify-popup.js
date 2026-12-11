@@ -132,8 +132,15 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
       else if (message.type === "GET_GENERATION_SITES") result = { result: { sites: [] } };
       else if (message.type === "SET_SITE_APIS") {
+        assert.equal(siteSettings.mergedApisSupported, true);
         assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
         siteSettings = { ...siteSettings, enabled: message.enabled, sharing: message.enabled };
+        result = { result: siteSettings };
+      }
+      else if (message.type === "SET_PATTERN_SHARING" || message.type === "SET_SITE_SETTINGS") {
+        assert.equal(siteSettings.mergedApisSupported, undefined);
+        assert.equal(message.enabled, false);
+        siteSettings = { ...siteSettings, [message.type === "SET_PATTERN_SHARING" ? "sharing" : "enabled"]: false };
         result = { result: siteSettings };
       }
       else if (message.type === "GET_TELEMETRY_SETTINGS") result = { result: telemetrySettings };
@@ -586,11 +593,21 @@ try {
   await capture("sharing");
 
   const mergedSiteSettings = siteSettings;
-  siteSettings = { ...siteSettings, mergedApisSupported: undefined, enabled: false, sharing: true };
+  siteSettings = { ...siteSettings, mergedApisSupported: undefined, enabled: true, sharing: true };
   await page.reload();
   await openGroup("assistance");
   await page.getByText(fixtureMessages.siteApisUpdateRequired).waitFor();
-  assert.equal(await siteApis.count(), 0, "a legacy host cannot change one setting through the merged switch");
+  assert.equal(await siteApis.count(), 0, "a legacy host cannot enable Site APIs");
+  const turnOffSiteApis = page.getByRole("button", { name: fixtureMessages.siteApisTurnOff, exact: true });
+  failedSummaryTypes.add("SET_PATTERN_SHARING");
+  await turnOffSiteApis.click();
+  await page.getByText(fixtureMessages.siteSettingsSaveFail).waitFor();
+  assert.deepEqual([siteSettings.enabled, siteSettings.sharing], [false, true]);
+  failedSummaryTypes.clear();
+  await turnOffSiteApis.click();
+  await turnOffSiteApis.waitFor({ state: "hidden" });
+  assert.deepEqual([siteSettings.enabled, siteSettings.sharing], [false, false]);
+  await page.getByText(fixtureMessages.siteApisUpdateRequired).waitFor();
   siteSettings = mergedSiteSettings;
 
   await section("Storage & cleanup");

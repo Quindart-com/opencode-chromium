@@ -359,8 +359,13 @@ export async function browserRequest(method: string, params: Record<string, unkn
       if (typeof params.reuseUrl === "string") {
         for (const own of before) {
           if (typeof own.url !== "string" || URL.parse(own.url)?.href !== params.reuseUrl) continue;
-          const live = record(await client.request("getTab", { ...params, tabId: own.id }, options));
-          if (live.id !== own.id) throw new BrowserRuntimeError("The selected tab is outside this session.", { code: "TAB_NOT_CONTROLLED" });
+          const live = record(await client.request("getTab", { ...params, tabId: own.id }, options).catch(error => {
+            if (["TAB_NOT_FOUND", "TAB_NOT_CONTROLLED", "TAB_OWNERSHIP_REVOKED"].includes(String(record(error).code))) return null;
+            // The extension can forward an untyped browser or ownership error.
+            if (error instanceof BrowserHostRpcError && /^(?:No tab with id:|Invalid tab ID:|Tab \d+ is (?:not controlled by this session|controlled by another session))/i.test(error.message)) return null;
+            throw error;
+          }));
+          if (live.id !== own.id) continue;
           if (live.navigationPending === false && typeof live.url === "string" && URL.parse(live.url)?.href === params.reuseUrl)
             return { ...live, reusedTab: "session" };
         }
