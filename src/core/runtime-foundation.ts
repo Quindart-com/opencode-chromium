@@ -34,7 +34,7 @@ import { responseMetadata as contractMetadata } from "./versions.ts";
 export type PriorResults = Map<string, unknown>;
 export type ResolvedTarget = Target & { node_id?: string | number | null; id?: string | number | null };
 export type MemoryCapture = { patternGrant?: string; enabled: boolean; paused: boolean; embedding_profile?: string | null };
-export const memoryMatchSchema = z.looseObject({ id: z.number().optional(), kind: z.string(), steps: z.array(recipeSchema), embedding_profile: z.string().nullable().optional(), confidence: z.number().optional(), similarity: z.number().optional(), deterministic: z.boolean().optional(), mergedFragment: z.boolean().optional(), failed_count: z.number().optional() });
+export const memoryMatchSchema = z.looseObject({ id: z.number().optional(), kind: z.string(), steps: z.array(recipeSchema), embedding_profile: z.string().nullable().optional(), confidence: z.number().optional(), similarity: z.number().optional(), deterministic: z.boolean().optional(), failed_count: z.number().optional() });
 export type RunStepResult = { index: number; action: Step["action"]; id?: string | null; ok: boolean; result?: unknown; error?: ReturnType<typeof errorDetails>; settle?: unknown; observation?: unknown; tabTransition?: TabTransition; warnings?: StepWarning[] };
 export function completedStepCount(results: RunStepResult[]) {
   return results.filter(result => result.ok || result.error?.executionState === "completed").length;

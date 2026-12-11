@@ -26,7 +26,7 @@ export async function sessionMemoryCommand(store: MemoryStore, profileId: string
     case "memory.stats": return store.status(params);
     case "memory.query": return store.query(params);
     case "memory.search": return store.search({ ...params, profileId });
-    case "memory.recipe": return store.findRecipe({ ...params, profileId });
+    case "memory.recipe": return store.findRecipe(params);
     case "memory.selectRecipe": {
       const { intent, stepCount } = record(input);
       return await selectRecipe(intent, () => candidateRecipes(store, {

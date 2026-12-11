@@ -90,10 +90,8 @@ Recall has two stages, and the first needs no model call:
 
 - **deterministic** - repeating a chain on the same host produces the same
   canonical recipe fingerprint, so the stored recipe is found by exact indexed
-  lookup. This is how repeated actions replay with no embedding latency.
-  Previously confirmed fragments can still match after overlap merges when
-  the same profile requests the exact selectors and each resolves uniquely.
-  The request carries a single hostname, so recipes that span hosts are not matched
+  lookup. This is how repeated actions replay with no embedding latency. The
+  request carries a single hostname, so recipes that span hosts are not matched
   here; they fall through to semantic recall and are rejected by the per-step
   hostname check.
 - **semantic** - only when the caller supplies `memoryIntent`. The query is

@@ -1,4 +1,3 @@
-import { record } from "../../../src/shared/values.ts";
 import { composeChainEmbedding as composeChainEmbeddingFor } from "./compose.ts";
 import {
   DEFAULT_QUERY_EVENTS,
@@ -22,8 +21,6 @@ import { MemoryStoreFoundation,canonicalV2Steps,isoNow,type LegacyChainProjectio
 
 const signatureProjection = sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "embedding", "model_id", "confirmed_count", "failed_count", "source_session", "first_seen", "last_seen");
 const chainProjection = sqlProjection("id", "fingerprint", "intent", "embedding", "model_id", "steps_json", "confirmed_count", "failed_count", "source_sessions", "merged_of", "replaced_by", "supersedes", "first_seen", "last_seen");
-
-const FRAGMENT_SELECTOR_ACTIONS = new Set(["click", "fill", "replaceText", "focus", "select", "assert"]);
 
 function lookupColumn(identity: unknown) {
   if (typeof identity === "string") return "fingerprint";
@@ -363,37 +360,20 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
   // fingerprints, and discarded. Nothing about the request is persisted, and no
   // embedding query is needed, so a repeated workflow costs no model call.
   //
-  // Exact repeats of observed fragments can follow overlap merges to a live
-  // head. A correction anywhere along that lineage invalidates the repeat.
-  findRecipe({ steps = [], hostname = null, profileId = null }: { steps?: Parameters<typeof requestRecipeFingerprint>[0]; hostname?: string | null; profileId?: string | null } = {}) {
+  // Only live heads (not superseded) with no recorded failure are eligible. The
+  // request carries a single hostname, so recipes whose first step ran on
+  // another host never match here and fall through to semantic recall.
+  findRecipe({ steps = [], hostname = null }: { steps?: Parameters<typeof requestRecipeFingerprint>[0]; hostname?: string | null } = {}) {
     const fingerprint = requestRecipeFingerprint(steps, hostname);
     if (!fingerprint) return { match: null };
-    const row = prepareRows(this.db, "SELECT id, fingerprint, safe_summary, recipe_json, confirmed_count, failed_count, last_seen, replaced_by, merged_of " +
-        "FROM memory_chains_v2 WHERE fingerprint = ? AND safe_summary != '' AND confirmed_count > 0 AND failed_count = 0", sqlProjection("id", "fingerprint", "safe_summary", "recipe_json", "confirmed_count", "failed_count", "last_seen", "replaced_by", "merged_of")).get(fingerprint);
+    const row = prepareRows(this.db, "SELECT id, fingerprint, safe_summary, recipe_json, confirmed_count, failed_count, last_seen " +
+        "FROM memory_chains_v2 WHERE fingerprint = ? AND replaced_by IS NULL AND safe_summary != '' AND failed_count = 0", sqlProjection("id", "fingerprint", "safe_summary", "recipe_json", "confirmed_count", "failed_count", "last_seen")).get(fingerprint);
     if (!row) return { match: null };
     const recipe = canonicalV2Steps(parseRecipeJson(row.recipe_json));
     if (recipe.length === 0) return { match: null };
     // Defence in depth: the hostname is already part of the fingerprint, so this
     // only fires if that key derivation ever changes.
     if (hostname && recipe[0]?.hostname !== hostname) return { match: null };
-    const mergedFragment = row.replaced_by !== null;
-    if (mergedFragment) {
-      if (!profileId || !hostname || row.merged_of !== null || !recipe.every((step, index) => {
-        const target = record(steps[index]?.target);
-        return step.success && step.hostname === hostname && step.action && FRAGMENT_SELECTOR_ACTIONS.has(step.action) &&
-          step.selector && target.selector === step.selector &&
-          Object.entries(target).every(([key, value]) => key === "selector" || value === undefined);
-      })) return { match: null };
-      const live = prepareRows(this.db, `WITH RECURSIVE lineage(id, replaced_by) AS (
-        SELECT c.id, c.replaced_by FROM memory_chains_v2 c
-        JOIN memory_chain_profiles p ON p.item_id = c.id WHERE c.id = ? AND p.profile_id = ?
-        UNION
-        SELECT c.id, c.replaced_by FROM lineage l JOIN memory_chains_v2 c ON c.id = l.replaced_by
-        WHERE c.confirmed_count > 0 AND c.failed_count = 0
-          AND EXISTS (SELECT 1 FROM json_each(c.merged_of) WHERE value = l.id)
-      ) SELECT id FROM lineage WHERE replaced_by IS NULL`, sqlProjection("id")).get(row.id, profileId);
-      if (!live) return { match: null };
-    }
     return {
       match: {
         kind: "chain_v2",
@@ -403,7 +383,6 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
         confidence: 1,
         similarity: 1,
         deterministic: true,
-        ...(mergedFragment ? { mergedFragment } : {}),
         confirmed_count: Number(row.confirmed_count ?? 0),
         failed_count: Number(row.failed_count ?? 0),
         last_seen: row.last_seen,
