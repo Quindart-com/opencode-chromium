@@ -144,6 +144,26 @@ export function observationElementsSource({ compactLimit, textLimit, minRectSize
   `;
 }
 
+export function observationUnitSource(name: "summary" | "unit", textLimit: string) {
+  return `const type = element.getAttribute('type');
+      const ${name} = {
+        node_id: idFor(element), frameId: agentFrameId,
+        kind: kindFor(element),
+        text: type === 'password' ? '' : textOf(element, ${textLimit}),
+        selector: selectorFor(element),
+        boundingBox: boxFor(element),
+        inViewport: inViewport(element),
+        interactive: interactive(element),
+      };
+      const role = element.getAttribute('role');
+      if (role) ${name}.role = role;
+      const name = nameFor(element);
+      if (name) ${name}.name = name;
+      if (type) ${name}.type = type;
+      const placeholder = element.getAttribute('placeholder');
+      if (placeholder) ${name}.placeholder = placeholder;`;
+}
+
 export function searchElementKindSource() {
   return `
     const kindFor = (element) => {

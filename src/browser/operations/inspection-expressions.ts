@@ -1,4 +1,4 @@
-import { observationElementsSource,observationScopeSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
+import { observationUnitSource,observationElementsSource,observationScopeSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
 export type InspectionOptions = { maxResults?: number; scope?: string; selector?: string; nodeId?: string; query?: string; detail?: string; clip?: { x: number; y: number; width: number; height: number }; tabId?: number; depth?: number; maxChildren?: number; maxText?: number };
 export function visualMapExpression(options: InspectionOptions = {}) {
   const maxResults = options.maxResults !== undefined && Number.isInteger(options.maxResults) && options.maxResults > 0 ? Math.min(options.maxResults, 250) : 80;
@@ -134,23 +134,7 @@ zIndex: style.zIndex,
       };
     };
     const summaryFor = (element, textMax = 220) => {
-      const type = element.getAttribute('type');
-      const summary = {
-        node_id: idFor(element), frameId: agentFrameId,
-        kind: kindFor(element),
-        text: type === 'password' ? '' : textOf(element, textMax),
-        selector: selectorFor(element),
-        boundingBox: boxFor(element),
-        inViewport: inViewport(element),
-        interactive: interactive(element),
-      };
-      const role = element.getAttribute('role');
-      if (role) summary.role = role;
-      const name = nameFor(element);
-      if (name) summary.name = name;
-      if (type) summary.type = type;
-      const placeholder = element.getAttribute('placeholder');
-      if (placeholder) summary.placeholder = placeholder;
+      ${observationUnitSource("summary", "textMax")}
       if (Boolean(element.disabled) || element.getAttribute('aria-disabled') === 'true') summary.disabled = true;
       return summary;
     };

@@ -61,7 +61,6 @@ function compactPageSearchResult(result: SearchResult) {
 function compactModelUse(input: unknown) {
   const ranking = record(input);
   const model = record(ranking.model);
-  if (!model || typeof model !== "object") return null;
   return {
     enabled: ranking.enabled === true,
     used: model.used === true,
@@ -264,7 +263,6 @@ async function grantClipboardPermission(context: BrowserContext, tabId: number) 
 
 function validClip(input: unknown) {
   const clip = record(input);
-  if (!clip || typeof clip !== "object") return null;
   const x = Number(clip.x);
   const y = Number(clip.y);
   const width = Number(clip.width);
