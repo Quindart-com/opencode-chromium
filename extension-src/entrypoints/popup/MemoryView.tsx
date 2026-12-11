@@ -116,10 +116,12 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
   }, []);
 
   const runMemoryAction = useCallback(async (method: string, successText: string, params: object = {}) => {
-    if (memoryBusy) return;
+    const configuring = method === "memory.configure";
+    if (memoryBusy && !configuring) return;
     setMemoryBusy(true);
     try {
       await memoryCall(method, params);
+      if (configuring) dirty.current = { quota: false, purge: false };
       setMemoryFeedback(successText);
     } catch (error) {
       setMemoryFeedback(errorMessage(error));
@@ -129,19 +131,7 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
     }
   }, [memoryBusy, refreshMemory]);
 
-  const updateConfig = useCallback(async (params: object, successText: string) => {
-    setMemoryBusy(true);
-    try {
-      await memoryCall("memory.configure", params);
-      dirty.current = { quota: false, purge: false };
-      setMemoryFeedback(successText);
-    } catch (error) {
-      setMemoryFeedback(errorMessage(error));
-    } finally {
-      setMemoryBusy(false);
-      await refreshMemory();
-    }
-  }, [refreshMemory]);
+  const updateConfig = (params: object, successText: string) => runMemoryAction("memory.configure", successText, params);
 
   const queueQuotaUpdate = (value: number) => {
     dirty.current.quota = true;
