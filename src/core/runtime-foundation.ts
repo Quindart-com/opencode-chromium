@@ -14,7 +14,7 @@ import { recipeSchema,type RecipeStep } from "../shared/memory-recipe.ts";
 import { record } from "../shared/values.ts";
 import type { TelemetrySample } from "../shared/telemetry-schema.ts";
 import { recordLocalDiagnostics } from "../telemetry/local.ts";
-import { measureTelemetryStage,noteTelemetryApproval,noteTelemetryRetry,type CallMeasurement } from "./telemetry.ts";
+import { measureTelemetryStage,noteTelemetryApproval,noteTelemetryProfile,noteTelemetryRetry,type CallMeasurement } from "./telemetry.ts";
 import { ArtifactStore } from "./artifacts.ts";
 import { createCapabilityRegistry } from "./capabilities.ts";
 import { publicClaimTarget,type TabClaimApproval } from "./claim-approval.ts";
@@ -185,7 +185,7 @@ export class RuntimeFoundation {
 
   telemetry(sample: TelemetrySample, result: unknown, input: unknown, context: unknown, previousProfileId?: string | null, measurement?: CallMeasurement) {
     const value = record(result), args = record(input), ctx = record(context);
-    const sessionId = value.sessionId ?? args.sessionId ?? ctx.sessionId ?? ctx.sessionID;
+    const sessionId = value.sessionId ?? args.sessionId ?? callerSessionId(ctx);
     const session = typeof sessionId === "string" ? this.sessions.get(sessionId) : null;
     const profileId = typeof value.profileId === "string" ? value.profileId : session?.profileId ?? previousProfileId;
     if (measurement && this.hostRequest === browserRequest) {
@@ -334,6 +334,7 @@ export class RuntimeFoundation {
       this.searchPrefsCache.clear();
     }
     session.profileIds?.add(profile.profileId);
+    noteTelemetryProfile(profile.profileId);
     return profile;
   }
 

@@ -96,6 +96,50 @@ test("opting out aborts a pending upload and reporting failures never escape", a
   broken.record(sample); await expect(broken.flush()).resolves.toBeUndefined();
 });
 
+for (const method of ["flush", "close"] as const) {
+  test(`${method} drains all counter groups in bounded batches without retrying failures`, async () => {
+    const batches: string[][] = [];
+    let permissionChecks = 0;
+    const value = client({
+      allowed: async () => { permissionChecks++; return true; },
+      fetcher: (async (_url, init) => {
+        const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
+        batches.push(events.map(event => event.dimensions.release));
+        if (batches.length === 1) throw new Error("fixture upload failed");
+        return new Response(null, { status: 204 });
+      }) as typeof fetch,
+    });
+    const releases = Array.from({ length: 52 }, (_, index) => `2.0.${index}`);
+    for (const release of releases) value.record({ ...sample, release });
+    await value[method]();
+    expect(batches.map(batch => batch.length)).toEqual([25, 25, 2]);
+    expect(batches.flat()).toEqual(releases);
+    expect(permissionChecks).toBe(3);
+    await value.flush();
+    expect(batches).toHaveLength(3);
+  });
+}
+
+test("close drains groups recorded during an active flush", async () => {
+  const uploaded: string[] = [];
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const value = client({ fetcher: (async (_url, init) => {
+    const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
+    uploaded.push(...events.map(event => event.dimensions.release));
+    started.resolve();
+    await finish.promise;
+    return new Response(null, { status: 204 });
+  }) as typeof fetch });
+  value.record(sample);
+  const flushing = value.flush();
+  await started.promise;
+  value.record({ ...sample, release: "2.0.6" });
+  const closing = value.close();
+  finish.resolve();
+  await Promise.all([flushing, closing]);
+  expect(uploaded).toEqual(["2.0.5", "2.0.6"]);
+});
+
 test("tool telemetry counts real retries, preserves results and excludes all input/result text", async () => {
   const reports: TelemetrySample[] = [];
   const reporter = { telemetry: (value: TelemetrySample) => { reports.push(value); } };
