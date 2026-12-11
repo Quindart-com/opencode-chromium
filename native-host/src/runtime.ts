@@ -173,7 +173,7 @@ const relay: RpcRelay = new RpcRelay({
   admit: async () => { await hostActivity.enter(); return () => hostActivity.leave(); },
   canDisconnect: () => !participants(runtimeDirectory()).some(row => participantActive(row) && participantBusy(row)),
   connectionDetails: () => ({}),
-  localHandler: async (method, params): Promise<unknown> => {
+  localHandler: async (method, params, fromExtension): Promise<unknown> => {
     if (method === "repositoryStar.confirm") {
       const { createRepositoryStar } = await import("./repository-star.ts");
       return createRepositoryStar().confirm();
@@ -249,7 +249,7 @@ const relay: RpcRelay = new RpcRelay({
     if (visual !== undefined) return visual;
     const diagnostics = handleDiagnosticsHostMethod(method, params);
     if (diagnostics !== undefined) return diagnostics;
-    if (method.startsWith("memory.")) return handleMemoryHostMethod(method, params);
+    if (method.startsWith("memory.")) return handleMemoryHostMethod(method, params, fromExtension);
     return undefined;
   },
 });
@@ -259,7 +259,7 @@ const patternTimer = setInterval(() => {
 }, 60000);
 patternTimer.unref();
 
-async function handleMemoryHostMethod(method: string, input: unknown = {}) {
+async function handleMemoryHostMethod(method: string, input: unknown, fromExtension: boolean) {
   const params = memoryCommandSchema.parse(input);
   if (method === "memory.profiles") {
     const connected = readProfileRegistrations().filter((profile) => {
@@ -276,6 +276,7 @@ async function handleMemoryHostMethod(method: string, input: unknown = {}) {
     }
     return { error: "memory_storage_unavailable" };
   }
+  if (method === "memory.stats" && fromExtension) return memoryStore.status(params);
   if (method === "memory.captureState") {
     const state = memoryStore.captureState();
     const patternGrant = activeProfileId && state.enabled && !state.paused ? patterns?.grant(activeProfileId) : null;

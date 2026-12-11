@@ -10,17 +10,36 @@ import {
 } from "./config.ts";
 import { prepareRows,sqlProjection,type MemoryStorePort,type SqlValue } from "./database.ts";
 import type { StatisticsScope } from "./profile-stats.ts";
+import { chainSearchText } from "./privacy.ts";
 import { bufferFromFloat32,float32FromBuffer } from "./rank.ts";
 import {
   canonicalRecipeSteps,
+  chainFingerprintScope,
   parseRecipeJson,
-  requestRecipeFingerprint
+  requestRecipeFingerprint,scopedChainFingerprint
 } from "./recipe.ts";
 
 import { MemoryStoreFoundation,canonicalV2Steps,isoNow,type LegacyChainProjection,type LegacySignatureProjection,type MemoryCandidateWithEmbedding,type SearchOptions,type SignatureRow } from "./store-foundation.ts";
 
 const signatureProjection = sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "embedding", "model_id", "confirmed_count", "failed_count", "source_session", "first_seen", "last_seen");
 const chainProjection = sqlProjection("id", "fingerprint", "intent", "embedding", "model_id", "steps_json", "confirmed_count", "failed_count", "source_sessions", "merged_of", "replaced_by", "supersedes", "first_seen", "last_seen");
+
+function scopedActionHistory(profileId: string, sessionId: string | null = null) {
+  // Run ids end in :<sequence> or :replay:<sequence>. A plain prefix would
+  // match a different session whose id starts with this session's id.
+  const session = sessionId ? `AND (e.chain_id = ? || ':' || CAST(substr(e.chain_id, length(?) + 2) AS INTEGER)
+    OR e.chain_id = ? || ':replay:' || CAST(substr(e.chain_id, length(?) + 9) AS INTEGER))` : "";
+  return {
+    sql: `JOIN (
+      SELECT e.action_id, SUM(e.success = 1) AS confirmed_count, SUM(e.success = 0) AS failed_count,
+        MIN(e.occurred_at) AS first_seen, MAX(e.occurred_at) AS last_seen
+      FROM memory_event_profiles ep JOIN memory_usage_events e ON e.id = ep.item_id
+      JOIN memory_actions_v2 captured ON captured.id = e.action_id AND e.occurred_at >= captured.first_seen
+      WHERE ep.profile_id = ? AND e.event_type = 'action_recorded' AND e.success IS NOT NULL ${session} GROUP BY e.action_id
+    ) history ON history.action_id = a.id JOIN memory_action_profiles p ON p.item_id = a.id AND p.profile_id = ?`,
+    params: sessionId ? [profileId, sessionId, sessionId, sessionId, sessionId, profileId] : [profileId, profileId],
+  };
+}
 
 function lookupColumn(identity: unknown) {
   if (typeof identity === "string") return "fingerprint";
@@ -35,17 +54,24 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
     return { events: rows.map((row) => this._shapeSignature(row)), metadata_only: true };
   }
 
-  query({ limit = DEFAULT_QUERY_EVENTS, capability = null, hostname = null, sessionId = null, sinceId = null, untilId = null }: { limit?: number; capability?: string | null; hostname?: string | null; sessionId?: string | null; sinceId?: number | null; untilId?: number | null } = {}) {
+  query({ limit = DEFAULT_QUERY_EVENTS, capability = null, hostname = null, sessionId = null, sinceId = null, untilId = null, profileId }: { limit?: number; capability?: string | null; hostname?: string | null; sessionId?: string | null; sinceId?: number | null; untilId?: number | null; profileId?: string | null } = {}) {
     const bound = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), MAX_QUERY_EVENTS) : DEFAULT_QUERY_EVENTS;
-    const conditions = [];
-    const params: SqlValue[] = [];
+    const history = profileId ? scopedActionHistory(profileId, sessionId) : null;
+    const source = history ? `(SELECT a.id, a.fingerprint, a.action AS signature, a.action AS capability,
+      a.action AS verb, a.hostname, a.target_label AS label, a.embedding, NULL AS model_id, ? AS source_session,
+      history.confirmed_count, history.failed_count, history.first_seen, history.last_seen
+      FROM memory_actions_v2 a ${history.sql})` : "signatures";
+    // Legacy signatures have no ownership. Only local inspection uses them.
+    const conditions = profileId === undefined || history ? [] : ["0 = 1"];
+    const params: SqlValue[] = history ? [sessionId, ...history.params] : [];
     if (capability) { conditions.push("capability = ?"); params.push(capability); }
     if (hostname) { conditions.push("hostname = ?"); params.push(hostname); }
-    if (sessionId) { conditions.push("source_session = ?"); params.push(sessionId); }
+    if (sessionId && !history) { conditions.push("source_session = ?"); params.push(sessionId); }
     if (sinceId != null) { conditions.push("id >= ?"); params.push(sinceId); }
     if (untilId != null) { conditions.push("id <= ?"); params.push(untilId); }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const rows = prepareRows(this.db, `SELECT * FROM signatures ${where} ORDER BY id DESC LIMIT ?`, signatureProjection).all(...params, bound);
+    const rows = prepareRows(this.db, `SELECT * FROM ${source} ${where} ORDER BY id DESC LIMIT ?`, signatureProjection).all(...params, bound);
+    if (history) for (const row of rows) row.signature = chainSearchText(row.hostname, [{ action: row.capability, target_label: row.label }]);
     return { events: rows.map((row) => this._shapeSignature(row)), metadata_only: true, model_context_disclosure: true };
   }
 
@@ -116,14 +142,14 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
     this.meta = this._readMeta();
     const counts = prepareRows(this.db, "SELECT (SELECT COUNT(*) FROM signatures) AS signatures, (SELECT COUNT(*) FROM chains) AS chains, (SELECT COUNT(*) FROM failure_contexts) AS failure_contexts, " +
         "(SELECT COALESCE(SUM(confirmed_count), 0) FROM signatures) AS confirmed, (SELECT COALESCE(SUM(failed_count), 0) FROM signatures) AS failed, " +
-        "(SELECT COUNT(*) FROM memory_actions_v2) AS actions_v2, (SELECT COUNT(*) FROM memory_chains_v2 WHERE replaced_by IS NULL AND safe_summary != '') AS chains_v2, " +
+        "(SELECT COUNT(*) FROM memory_actions_v2) AS actions_v2, (SELECT COUNT(*) FROM memory_chains_v2 WHERE replaced_by IS NULL AND safe_summary != '' AND fingerprint GLOB ?) AS chains_v2, " +
         "(SELECT COUNT(*) FROM memory_usage_events WHERE event_type = 'action_recorded') AS executions_v2, " +
         "(SELECT COUNT(*) FROM memory_usage_events WHERE event_type = 'action_recorded' AND success = 0) AS failed_executions_v2, " +
         "(SELECT COUNT(*) FROM memory_actions_v2 WHERE failed_count > 0) AS negative_actions_v2, " +
-        "(SELECT COUNT(*) FROM memory_usage_events) AS usage_events", sqlProjection("signatures", "chains", "failure_contexts", "confirmed", "failed", "actions_v2", "chains_v2", "executions_v2", "failed_executions_v2", "negative_actions_v2", "usage_events")).requiredGet();
+        "(SELECT COUNT(*) FROM memory_usage_events) AS usage_events", sqlProjection("signatures", "chains", "failure_contexts", "confirmed", "failed", "actions_v2", "chains_v2", "executions_v2", "failed_executions_v2", "negative_actions_v2", "usage_events")).requiredGet(chainFingerprintScope());
     if (scope.profileIds != null) {
       counts.actions_v2 = this.profiles.count("action", scope);
-      counts.chains_v2 = this.profiles.count("chain", scope, "replaced_by IS NULL AND safe_summary != ''");
+      counts.chains_v2 = this.profiles.count("chain", scope, "replaced_by IS NULL AND safe_summary != '' AND fingerprint GLOB ?", [chainFingerprintScope()]);
       counts.executions_v2 = this.profiles.count("event", scope, "event_type = 'action_recorded'");
       counts.failed_executions_v2 = this.profiles.count("event", scope, "event_type = 'action_recorded' AND success = 0");
       counts.negative_actions_v2 = this.profiles.negativeActions(scope);
@@ -137,7 +163,7 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
       const stale = typeof profile === "string" ? "embedding IS NULL OR embedding_profile IS NOT ?" : "embedding IS NULL";
       const params = typeof profile === "string" ? [profile] : [];
       unindexed.unindexed_actions = this.profiles.count("action", scope, stale, params);
-      unindexed.unindexed_chains = this.profiles.count("chain", scope, `replaced_by IS NULL AND safe_summary != '' AND (${stale})`, params);
+      unindexed.unindexed_chains = this.profiles.count("chain", scope, `replaced_by IS NULL AND safe_summary != '' AND fingerprint GLOB ? AND (${stale})`, [chainFingerprintScope(), ...params]);
     }
     const modal = this.meta;
     return {
@@ -258,32 +284,38 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
     return "ready";
   }
 
-  async search({ query = null, limit = DEFAULT_SEARCH_RESULTS, kind = "all", hostname = null, modelId = null, includeLegacy = false, profileId = null }: SearchOptions = {}) {
+  async search({ query = null, limit = DEFAULT_SEARCH_RESULTS, kind = "all", hostname = null, modelId = null, includeLegacy = false, profileId }: SearchOptions = {}) {
     this.meta = this._readMeta();
     this._recordUsageEvent({ eventType: "memory_search", profileId });
     const bound = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), MAX_SEARCH_RESULTS) : DEFAULT_SEARCH_RESULTS;
     const activeProfile = typeof this.meta.embedding_profile === "string" ? this.meta.embedding_profile : null;
+    const missingProfile = profileId !== undefined && !profileId;
 
     const actionConditions = ["1 = 1"];
-    const actionParams = [];
-    if (hostname) { actionConditions.push("hostname = ?"); actionParams.push(hostname); }
-    if (activeProfile) { actionConditions.push("embedding_profile = ?"); actionParams.push(activeProfile); }
-    const actionRows = prepareRows(this.db, `SELECT id, fingerprint, action, hostname, target_label, target_role, recipe_json, confirmed_count, failed_count, last_seen, embedding, embedding_profile FROM memory_actions_v2 WHERE ${actionConditions.join(" AND ")}`, sqlProjection("id", "fingerprint", "action", "hostname", "target_label", "target_role", "recipe_json", "confirmed_count", "failed_count", "last_seen", "embedding", "embedding_profile")).all(...actionParams);
+    const history = profileId && kind !== "chain" ? scopedActionHistory(profileId) : null;
+    const actionParams = history?.params ?? [];
+    const stats = history ? "history" : "a";
+    if (hostname) { actionConditions.push("a.hostname = ?"); actionParams.push(hostname); }
+    if (activeProfile) { actionConditions.push("a.embedding_profile = ?"); actionParams.push(activeProfile); }
+    const actionRows = missingProfile || kind === "chain" ? [] : prepareRows(this.db, `SELECT a.id, a.fingerprint, a.action, a.hostname, a.target_label, a.target_role, a.recipe_json,
+      ${stats}.confirmed_count, ${stats}.failed_count, ${stats}.last_seen, a.embedding, a.embedding_profile
+      FROM memory_actions_v2 a ${history?.sql ?? ""} WHERE ${actionConditions.join(" AND ")}`,
+      sqlProjection("id", "fingerprint", "action", "hostname", "target_label", "target_role", "recipe_json", "confirmed_count", "failed_count", "last_seen", "embedding", "embedding_profile")).all(...actionParams);
 
-    const chainConditions = ["replaced_by IS NULL", "safe_summary != ''"];
-    const chainParams = [];
+    const chainConditions = ["replaced_by IS NULL", "safe_summary != ''", "fingerprint GLOB ?"];
+    const chainParams = [chainFingerprintScope(profileId)];
     if (hostname) { chainConditions.push("EXISTS (SELECT 1 FROM json_each(memory_chains_v2.recipe_json) AS s WHERE json_extract(s.value, '$.hostname') = ?)"); chainParams.push(hostname); }
     if (activeProfile) { chainConditions.push("embedding_profile = ?"); chainParams.push(activeProfile); }
-    const chainRowsV2 = prepareRows(this.db, `SELECT id, fingerprint, safe_summary, recipe_json, confirmed_count, failed_count, last_seen, embedding, embedding_profile FROM memory_chains_v2 WHERE ${chainConditions.join(" AND ")}`, sqlProjection("id", "fingerprint", "safe_summary", "recipe_json", "confirmed_count", "failed_count", "last_seen", "embedding", "embedding_profile")).all(...chainParams);
+    const chainRowsV2 = missingProfile || kind === "action" ? [] : prepareRows(this.db, `SELECT id, fingerprint, safe_summary, recipe_json, confirmed_count, failed_count, last_seen, embedding, embedding_profile FROM memory_chains_v2 WHERE ${chainConditions.join(" AND ")}`, sqlProjection("id", "fingerprint", "safe_summary", "recipe_json", "confirmed_count", "failed_count", "last_seen", "embedding", "embedding_profile")).all(...chainParams);
 
     let signatureRows: (SignatureRow | LegacySignatureProjection)[] = [];
     let chainRows: LegacyChainProjection[] = [];
-    if (includeLegacy) {
+    if (includeLegacy && profileId === undefined) {
       const legacySignatureConditions = ["embedding IS NOT NULL"];
       const legacyParams: SqlValue[] = [];
       if (hostname) { legacySignatureConditions.push("hostname = ?"); legacyParams.push(hostname); }
       if (modelId) { legacySignatureConditions.push("model_id = ?"); legacyParams.push(modelId); }
-      signatureRows = prepareRows(this.db, `SELECT id, fingerprint, signature, capability, hostname, verb, label, confirmed_count, failed_count, last_seen, source_session, embedding, model_id FROM signatures WHERE ${legacySignatureConditions.join(" AND ")}`, sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "confirmed_count", "failed_count", "last_seen", "source_session", "embedding", "model_id")).all(...legacyParams);
+      if (kind !== "chain") signatureRows = prepareRows(this.db, `SELECT id, fingerprint, signature, capability, hostname, verb, label, confirmed_count, failed_count, last_seen, source_session, embedding, model_id FROM signatures WHERE ${legacySignatureConditions.join(" AND ")}`, sqlProjection("id", "fingerprint", "signature", "capability", "hostname", "verb", "label", "confirmed_count", "failed_count", "last_seen", "source_session", "embedding", "model_id")).all(...legacyParams);
       const legacyChainConditions = ["1 = 1"];
       const legacyChainParams: SqlValue[] = [];
       if (hostname) { legacyChainConditions.push("EXISTS (SELECT 1 FROM json_each(chains.steps_json) AS s WHERE json_extract(s.value, '$.hostname') = ?)"); legacyChainParams.push(hostname); }
@@ -347,7 +379,7 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
       hostname,
       embeddingProfile: activeProfile,
       threshold: this.similarityThreshold(activeProfile),
-      profileId,
+      profileId: profileId ?? null,
     });
   }
 
@@ -363,11 +395,11 @@ export abstract class MemoryStoreQuery extends MemoryStoreFoundation {
   // Only live heads (not superseded) with no recorded failure are eligible. The
   // request carries a single hostname, so recipes whose first step ran on
   // another host never match here and fall through to semantic recall.
-  findRecipe({ steps = [], hostname = null }: { steps?: Parameters<typeof requestRecipeFingerprint>[0]; hostname?: string | null } = {}) {
+  findRecipe({ steps = [], hostname = null, profileId = null }: { steps?: Parameters<typeof requestRecipeFingerprint>[0]; hostname?: string | null; profileId?: string | null } = {}) {
     const fingerprint = requestRecipeFingerprint(steps, hostname);
     if (!fingerprint) return { match: null };
     const row = prepareRows(this.db, "SELECT id, fingerprint, safe_summary, recipe_json, confirmed_count, failed_count, last_seen " +
-        "FROM memory_chains_v2 WHERE fingerprint = ? AND replaced_by IS NULL AND safe_summary != '' AND failed_count = 0", sqlProjection("id", "fingerprint", "safe_summary", "recipe_json", "confirmed_count", "failed_count", "last_seen")).get(fingerprint);
+        "FROM memory_chains_v2 WHERE fingerprint = ? AND replaced_by IS NULL AND safe_summary != '' AND confirmed_count > 0 AND failed_count = 0", sqlProjection("id", "fingerprint", "safe_summary", "recipe_json", "confirmed_count", "failed_count", "last_seen")).get(scopedChainFingerprint(fingerprint, profileId));
     if (!row) return { match: null };
     const recipe = canonicalV2Steps(parseRecipeJson(row.recipe_json));
     if (recipe.length === 0) return { match: null };
@@ -397,10 +429,10 @@ export function candidateRecipes(store: Pick<MemoryStorePort, "db">,
   { hostname, profileId, stepCount }: { hostname?: string; profileId?: string; stepCount?: number } = {}) {
   if (!hostname || !profileId || stepCount === undefined || !Number.isInteger(stepCount) || stepCount < 1) return [];
   const rows = prepareRows(store.db, "SELECT c.id, c.safe_summary, c.recipe_json, c.confirmed_count, c.failed_count FROM memory_chains_v2 c " +
-    "JOIN memory_chain_profiles p ON p.item_id = c.id WHERE p.profile_id = ? AND c.replaced_by IS NULL " +
+    "WHERE c.fingerprint GLOB ? AND c.replaced_by IS NULL " +
     "AND c.failed_count = 0 AND c.confirmed_count > 0 AND c.safe_summary != '' AND json_array_length(c.recipe_json) = ? " +
     "AND NOT EXISTS (SELECT 1 FROM json_each(c.recipe_json) s WHERE json_extract(s.value, '$.hostname') IS NOT ?) " +
-    "ORDER BY c.last_seen DESC LIMIT 16", sqlProjection("id", "safe_summary", "recipe_json", "confirmed_count", "failed_count")).all(profileId, stepCount, hostname);
+    "ORDER BY c.last_seen DESC LIMIT 16", sqlProjection("id", "safe_summary", "recipe_json", "confirmed_count", "failed_count")).all(chainFingerprintScope(profileId), stepCount, hostname);
   return rows.map(row => ({ id: row.id, signature: row.safe_summary, failed_count: row.failed_count,
     confirmed_count: row.confirmed_count, steps: canonicalRecipeSteps(parseRecipeJson(row.recipe_json)) }));
 }

@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { test as bunTest } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { MemoryStore } from "../../native-host/src/memory/index.ts";
+import { MemoryStore,SCHEMA_VERSION } from "../../native-host/src/memory/index.ts";
 import { safeSelector } from "../../native-host/src/memory/privacy.ts";
 import { sqliteImplementation } from "../../native-host/src/memory/config.ts";
+import { sessionMemoryCommand } from "../../native-host/src/memory/session-commands.ts";
 
 const test = (name, run) => bunTest(name, async () => {
   const cleanup = [];
@@ -61,6 +62,21 @@ test("an in-progress replay counts as an attempt without inventing a success rat
   assert.equal(usage.replay_success_rate, null);
 });
 
+test("agent statistics ignore other profile IDs and unattributed history", async (t) => {
+  const [store] = stores(t);
+  store.enable();
+  store.recordStep({ action: "click", profileId: "work" });
+  store.recordStep({ action: "click", profileId: "personal", success: false });
+  store.recordStep({ action: "click" });
+  const params = { profileIds: ["personal"], includeUnattributed: true };
+  const stats = await sessionMemoryCommand(store, "work", "memory.stats", params);
+  assert.deepEqual(stats.scope, { profileIds: ["work"], includeUnattributed: false });
+  assert.equal(stats.counts.executions_v2, 1);
+  assert.equal(stats.counts.failed_executions_v2, 0);
+  assert.equal((await sessionMemoryCommand(store, null, "memory.stats", params)).counts.executions_v2, 0);
+  assert.equal(store.status(params).counts.executions_v2, 2);
+});
+
 test("skipped replays are reported per profile and per reason", (t) => {
   const [store] = stores(t);
   store.usageEvent({ eventType: "replay_rejected", reason: "below_similarity", profileId: "alpha" });
@@ -99,7 +115,7 @@ test("schema migration creates a consistent snapshot with committed WAL data", (
   first.recordStep({ action: "click", hostname: "fixture.test" });
   first.writeMeta("schema_version", 2);
   opened.push(new MemoryStore({ root: first.root }));
-  assert.equal(opened[1].status().schema_version, 3);
+  assert.equal(opened[1].status().schema_version, SCHEMA_VERSION);
   const backup = fs.readdirSync(first.root).find((name) => name.startsWith("memory.db.backup-"));
   assert.ok(backup);
   const snapshot = new (sqliteImplementation().Database)(path.join(first.root, backup));
