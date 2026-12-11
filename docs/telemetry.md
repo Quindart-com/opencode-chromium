@@ -29,6 +29,8 @@ The native host batches counters in memory, normally once every five minutes and
 | `memory_enabled`, `memory_steps_bucket` | Action Memory enablement and the range of reused steps in a replay attempt |
 | `registry_consent` | Effective state of shared reads and task-pattern contribution at profile registration, diagnostics re-enable or preference changes |
 | `catalog_usage` | A catalog resolution hit, resolution miss or successful verified read. A tool may perform more than one catalog operation. |
+| `harness_target` | The selected setup harness, `multiple` for a group, or `browser_only` |
+| `install_age_bucket` | `d7_plus` or `d30_plus` for a return at least 7 or 30 days after the first observed run |
 
 The embedding allowlist is `snowflake-arctic-embed-xs`, `snowflake-arctic-embed-m`, `embeddinggemma-300m`, and `qwen3-0.6b-retrieval`. Size buckets are `zero`, `one`, `2_5`, `6_16`, and `gte_17`. Memory replay steps and embedding input sizes use the same ranges. Cached vectors do not count as inference. Enablement snapshots count observations of settings, which can occur multiple times for one installation.
 
@@ -56,7 +58,22 @@ On November 30, 2026, a synthetic batch reached GA4 Realtime through the Quindar
 
 For a standalone collector pilot, start the receiver with `COLLECTOR_RELEASES` set to a comma-separated list of candidate versions. To stop forwarding immediately, restart it with `COLLECTOR_DISCARD=1`. It acknowledges requests with HTTP 204 and forwards zero events. For a Zaraz pilot, apply the release filter and disable forwarding in the zone's GA4 action. Ship the next package with its receiver URL cleared to stop client requests.
 
-Uploads have a four-second timeout, no redirects, no cookies and no retry backlog. The queue is limited to 250 distinct counter combinations, with at most 25 combinations per request. Data is intentionally lossy on shutdown, network failure or overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every upload. A Firefox host discards its pending batch if the extension has already disconnected at shutdown.
+Uploads have a four-second timeout, no redirects, no cookies and no retry backlog. Ordinary diagnostics have 250 counter slots and use at most 25 slots per request. Funnel milestones have a separate bounded queue. Data is intentionally lossy on shutdown, network failure or ordinary counter overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every host upload. A Firefox host discards its pending batch if the extension has already disconnected at shutdown.
+
+### Setup and retention funnel
+
+Sum `occurrences` for each operation on `opencode_runtime_health`.
+
+| Operation | What it measures |
+| --- | --- |
+| `setup_completed` | First successful CLI setup per runtime directory. Failed setup attempts are counted separately by `outcome`. The CLI reports its own result without requiring a browser connection. |
+| `extension_connected` | First native-host registration by an extension, across browser profiles in the same runtime directory. |
+| `first_tool_call` | First reported success among the four browser tools through a connected extension host. |
+| `install_returned` | First host launch at or after each age threshold. An install first returning after 30 days can count in both buckets, so report each bucket separately. |
+
+Setup or the first permitted host start establishes the local first-run time. The timestamp and empty milestone files stay on the machine. A milestone is claimed at the first permitted upload attempt. Existing installations enter the measurement when first observed by this release. These totals cover participating runtime directories, and the events cannot be linked into individual journeys.
+
+The two event names and batch version stay the same. Zaraz actions with explicit mappings need the two new parameters. The standalone collector's strict allowlist must be updated before shipping clients that use that transport. Older collectors return HTTP 400 for the separate funnel batch and can continue accepting ordinary diagnostics.
 
 ## Reports to prioritize
 
@@ -82,6 +99,7 @@ Create event-scoped custom dimensions with these exact event parameter names. Re
 | Local embeddings | `embedding_enabled`, `embedding_source`, `embedding_model`, `embedding_size_bucket`, `embedding_error` |
 | Action Memory | `memory_enabled`, `memory_steps_bucket` |
 | Site registry | `registry_consent`, `catalog_usage` |
+| Setup and retention funnel | `harness_target`, `install_age_bucket`. Reuse `operation` and `outcome`. |
 
 Register `occurrences` and `retry_count` as event-scoped custom metrics with the **Standard** unit. `occurrences` is the frequency to sum. `retry_count` is the per-occurrence retry count and needs occurrence weighting for totals. Decision token and cost ranges are dimensions. [GA4 custom definitions](https://support.google.com/analytics/answer/14240153) · [GA4 custom metrics](https://support.google.com/analytics/answer/14239619)
 
