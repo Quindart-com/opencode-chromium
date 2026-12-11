@@ -21,7 +21,7 @@ import { createCoreRegistry,createMemoryRegistry } from "../../core/registry.ts"
 import { createAgentBrowserRuntime } from "../../core/runtime.ts";
 import { agentInputSchema } from "../../core/schema-adapters.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
-import { memoryEnabledForServer } from "../../memory/index.ts";
+import { memoryEnabledForServer } from "../../memory/config.ts";
 import { identifyHarness } from "../../shared/connections.ts";
 import { trackRuntime } from "../runtime-activity.ts";
 

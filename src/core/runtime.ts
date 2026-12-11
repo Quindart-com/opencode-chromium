@@ -1,6 +1,5 @@
 import { browserRequest,closeBrowserClients } from "../browser/client.ts";
-import { unsupportedLadybird } from "../browser/ladybird/backend.ts";
-import { LADYBIRD_PROFILE } from "../browser/ladybird/config.ts";
+import { LADYBIRD_PROFILE,unsupportedLadybird } from "../browser/ladybird/config.ts";
 import { record } from "../shared/values.ts";
 import { prepareTabClaim,type TabClaimApproval } from "./claim-approval.ts";
 import { cleanupSessionEnvironment } from "./environment-cleanup.ts";

@@ -10,7 +10,7 @@ import { createAgentBrowserRuntime } from "../../core/runtime.ts";
 import { agentInputSchema,dispatchBrowserTool,jsonSchemaFor } from "../../core/schema-adapters.ts";
 import type { BrowserContext,RuntimeTool } from "../../core/tool-definition.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
-import { memoryEnabledForServer } from "../../memory/index.ts";
+import { memoryEnabledForServer } from "../../memory/config.ts";
 import { record } from "../../shared/values.ts";
 import { artifactResultText,collectImageContent,sanitizeImages } from "../image-content.ts";
 import { trackRuntime } from "../runtime-activity.ts";

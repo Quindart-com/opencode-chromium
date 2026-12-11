@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { nodeFrameId } from "../browser/operations/page-state.ts";
-import { memoryReplayThreshold } from "../memory/index.ts";
+import { memoryReplayThreshold } from "../memory/config.ts";
 import { partialDispatchError } from "../shared/execution-state.ts";
 import { record } from "../shared/values.ts";
 import { BrowserRuntimeError } from "./errors.ts";

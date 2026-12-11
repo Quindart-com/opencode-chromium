@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { record } from "../../../src/shared/values.ts";
-import { selectRecipe } from "../decisions/recipes.ts";
 import type { MemoryStore } from "./index.ts";
 import { candidateRecipes } from "./store-query.ts";
 
@@ -28,6 +27,7 @@ export async function sessionMemoryCommand(store: MemoryStore, profileId: string
     case "memory.search": return store.search({ ...params, profileId });
     case "memory.recipe": return store.findRecipe(params);
     case "memory.selectRecipe": {
+      const { selectRecipe } = await import("../decisions/recipes.ts");
       const { intent, stepCount } = record(input);
       return await selectRecipe(intent, () => candidateRecipes(store, {
         hostname: params.hostname ?? undefined, stepCount: typeof stepCount === "number" ? stepCount : undefined, profileId: profileId ?? undefined,

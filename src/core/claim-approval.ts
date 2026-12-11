@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { unsupportedLadybird } from "../browser/ladybird/backend.ts";
-import { LADYBIRD_PROFILE } from "../browser/ladybird/config.ts";
+import { LADYBIRD_PROFILE,unsupportedLadybird } from "../browser/ladybird/config.ts";
 import { record } from "../shared/values.ts";
 import { BrowserRuntimeError } from "./errors.ts";
 import type { BrowserProfile } from "./profiles.ts";
