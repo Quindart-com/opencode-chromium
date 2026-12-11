@@ -162,9 +162,9 @@ export function createTelemetry(options: Options) {
               Number.isInteger(data.browserMajor) && Number(data.browserMajor) > 0 && Number(data.browserMajor) <= 9999 ? String(data.browserMajor) : null });
       }
       const environment = options.environment();
-      const { browser_family, browser_version } = telemetryEnvironment(environment);
+      const { browser_family, browser_major } = telemetryEnvironment(environment);
       const file = path.join(markers, `${process.pid}-${randomUUID()}.json`);
-      fs.writeFileSync(file, JSON.stringify({ release, generation, browserFamily: browser_family, browserVersion: browser_version }), { mode: 0o600 });
+      fs.writeFileSync(file, JSON.stringify({ release, generation, browserFamily: browser_family, browserMajor: browser_major }), { mode: 0o600 });
       marker = file;
       recordSample(runtimeSample("host_start", release));
     } catch { /* Runtime health reporting is optional. */ }

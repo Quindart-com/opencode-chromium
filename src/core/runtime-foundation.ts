@@ -360,7 +360,7 @@ export class RuntimeFoundation {
     return created.id ?? created.tabId;
   }
 
-  async createTab(session: RuntimeSession, params: { reuseUrl?: string; activeTabId?: number; includeReclaimable?: boolean } = {}) {
+  async createTab(session: RuntimeSession, params: { reuseUrl?: string; includeReclaimable?: boolean } = {}) {
     const tab = await this.invoke("browser_new_tab", params, session.sessionId);
     session.activeTabId = tab.id ?? tab.tabId;
     return tab;
@@ -371,17 +371,13 @@ export class RuntimeFoundation {
    * unchanged. Tabs other agents still control are only reported. Nothing is reused while another run in this session
    * is active, so parallel sub-agents never share a tab.
    */
-  async reuseTabFor(session: RuntimeSession, url: unknown): Promise<{ tabId?: number; reused?: "session" | "settled"; inUse?: unknown[] }> {
+  async reuseTabFor(session: RuntimeSession, url: unknown): Promise<{ tabId?: number; reused?: "session" | "settled"; openElsewhere?: boolean }> {
     if ((session.activeRuns ?? 0) > 1) return {};
     const wanted = URL.parse(String(url))?.href;
-    if (!wanted) return {};
-    if (session.profileId && session.profileId !== LADYBIRD_PROFILE) {
-      const tab = await this.createTab(session, { reuseUrl: wanted, activeTabId: session.activeTabId ?? undefined });
-      return { tabId: tab.id, reused: tab.reusedTab, inUse: tab.inUse };
-    }
-    const listing = await this.invoke("browser_list_tabs", { scope: "session" }, session.sessionId).catch(() => null);
-    const own = listing?.tabs.find(tab => typeof tab.id === "number" && typeof tab.url === "string" && URL.parse(tab.url)?.href === wanted);
-    return own ? { tabId: await this.selectExplicitTab(session, own.id), reused: "session" } : {};
+    // Ladybird's session listing stores cached URLs and cannot confirm pending navigations.
+    if (!wanted || !session.profileId || session.profileId === LADYBIRD_PROFILE) return {};
+    const tab = await this.createTab(session, { reuseUrl: wanted });
+    return { tabId: tab.id, reused: tab.reusedTab, openElsewhere: tab.openElsewhere };
   }
 
   pruneApprovals(now = Date.now()) {

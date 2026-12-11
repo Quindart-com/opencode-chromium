@@ -179,7 +179,7 @@ const relay: RpcRelay = new RpcRelay({
     }
     if (method === "siteSettings.generationSites") return siteGeneration?.list() ?? { sites: [] };
     if (method === "siteSettings.requestGeneration") return siteGeneration?.request(params) ?? { state: "unavailable" };
-    if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
+    if (["siteSettings.status", "siteSettings.configureApis", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
       if (profile === null) throw Error("No active browser profile");
       reconcileSiteApis(profile);
@@ -188,24 +188,27 @@ const relay: RpcRelay = new RpcRelay({
       const wasReading = wasSharing && siteEnabled(profile);
       const siteSettings = () => {
         const { enabled, sharing } = reportRegistryState(profile, { sharing: wasSharing, enabled: wasReading });
-        return { enabled, sharing, patternChoice: Boolean(patterns?.chosen(profile)),
+        return { enabled, sharing, mergedApisSupported: true, patternChoice: Boolean(patterns?.chosen(profile)),
           patternSharingSupported: Boolean(patterns), configured: Boolean(consentScope), consentScope };
       };
       if (method === "siteSettings.enableMemory") {
         if (!memoryStore) throw Error("Action Memory storage is unavailable.");
         const wasEnabled = memoryStore.captureState().enabled;
         const result = memoryStore.enable();
-        if (!wasEnabled && consentScope && params.consentScope === consentScope) patterns?.applyDefault(profile);
-        reconcileSiteApis(profile);
         if (!wasEnabled) reportMemoryState();
         siteSettings();
         return result;
       }
-      if (method !== "siteSettings.status" && params.enabled === true && (!consentScope || consentScope !== params.consentScope))
-        throw Error("Refresh the extension panel before enabling Site APIs.");
       if (method !== "siteSettings.status") {
+        const enabled = z.boolean().parse(params.enabled);
+        if (enabled) {
+          if (method !== "siteSettings.configureApis")
+            throw Object.assign(Error("Update the extension before enabling Site APIs."), { code: "SITE_APIS_UPDATE_REQUIRED" });
+          if (!consentScope || consentScope !== params.consentScope)
+            throw Error("Refresh the extension panel before enabling Site APIs.");
+        }
         if (!patterns) throw Error("Action Memory storage is unavailable.");
-        patterns.configure(profile, z.boolean().parse(params.enabled), false, () => configureSite(profile, true, true));
+        patterns.configure(profile, enabled, false, () => configureSite(profile, true, true));
       }
       return siteSettings();
     }

@@ -1,4 +1,7 @@
 {
+  "generateApisLoadFail": "Could not load sites. Try again.",
+  "generateApiIndexUnavailable": "Site API index unavailable",
+  "siteApisUpdateRequired": "Update the runtime to manage Site APIs.",
   "generateApisTitle": "Generate APIs",
   "generateApisHelp": "Site APIs help agents work faster.",
   "generateApi": "Generate API",

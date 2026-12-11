@@ -3,11 +3,11 @@ import { t } from "../../i18n";
 import { clearSharedMessages, sendMessage } from "./api";
 import usePopupQuery from "./usePopupQuery";
 
-type SiteStatus = { enabled: boolean; configured?: boolean; consentScope?: string };
+type SiteStatus = { enabled: boolean; configured?: boolean; consentScope?: string; mergedApisSupported?: boolean };
 
 export async function setSiteApis(enabled: boolean, consentScope?: string) {
   const { result, error } = await sendMessage<{ result?: SiteStatus; error?: string }>({
-    type: "SET_SITE_SETTINGS", enabled, params: { consentScope, includePackages: true },
+    type: "SET_SITE_APIS", enabled, params: { consentScope },
   });
   if (!result || result.enabled !== enabled) throw Error(error);
   clearSharedMessages();
@@ -20,7 +20,7 @@ export default function SiteSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const status = saved ?? data;
-  if (!status?.configured) return null;
+  if (!status || !status.configured) return null;
 
   async function change(enabled: boolean) {
     setBusy(true);
@@ -31,10 +31,11 @@ export default function SiteSettings() {
   }
 
   return <>
-    <section className="setting-row compact-upload"><div><h2>{t("siteApis")}</h2><small>{t("siteApisDescription")}</small></div>
-      <button type="button" role="switch" aria-label={t("siteApis")} aria-checked={status.enabled}
+    <section className="setting-row compact-upload"><div><h2>{t("siteApis")}</h2>
+      <small>{t(status.mergedApisSupported ? "siteApisDescription" : "siteApisUpdateRequired")}</small></div>
+      {status.mergedApisSupported === true && <button type="button" role="switch" aria-label={t("siteApis")} aria-checked={status.enabled}
         disabled={busy} className={"switch" + (status.enabled ? " on" : "")}
-        onClick={event => { if (event.nativeEvent.isTrusted) void change(!status.enabled); }}><span /></button>
+        onClick={event => { if (event.nativeEvent.isTrusted) void change(!status.enabled); }}><span /></button>}
     </section>
     {error && <p role="alert" className="upload-error">{t("siteSettingsSaveFail")}</p>}
   </>;

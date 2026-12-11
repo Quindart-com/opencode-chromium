@@ -1,4 +1,7 @@
 {
+  "generateApisLoadFail": "无法加载站点，请重试。",
+  "generateApiIndexUnavailable": "站点 API 索引不可用",
+  "siteApisUpdateRequired": "请更新运行时以管理站点 API。",
   "generateApisTitle": "生成 API",
   "generateApisHelp": "网站 API 可以帮助代理更快地完成任务。",
   "generateApi": "生成 API",

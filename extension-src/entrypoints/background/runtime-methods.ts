@@ -190,16 +190,16 @@ rpc.register("createTab", async params => {
     }
     const lookup = { ...params, url: params.reuseUrl };
     const { tabs } = await tabClaims.openAt(lookup).catch(() => ({ tabs: [] }));
-    const inUse = [];
-    for (const { status, id, title } of tabs) {
-        if (status === "in-use") inUse.push({ tabId: id, title });
+    let openElsewhere = false;
+    for (const { status, id } of tabs) {
+        if (status === "in-use") openElsewhere = true;
         else {
             const picked = await tabClaims.reclaim({ ...lookup, tabId: id }).catch(() => null);
             if (picked) return { ...picked, reusedTab: "settled" };
         }
     }
     const tab = await createTab(params);
-    return inUse.length ? { ...tab, inUse } : tab;
+    return openElsewhere ? { ...tab, openElsewhere } : tab;
 });
 rpc.register("reclaimTab", params => tabClaims.reclaim(params));
 rpc.register("getReclaimableTabs", params => tabClaims.reclaimable(params));
@@ -261,7 +261,7 @@ rpc.register("getTab", async (params) => {
       id: tab.id, sessionId, controlled: true,
       url: tab.url, incognito: tab.incognito, pendingUrl: tab.pendingUrl ?? null,
     };
-    return normalizeTab(tab);
+    return normalizeTab(tab, { navigationPending: Boolean(tab.pendingUrl) || tab.status === "loading" });
 });
 rpc.register("getUserTabs", params => tabClaims.list(params));
 rpc.register("getUserHistory", async (params) => {

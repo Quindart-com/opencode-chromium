@@ -1,4 +1,7 @@
 {
+  "generateApisLoadFail": "Не удалось загрузить сайты. Повторите попытку.",
+  "generateApiIndexUnavailable": "Индекс API сайтов недоступен",
+  "siteApisUpdateRequired": "Обновите среду выполнения, чтобы управлять API сайтов.",
   "generateApisTitle": "Создать API",
   "generateApisHelp": "API сайтов помогают агентам работать быстрее.",
   "generateApi": "Создать API",

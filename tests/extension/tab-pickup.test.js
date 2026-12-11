@@ -31,7 +31,7 @@ function fixture() {
 test("another agent's settled and in-use tabs at the exact URL are reported; user tabs are not", async () => {
   const { claims } = fixture();
   const { tabs } = await claims.openAt({ session_id: "c", profile_id: profile, url: page });
-  assert.deepEqual(tabs, [{ id: 1, title: "Finished", status: "settled" }, { id: 2, title: "Busy", status: "in-use" }]);
+  assert.deepEqual(tabs, [{ id: 1, status: "settled" }, { id: 2, status: "in-use" }]);
   assert.deepEqual((await claims.openAt({ session_id: "c", profile_id: profile, url: page + "?x=1" })).tabs, []);
 });
 

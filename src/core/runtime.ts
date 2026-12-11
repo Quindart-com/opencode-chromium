@@ -119,7 +119,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const reuse = !claimedSession && request.tab?.mode === "new" && first?.action === "navigate"
         ? await this.reuseTabFor(session, first.url) : undefined;
       const reused = reuse?.reused;
-      const openElsewhere = reuse?.inUse ? { tabs: reuse.inUse, note: "Another agent still controls this page, so this run opened its own tab. That agent can finalize the tab to let others pick it up." } : undefined;
+      const openElsewhere = reuse?.openElsewhere ? { note: "Another agent still controls this page, so this run opened its own tab. That agent can finalize the tab to let others pick it up." } : undefined;
       const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab);
       let correctiveCandidate: number | null = null;
       // Site capabilities use live consent and receipts. A learned page recipe

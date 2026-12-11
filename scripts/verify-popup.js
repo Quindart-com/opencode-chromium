@@ -41,7 +41,7 @@ let decisionSettings = { provider: "jev", route: "openrouter", keyEnv: "OPENROUT
 if (storeFixture) decisionSettings = { ...decisionSettings, provider: "off", shareText: false, ready: false };
 let uploadSettings = { allowWithoutConfirmation: false };
 const fixtureConsentScope = "a".repeat(64);
-let siteSettings = { consentScope: fixtureConsentScope, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
+let siteSettings = { consentScope: fixtureConsentScope, mergedApisSupported: true, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
 const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
 const registryTraffic = [];
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
@@ -122,7 +122,7 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "RECONNECT_NATIVE_HOST") { bridgeReconnects++; result = { result: { reconnecting: true } }; }
       else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
       else if (message.type === "GET_GENERATION_SITES") result = { result: { sites: [] } };
-      else if (message.type === "SET_SITE_SETTINGS") {
+      else if (message.type === "SET_SITE_APIS") {
         assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
         siteSettings = { ...siteSettings, enabled: message.enabled, sharing: message.enabled };
         result = { result: siteSettings };
@@ -343,6 +343,13 @@ try {
   assert.equal(await generateApis.count(), 0, "Agent tools hides API generation without eligible sites");
   assert.equal(await reviewPrompt.count(), 0);
   assert.equal(storeReads, 0);
+  failedSummaryTypes.add("GET_GENERATION_SITES");
+  await page.reload();
+  const generationRegion = agentTools.getByRole("region", { name: fixtureMessages.generateApisTitle });
+  await generationRegion.getByText(fixtureMessages.generateApisLoadFail).waitFor();
+  failedSummaryTypes.delete("GET_GENERATION_SITES");
+  await generationRegion.getByRole("button", { name: fixtureMessages.retry }).click();
+  await generationRegion.waitFor({ state: "hidden" });
   await openReviewFixture({ ...eligibleReview, multipleDays: false });
   assert.equal(await reviewPrompt.count(), 0);
   await openReviewFixture(eligibleReview, chromeStoreId, "development");
@@ -552,7 +559,7 @@ try {
   await memoryToggle.click();
   await page.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
   const siteApis = page.getByRole("switch", { name: fixtureMessages.siteApis, exact: true });
-  failedSummaryTypes.add("SET_SITE_SETTINGS");
+  failedSummaryTypes.add("SET_SITE_APIS");
   await siteApis.click();
   await page.getByText(fixtureMessages.siteSettingsSaveFail).waitFor();
   assert.equal(await siteApis.getAttribute("aria-checked"), "false");
@@ -560,6 +567,14 @@ try {
   await siteApis.click();
   await siteApis.and(page.locator('[aria-checked="true"]')).waitFor();
   await capture("sharing");
+
+  const mergedSiteSettings = siteSettings;
+  siteSettings = { ...siteSettings, mergedApisSupported: undefined, enabled: false, sharing: true };
+  await page.reload();
+  await openGroup("assistance");
+  await page.getByText(fixtureMessages.siteApisUpdateRequired).waitFor();
+  assert.equal(await siteApis.count(), 0, "a legacy host cannot change one setting through the merged switch");
+  siteSettings = mergedSiteSettings;
 
   await section("Storage & cleanup");
   await page.locator("#purge-days").fill("21");
