@@ -12,6 +12,7 @@
   "generateApiUnavailable": "Aún no disponible",
   "generateApiConsent": "¿Activar las API de sitios para generar esta API?",
   "siteApisTurnOn": "Activar",
+  "siteApisTurnOff": "Desactivar las API de sitios",
   "siteApisCancel": "Cancelar",
   "localCaptureOnly": "Desactivado · Captura local disponible",
   "installedComponents": "Componentes instalados",
