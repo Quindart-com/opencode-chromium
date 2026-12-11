@@ -107,6 +107,32 @@ test("an already connected reader discovers a published catalog after a brief mi
   expect(manifestRequests).toBe(2);
 });
 
+test("hot empty manifests back off while positive results retain the regular cache", async () => {
+  let now = 0, manifestRequests = 0, published = false;
+  const catalog = createCatalogClient(async (_profile, route) => {
+    if (route === "catalog-index") return { v: 1, sites: [site] };
+    manifestRequests++;
+    return { ...manifest, operations: published ? manifest.operations : [] };
+  }, () => now);
+  const target = { profile: "fixture", grant: "fixture-grant", url: new URL("https://" + site + "/projects/alpha") };
+  const resolve = () => catalog.resolve(target, "project stars");
+  await resolve();
+  for (const [index, delay] of [5000, 10000, 20000, 40000, 60000, 60000].entries()) {
+    now += delay - 1;
+    expect(await resolve()).toEqual([]);
+    expect(manifestRequests).toBe(index + 1);
+    now++;
+    await Promise.all([resolve(), resolve()]);
+    expect(manifestRequests).toBe(index + 2);
+  }
+  published = true;
+  now += 60_000;
+  expect(await resolve()).toEqual(manifest.operations);
+  now += 59_999;
+  expect(await resolve()).toEqual(manifest.operations);
+  expect(manifestRequests).toBe(8);
+});
+
 test("demand considers only admitted routes and does not transmit the visited hostname or resource during discovery", async () => {
   const seen: string[] = [];
   const policy = createDemandPolicy(async function* (input) {

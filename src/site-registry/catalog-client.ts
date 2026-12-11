@@ -11,17 +11,20 @@ interface Target {
 const cacheMs = 60_000;
 
 export function createCatalogClient(request: RequestCatalog = registryRequest, now = Date.now) {
-  const cache = new Map<string, { expiry: number; pending: Promise<unknown> }>();
+  const cache = new Map<string, { expiry: number; pending: Promise<unknown>; backoff: number }>();
 
   function load(target: Target, route: "catalog-index" | "catalog-site", site?: string) {
     const key = JSON.stringify([target.profile, target.grant, route, site]);
     const hit = cache.get(key);
     if (hit && hit.expiry > now()) return hit.pending;
-    if (cache.size >= 128) cache.delete(cache.keys().next().value!);
+    if (!hit && cache.size >= 128) cache.delete(cache.keys().next().value!);
     const pending = request(target.profile, route, { v: 1, ...(site ? { site } : {}) }, AbortSignal.timeout(5000), target.grant);
-    const entry = { expiry: now() + cacheMs, pending };
+    const entry = { expiry: now() + cacheMs, pending, backoff: 0 };
     cache.set(key, entry);
-    const retrySoon = () => { entry.expiry = now() + 5000; };
+    const retrySoon = () => {
+      entry.backoff = Math.min((hit?.backoff || 2500) * 2, cacheMs);
+      entry.expiry = now() + entry.backoff;
+    };
     // Newly published operations should appear quickly after a pre-publication miss.
     void pending.then(value => {
       if (route === "catalog-site" && !catalogManifest.safeParse(value).data?.operations.length) retrySoon();
