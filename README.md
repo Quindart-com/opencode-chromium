@@ -5,6 +5,7 @@
 <a href="https://www.npmjs.com/package/opencode-chromium"><img alt="npm version" src="assets/npm-version.svg"></a>
 <a href="https://www.npmjs.com/package/opencode-chromium"><img alt="npm downloads" src="https://img.shields.io/npm/dw/opencode-chromium?color=2563eb"></a>
 <a href="https://github.com/Quindart-com/opencode-chromium/discussions"><img alt="Community" src="https://img.shields.io/badge/community-discussions-2563eb?logo=github"></a>
+<a href="https://glama.ai/mcp/servers/Quindart-com/opencode-chromium"><img alt="Glama MCP server listing" src="https://glama.ai/mcp/servers/Quindart-com/opencode-chromium/badges/score.svg"></a>
 </p>
 <p align="center">
 <a href="https://chromewebstore.google.com/detail/opencode-chromium/hdljmmpfnhojebplbbgdgejoobmjcbml"><img alt="Install for Chromium" src="https://img.shields.io/badge/Chrome_Web_Store-Install-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
