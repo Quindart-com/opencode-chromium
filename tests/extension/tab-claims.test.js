@@ -206,7 +206,7 @@ test("reclaim-tab forwards the exact session and selected profile without reques
   } finally { await agent.close(); }
 });
 
-test("a profile selection change during an approved chain leaves identical tab IDs isolated", async () => {
+for (const mode of ["claim", "current"]) test(`a profile change during a ${mode} run leaves identical tab IDs isolated`, async () => {
   const browser = extension(), other = extension("other", [tab(2, -1, { url: "https://other.test/" })]);
   other.sessionState("borrower").tabIds.add(2);
   const agent = agentFor(browser, other), started = Promise.withResolvers(), continueStep = Promise.withResolvers();
@@ -216,13 +216,22 @@ test("a profile selection change during an approved chain leaves identical tab I
     return agent.runtime.invoke("browser_get_tab", { tabId: id }, session.sessionId);
   };
   try {
-    const pending = await runClaim(agent, 2, { profile });
-    const run = resume(agent, pending);
+    if (mode === "current") {
+      const pending = await session(agent, { action: "claim-tab", profile, tabId: 2 });
+      assert.equal((await resume(agent, pending)).ok, true);
+    }
+    const run = mode === "claim" ? resume(agent, await runClaim(agent, 2, { profile })) : agent.call("browser_run", {
+      sessionId: "borrower", memoryMode: "off", steps: [{ action: "hover", target: { selector: "#ready" } }],
+    });
     await Promise.race([started.promise, run.then(result => { throw new Error(JSON.stringify(result)); })]);
+    assert.equal(agent.runtime.getSession("borrower").activeRuns, 1);
     assert.equal((await session(agent, { action: "open", profile: "other", scope: "user" })).ok, true);
     continueStep.resolve();
-    const approved = await run;
-    assert.equal(approved.results[0].result.url, origin + "2");
+    const result = await run;
+    assert.equal(result.results[0].result.url, origin + "2");
+    assert.equal(result.profileId, profile);
+    assert.equal(result.tabId, 2);
+    assert.equal(agent.runtime.getSession("borrower").activeRuns, 0);
     assert.equal(agent.runtime.sessions.get("borrower").profileId, "other");
   } finally { continueStep.resolve(); await agent.close(); }
 });
