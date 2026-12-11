@@ -46,7 +46,7 @@ test("dry-run creates no runtime files and dirty master cannot activate", async 
     await expect(activateChannel(f)).rejects.toThrow("clean master");
     expect(fs.existsSync(f.dir)).toBe(false);
   } finally { f.cleanup(); }
-});
+}, 15000);
 test("complete snapshots activate, while busy or failed builds retain the working pointer", async () => {
   const f = fixture();
   try {

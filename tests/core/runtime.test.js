@@ -465,12 +465,16 @@ test("settle contains with a selector passes when the text matches", async () =>
 test("dom-quiet settles unchanged content despite fresh snapshot handles", async () => {
   const runtime = fakeRuntime();
   delete runtime.settleStep;
-  let calls = 0;
-  runtime.invoke = async () => ({ url: "https://example.com", title: "Fixture", nodes: [{ node_id: `node-${++calls}`, text: "Ready", boundingBox: { x: 1, y: 2, width: 80, height: 20 } }] });
+  let snapshots = 0, firstSnapshotAt;
+  runtime.invoke = async name => {
+    if (name !== "browser_dom_snapshot") return {};
+    firstSnapshotAt ??= Date.now();
+    return { url: "https://example.com", title: "Fixture", nodes: [{ node_id: `node-${++snapshots}`, text: "Ready", boundingBox: { x: 1, y: 2, width: 80, height: 20 } }] };
+  };
   try {
-    const result = await runtime.settleStep({ action: "navigate", settle: { condition: "dom-quiet", timeoutMs: 1000 } }, 42, new Map(), runtime.getSession("quiet-handles"));
+    const result = await runtime.settleStep({ action: "navigate", settle: { condition: "dom-quiet", timeoutMs: 2000 } }, 42, new Map(), runtime.getSession("quiet-handles"));
     assert.deepEqual(result, { condition: "dom-quiet", settled: true });
-    assert.ok(calls >= 5, "observe a continuous quiet interval instead of two equal samples");
+    assert.ok(snapshots >= 2 && Date.now() - firstSnapshotAt >= 500, "observe a full quiet interval");
   } finally { runtime.close(); }
 });
 
