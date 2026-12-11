@@ -755,8 +755,13 @@ try {
   versionStatus.state = "disconnected";
   await home(); await page.reload();
   await page.getByText("Local bridge not connected", { exact: true }).waitFor();
+  await page.getByText(fixtureMessages.bridgeConnectHelp, { exact: true }).waitFor();
   await captureTool.getByText(fixtureMessages.memoryUnavailableShort).waitFor();
   await capture("disconnected");
+  await page.getByRole("button", { name: fixtureMessages.openSetupGuide }).click();
+  await page.getByText(fixtureMessages.runtimeSetupHelp, { exact: true }).waitFor();
+  await capture("bridge-setup");
+  await home();
   await openGroup("assistance");
   await page.getByText(new RegExp(fixtureMessages.lastKnownSetting.split("$1")[0])).waitFor();
   assert.equal(await page.locator("#memory-enabled").count(), 0, "a last-known value cannot be changed while offline");

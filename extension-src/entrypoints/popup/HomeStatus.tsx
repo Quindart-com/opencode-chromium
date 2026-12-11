@@ -50,7 +50,7 @@ export function CapabilityDetail({ route, status, onNavigate }: { route: PopupRo
       const response = await sendMessage<{ error?: string }>({ type: "RECONNECT_NATIVE_HOST" });
       if (response.error) throw Error();
       setFeedback(t("bridgeReconnecting"));
-    } catch { setFeedback(t("actionUnavailable")); }
+    } catch { setFeedback(t("bridgeReconnectHelp")); }
     finally { setWorking(false); }
   }
   if (!usable) return <section className="permission-card"><h2>{t(status.browserCompatible === false ? "updateTools" : "bridgeNotConnected")}</h2><p>{t(status.browserCompatible === false ? "connectionUpgrade" : "bridgeConnectHelp")}</p>
