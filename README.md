@@ -14,7 +14,7 @@
 
 ## Highlights
 
-- **One small toolset for every agent.** `browser_run`, `browser_observe`, `browser_session` and `browser_finalize` work the same way in Codex, Claude Code, Claude Desktop, OpenCode 1.x and 2.x, DeepSeek Harness, Google Antigravity, any MCP client and the JavaScript SDK.
+- **One small toolset for every agent.** `browser_run`, `browser_observe`, `browser_session` and `browser_finalize` work the same way in Codex, Claude Code, Claude Desktop, OpenCode 1.x and 2.x, DeepSeek Harness, Google Antigravity, Cursor, Windsurf, VS Code, Gemini CLI, Cline, Zed, any MCP client and the JavaScript SDK.
 - **Pages read as compact text** *(new in 2.0.5)*. `browser_observe` mode `read` returns the page as short lines with `[ref]` targets, using far fewer tokens than a screenshot. A repeat read returns only what changed. Act on a ref directly with `target: { "ref": … }`.
 - **Background tabs and guarded sites** *(new in 2.0.5)*. Agent tabs keep rendering without being brought forward, so several agents can work in parallel. Input uses genuine pointer and keyboard events, so sites that block devtools still work.
 - **Your tabs stay yours** *(2.0.1)*. A session controls only the tabs it opened or that you let it claim. With the browser extension, finished work stays open in a blue group for your review.
@@ -117,15 +117,15 @@ import { createBrowserAgent } from "opencode-chromium/sdk";
 <a href="https://developers.openai.com/codex"><img alt="Codex" src="https://img.shields.io/badge/Codex-111827?logo=openai&logoColor=white"></a>
 <a href="https://claude.com/product/claude-code"><img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=white"></a>
 <a href="https://claude.ai/download"><img alt="Claude Desktop" src="https://img.shields.io/badge/Claude_Desktop-D97757?logo=claude&logoColor=white"></a>
-<a href="https://opencode.ai"><img alt="OpenCode" src="https://img.shields.io/badge/OpenCode-211E1E"></a>
+<a href="https://opencode.ai"><img alt="OpenCode" src="https://img.shields.io/badge/OpenCode-211E1E?logo=opencode&logoColor=white"></a>
 <a href="https://antigravity.google"><img alt="Google Antigravity" src="https://img.shields.io/badge/Google_Antigravity-4285F4?logo=google&logoColor=white"></a>
-<a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek_Harness-4D6BFE"></a>
-<a href="https://cursor.com/guides/coding-agent-mcp"><img alt="Cursor" src="https://img.shields.io/badge/Cursor-171717"></a>
-<a href="https://docs.devin.ai/desktop/devin-local/customizations#configuration"><img alt="Windsurf / Devin Desktop" src="https://img.shields.io/badge/Windsurf%20%2F%20Devin%20Desktop-145E63"></a>
+<a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek_Harness-4D6BFE?logo=deepseek&logoColor=white"></a>
+<a href="https://cursor.com/guides/coding-agent-mcp"><img alt="Cursor" src="https://img.shields.io/badge/Cursor-171717?logo=cursor&logoColor=white"></a>
+<a href="https://docs.devin.ai/desktop/devin-local/customizations#configuration"><img alt="Windsurf / Devin Desktop" src="https://img.shields.io/badge/Windsurf%20%2F%20Devin%20Desktop-145E63?logo=windsurf&logoColor=white"></a>
 <a href="https://code.visualstudio.com/docs/agents/reference/mcp-configuration"><img alt="VS Code" src="https://img.shields.io/badge/VS_Code-007ACC"></a>
 <a href="https://geminicli.com/docs/tools/mcp-server/"><img alt="Gemini CLI" src="https://img.shields.io/badge/Gemini_CLI-4285F4?logo=googlegemini&amp;logoColor=white"></a>
-<a href="https://docs.cline.bot/mcp/mcp-overview"><img alt="Cline CLI" src="https://img.shields.io/badge/Cline_CLI-1B1B1F"></a>
-<a href="https://zed.dev/docs/ai/mcp"><img alt="Zed" src="https://img.shields.io/badge/Zed-084CCF"></a>
+<a href="https://docs.cline.bot/mcp/mcp-overview"><img alt="Cline CLI" src="https://img.shields.io/badge/Cline_CLI-1B1B1F?logo=cline&logoColor=white"></a>
+<a href="https://zed.dev/docs/ai/mcp"><img alt="Zed" src="https://img.shields.io/badge/Zed-084CCF?logo=zedindustries&logoColor=white"></a>
 <a href="https://modelcontextprotocol.io/clients"><img alt="Any MCP client" src="https://img.shields.io/badge/Any_MCP_client-2563eb?logo=modelcontextprotocol&logoColor=white"></a>
 </p>
 
