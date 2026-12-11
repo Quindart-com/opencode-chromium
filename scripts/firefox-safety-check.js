@@ -15,10 +15,9 @@ if (!manifest.background.scripts?.length || !manifest.browser_specific_settings.
 const result = JSON.parse(execFileSync(process.execPath, [path.join(root, "node_modules/web-ext/bin/web-ext.js"), "lint", "--source-dir", path.join(root, "extension-firefox"), "--output", "json"], { encoding: "utf8", cwd: root }));
 // React DOM's packaged dangerouslySetInnerHTML handlers are unused by our UI.
 // Pin the vendor bytes, warning code and locations; changed warnings fail.
-// The popup's React DOM portal adds an export to this shared vendor chunk.
-// Compared with master: all 219747 bytes before the final export statement
-// are identical, including both innerHTML probe sites at the pinned locations.
-const reviewedVendorHash = "0bdd03f0fbdfeaa6994dd2f577b591eb5903e5b22c1fda68915492f0502e0e5c";
+// Popup route splitting moved React DOM to the client chunk. Both reviewed
+// innerHTML assignments are still in the same React handlers and locations.
+const reviewedVendorHash = "58be0d097e79ecf461754e002f76c6a61445dd5575efb2558bc93c686c3ab109";
 // web-ext checks Android's inherited minimum even when the manifest does not
 // opt into Android. This exact warning is inapplicable to our desktop-only build.
 const desktopOnlyAndroidWarning = w => !manifest.browser_specific_settings.gecko_android &&
@@ -27,7 +26,7 @@ const desktopOnlyAndroidWarning = w => !manifest.browser_specific_settings.gecko
   w.description === '"strict_min_version" requires Firefox for Android 140, which was released before version 142 introduced support for "browser_specific_settings.gecko.data_collection_permissions".';
 const unreviewed = result.warnings.filter(w => {
   if (desktopOnlyAndroidWarning(w)) return false;
-  if (w.code !== "UNSAFE_VAR_ASSIGNMENT" || !/^chunks\/jsx-runtime-[A-Za-z0-9_-]+\.js$/.test(w.file) || w.line !== 9 || ![1811, 4726].includes(w.column)) return true;
+  if (w.code !== "UNSAFE_VAR_ASSIGNMENT" || !/^chunks\/client-[A-Za-z0-9_-]+\.js$/.test(w.file) || w.line !== 9 || ![1811, 4726].includes(w.column)) return true;
   return createHash("sha256").update(fs.readFileSync(path.join(root, "extension-firefox", w.file))).digest("hex") !== reviewedVendorHash;
 });
 if (result.errors.length || result.notices.length || unreviewed.length) throw new Error(JSON.stringify({ errors: result.errors, notices: result.notices, warnings: unreviewed }));
