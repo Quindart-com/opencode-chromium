@@ -100,7 +100,7 @@ export class PatternSharing {
     });
     return true;
   }
-  configure(profile: string, enable: boolean, staleOnly = false) {
+  configure(profile: string, enable: boolean, staleOnly = false, enableReads?: () => void) {
     const origin = this.origin();
     if (enable && !origin) throw Error("Configure the registry before enabling pattern sharing.");
     inTransaction(this.db, () => {
@@ -109,6 +109,7 @@ export class PatternSharing {
       if (enable && origin) {
         if (this.hasConsent(profile) && !this.grant(profile)) throw Error("Withdraw the previous contribution setting first.");
         this.db.prepare("INSERT OR IGNORE INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, origin, randomUUID());
+        enableReads?.();
       } else {
         // Also revoke a previously configured destination after a destination change.
         this.deps.disableReads?.(profile);

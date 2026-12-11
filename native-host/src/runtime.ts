@@ -20,7 +20,6 @@ import { decisionSearch } from "./decisions/search.ts";
 import { providerStatus } from "./decisions/settings.ts";
 import { handleDiagnosticsHostMethod } from "./diagnostics/index.ts";
 import { createFirefoxHost } from "./firefox/backend.ts";
-import { inTransaction } from "./memory/config.ts";
 import { EmbedQueue,MemoryStore,embeddingEnabled } from "./memory/index.ts";
 import { PatternSharing } from "./memory/pattern-sharing.ts";
 import { memoryCommandSchema, sessionMemoryCommand } from "./memory/session-commands.ts";
@@ -86,7 +85,7 @@ function reportRegistryState(profile: string, previous?: { sharing: boolean; ena
 }
 
 function reportFeaturePreferences(profile: string) {
-  try { reportMemoryState(); reportEmbeddingState("search"); reportRegistryState(profile); }
+  try { reportMemoryState(); reportEmbeddingState("search"); reconcileSiteApis(profile); reportRegistryState(profile); }
   catch { /* A settings read cannot affect profile registration. */ }
 }
 
@@ -153,6 +152,13 @@ try {
     },
   });
 } catch { log("Task pattern storage unavailable"); }
+function reconcileSiteApis(profile: string) {
+  if (!patterns?.consentScope(profile)) return;
+  const reading = siteEnabled(profile);
+  patterns.reconcileDestination(profile);
+  if (reading !== Boolean(patterns.grant(profile)))
+    patterns.configure(profile, true, false, () => configureSite(profile, true, true));
+}
 const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId, profile => patterns?.grant(profile));
 const uploadFiles = createUploadFiles();
 const firefoxHost = createFirefoxHost({ getProfile: () => state.profile, onEvent: (tabId, method, params) => {
@@ -175,7 +181,7 @@ const relay: RpcRelay = new RpcRelay({
     if (["siteSettings.status", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
       if (profile === null) throw Error("No active browser profile");
-      patterns?.reconcileDestination(profile);
+      reconcileSiteApis(profile);
       const consentScope = patterns?.consentScope(profile) ?? null;
       const wasSharing = Boolean(patterns?.grant(profile));
       const wasReading = wasSharing && siteEnabled(profile);
@@ -189,24 +195,16 @@ const relay: RpcRelay = new RpcRelay({
         const wasEnabled = memoryStore.captureState().enabled;
         const result = memoryStore.enable();
         if (!wasEnabled && consentScope && params.consentScope === consentScope) patterns?.applyDefault(profile);
+        reconcileSiteApis(profile);
         if (!wasEnabled) reportMemoryState();
         siteSettings();
         return result;
       }
       if (method !== "siteSettings.status" && params.enabled === true && (!consentScope || consentScope !== params.consentScope))
-        throw Error("Refresh Settings before enabling sharing.");
-      if (method === "siteSettings.configure") {
-        const enabled = z.boolean().parse(params.enabled);
-        if (enabled && memoryStore) {
-          inTransaction(memoryStore.db, () => {
-            if (!patterns?.grant(profile)) throw Error("Turn on Contribute task patterns first.");
-            configureSite(profile, true, params.includePackages === true);
-          });
-        } else if (!enabled) configureSite(profile, false);
-      }
-      if (method === "siteSettings.sharePatterns") {
+        throw Error("Refresh the extension panel before enabling Site APIs.");
+      if (method !== "siteSettings.status") {
         if (!patterns) throw Error("Action Memory storage is unavailable.");
-        patterns.configure(profile, z.boolean().parse(params.enabled));
+        patterns.configure(profile, z.boolean().parse(params.enabled), false, () => configureSite(profile, true, true));
       }
       return siteSettings();
     }

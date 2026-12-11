@@ -26,7 +26,7 @@ test("generation uses local profile rankings and sends only the requested eligib
         return { state: "requested" };
       },
     });
-    expect(await generation.list()).toEqual({ sites: [] });
+    expect(await generation.list()).toEqual({ sites: [], scope: expect.any(String) });
     expect(lookups).toBe(0);
 
     function visit(hostname: string, profileId: string, success = true) {
@@ -44,12 +44,16 @@ test("generation uses local profile rankings and sends only the requested eligib
     visit("unlisted.example", profile);
     visit("other-profile.example", profile, false);
     visit("other-profile.example", "secondary");
-    expect(await generation.list()).toEqual({ sites: [] });
+    const beforeConsent = await generation.list();
+    expect(beforeConsent).toEqual({ sites: ["popular.example", "second.example", "unlisted.example"], scope: expect.any(String), needsConsent: true });
+    expect(await generation.request({ site: "second.example", scope: beforeConsent.scope })).toEqual({ state: "unavailable" });
     expect(lookups).toBe(0);
     patterns.configure(profile, true);
     patterns.configure("secondary", true);
-    const { sites, scope } = await generation.list();
-    expect(sites).toEqual(["popular.example", "second.example"]);
+    const { sites, scope, unavailable } = await generation.list();
+    expect(scope).toBe(beforeConsent.scope);
+    expect(sites).toEqual(["popular.example", "second.example", "unlisted.example"]);
+    expect(unavailable).toEqual(["unlisted.example"]);
     expect(calls).toEqual([]);
     expect(await generation.request({ site: "unlisted.example", scope })).toEqual({ state: "unavailable" });
     profile = "secondary";
@@ -65,7 +69,7 @@ test("generation uses local profile rankings and sends only the requested eligib
     const pending = generation.list();
     patterns.configure(profile, false);
     expect(await pending).toEqual({ sites: [] });
-    expect(await generation.list()).toEqual({ sites: [] });
+    expect(await generation.list()).toEqual(beforeConsent);
     expect(await generation.request({ site: "second.example", scope })).toEqual({ state: "unavailable" });
     expect(lookups).toBe(previousLookups + 1);
     expect(calls).toHaveLength(1);

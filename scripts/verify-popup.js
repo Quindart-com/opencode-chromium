@@ -6,6 +6,7 @@ import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { chromiumExtensionFixture } from "./fixtures/chromium-extension.js";
 import { verifyRepositoryStar } from "./verify-repository-star.js";
 import { versionNotice } from "../extension-src/version-status.ts";
 import { MemoryStore } from "../native-host/dist/memory/index.js";
@@ -41,7 +42,8 @@ if (storeFixture) decisionSettings = { ...decisionSettings, provider: "off", sha
 let uploadSettings = { allowWithoutConfirmation: false };
 const fixtureConsentScope = "a".repeat(64);
 let siteSettings = { consentScope: fixtureConsentScope, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
-let generationSites = { sites: [] };
+const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
+const registryTraffic = [];
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadDelayMs = 0;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
@@ -75,6 +77,21 @@ usageRows.push({ at: Date.UTC(new Date().getUTCFullYear() - 1, 5, 1), route: "op
 fs.writeFileSync(path.join(process.env.AGENT_BROWSER_PROVIDER_DIR, "usage.jsonl"), usageRows.map(row => JSON.stringify(row)).join("\n") + "\n");
 const server = http.createServer(async (req, res) => {
   try {
+    if (req.url.startsWith("/v1/")) {
+      registryTraffic.push(req.url);
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/v1/demand-index") return res.end(JSON.stringify({
+        v: 1, sites: [{ site: generationSite, routes: [[{ kind: "slug", name: "item" }]] }],
+      }));
+      if (req.url === "/v1/catalog-request") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        assert.deepEqual(JSON.parse(body), { v: 1, site: generationSite });
+        await new Promise(resolve => setTimeout(resolve, 400));
+        return res.end('{"state":"requested"}');
+      }
+      throw Error(`Unexpected registry request: ${req.url}`);
+    }
     if (req.url === "/fixture-bootstrap.js") { res.setHeader("Content-Type", "text/javascript"); res.end(`globalThis.chrome = { i18n: { getUILanguage: () => "en", getMessage: (key, values) => { let result = (${JSON.stringify(fixtureMessages)})[key] || key; for (const [index, value] of (Array.isArray(values) ? values : values === undefined ? [] : [values]).entries()) result = result.replaceAll("$" + (index + 1), value); return result; } }, storage: { local: { get: async () => ({localModelDeprecationDismissed:${storeFixture}}), set: async () => {} } }, runtime: { id: "fixture", getURL: value => value, getManifest: () => ({version:${JSON.stringify(fixtureVersion)}}), connect: () => ({onMessage:{addListener(){}},onDisconnect:{addListener(){}},disconnect(){}}), sendMessage: message => fetch("/rpc", {method:"POST",body:JSON.stringify(message)}).then(r=>r.json()) } };`); return; }
     if (req.url === "/rpc") {
       let text = "";
@@ -104,10 +121,10 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "DISCONNECT_HARNESS") { harnessConnections = { ...harnessConnections, clients: harnessConnections.clients.filter(client => client.id !== message.params.id) }; result = { result: harnessConnections }; }
       else if (message.type === "RECONNECT_NATIVE_HOST") { bridgeReconnects++; result = { result: { reconnecting: true } }; }
       else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
-      else if (message.type === "GET_GENERATION_SITES") result = { result: generationSites };
-      else if (message.type === "SET_PATTERN_SHARING" || message.type === "SET_SITE_SETTINGS") {
+      else if (message.type === "GET_GENERATION_SITES") result = { result: { sites: [] } };
+      else if (message.type === "SET_SITE_SETTINGS") {
         assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
-        siteSettings = message.type === "SET_SITE_SETTINGS" ? { ...siteSettings, enabled: message.enabled } : { ...siteSettings, sharing: message.enabled, enabled: message.enabled && siteSettings.enabled };
+        siteSettings = { ...siteSettings, enabled: message.enabled, sharing: message.enabled };
         result = { result: siteSettings };
       }
       else if (message.type === "GET_TELEMETRY_SETTINGS") result = { result: telemetrySettings };
@@ -180,6 +197,66 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 console.log("Popup fixture ready at", server.address().port);
+
+async function verifySiteApis(screenshotDir) {
+  const priorRegistry = process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR;
+  const { context, fixture, profileId, extensionId, cleanup } = await chromiumExtensionFixture({
+    executablePath: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE || undefined,
+  });
+  try {
+    fs.writeFileSync(path.join(fixture, "runtime", "site-registry-origin"), `http://127.0.0.1:${server.address().port}`);
+    const panel = await context.newPage();
+    await panel.setViewportSize({ width: 380, height: 580 });
+    const capture = name => panel.screenshot({ path: path.join(screenshotDir, `site-apis-${name}.png`), animations: "disabled" });
+    const message = type => panel.evaluate(type => chrome.runtime.sendMessage({ type }), type);
+    await panel.goto(`chrome-extension://${extensionId}/popup.html`);
+    const list = panel.getByRole("region", { name: fixtureMessages.generateApisTitle });
+    await list.getByText(fixtureMessages.noSavedActions, { exact: true }).waitFor();
+
+    const memory = new MemoryStore({ root: path.join(fixture, "memory") });
+    try {
+      memory.enable();
+      for (const hostname of [generationSite, generationSite, unsupportedSite])
+        assert.equal(memory.recordStep({ action: "navigate", hostname, profileId }).accepted, true);
+    } finally { memory.close(); }
+    await panel.reload();
+    const generate = list.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) });
+    await generate.waitFor();
+    await list.getByText(unsupportedSite, { exact: true }).waitFor();
+    assert.equal((await message("GET_SITE_SETTINGS")).result.enabled, false);
+    await capture("a-consent-off");
+    await generate.click();
+    const confirm = list.getByText(fixtureMessages.generateApiConsent, { exact: true });
+    await confirm.waitFor();
+    await capture("b-inline-confirm");
+    await list.getByRole("button", { name: fixtureMessages.siteApisCancel }).click();
+    await confirm.waitFor({ state: "hidden" });
+    assert.deepEqual(registryTraffic, [], "The local list, confirmation and cancellation make no registry requests");
+
+    await generate.click();
+    await list.getByRole("button", { name: fixtureMessages.siteApisTurnOn }).click();
+    await list.getByText(fixtureMessages.generateApiSending, { exact: true }).waitFor();
+    await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
+    await list.getByText(fixtureMessages.generateApiUnavailable, { exact: true }).waitFor();
+    const { enabled, sharing } = (await message("GET_SITE_SETTINGS")).result;
+    assert.equal(enabled && sharing, true);
+    assert.deepEqual(registryTraffic, ["/v1/demand-index", "/v1/catalog-request"]);
+    await capture("c-requested");
+
+    await panel.locator("#open-settings").click();
+    await panel.locator("#open-assistance").click();
+    const toggle = panel.getByRole("switch", { name: fixtureMessages.siteApis, exact: true });
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    assert.equal(await panel.locator(".popup-assistance .compact-upload [role=switch]").count(), 1);
+    await capture("d-settings");
+  } finally {
+    await cleanup();
+    if (priorRegistry === undefined) delete process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR;
+    else process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR = priorRegistry;
+  }
+}
+
 if (process.argv.includes("--serve")) {
   versionStatus.nativeHostVersion = fixtureVersion; versionStatus.clientVersions = [fixtureVersion];
   console.log("Live review URL: http://127.0.0.1:" + server.address().port + "/popup.html");
@@ -236,14 +313,8 @@ try {
   const section = async title => { await openGroup(["Decision assistance", "Local search and models"].includes(title) ? "assistance" : "maintenance"); await page.locator(".settings-list").getByRole("button", { name: title, exact: false }).click(); };
   const popupUrl = `http://127.0.0.1:${server.address().port}/popup.html`;
   await verifyRepositoryStar(page, popupUrl, screenshotDir, fixtureMessages);
-  generationSites = { sites: ["example.com"], scope: fixtureConsentScope };
-  await page.goto(popupUrl);
   const agentTools = page.getByRole("region", { name: fixtureMessages.availableToAgent });
   const generateApis = agentTools.getByRole("heading", { level: 3, name: fixtureMessages.generateApisTitle });
-  await generateApis.waitFor();
-  await agentTools.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", "example.com") }).waitFor();
-  await capture("agent-tools-generate-apis");
-  generationSites = { sites: [] };
   const beforeReview = { sessions: 2, firstDay: 1, multipleDays: true };
   const eligibleReview = { ...beforeReview, sessions: 3 };
   const chromeStoreId = "hdljmmpfnhojebplbbgdgejoobmjcbml";
@@ -480,17 +551,14 @@ try {
   assert.equal(await memoryToggle.getAttribute("aria-checked"), "false");
   await memoryToggle.click();
   await page.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
-  const sharing = page.getByRole("switch", { name: fixtureMessages.contributeTaskPatterns, exact: true });
-  const reads = page.getByRole("switch", { name: fixtureMessages.sharedSiteReads, exact: true });
-  await sharing.click();
-  await page.waitForFunction(() => !document.querySelectorAll(".popup-assistance .compact-upload button")[1]?.disabled);
+  const siteApis = page.getByRole("switch", { name: fixtureMessages.siteApis, exact: true });
   failedSummaryTypes.add("SET_SITE_SETTINGS");
-  await reads.click();
+  await siteApis.click();
   await page.getByText(fixtureMessages.siteSettingsSaveFail).waitFor();
-  assert.equal(await reads.getAttribute("aria-checked"), "false");
+  assert.equal(await siteApis.getAttribute("aria-checked"), "false");
   failedSummaryTypes.clear();
-  await reads.click();
-  await page.waitForFunction(() => document.querySelectorAll(".popup-assistance .compact-upload button")[1]?.getAttribute("aria-checked") === "true");
+  await siteApis.click();
+  await siteApis.and(page.locator('[aria-checked="true"]')).waitFor();
   await capture("sharing");
 
   await section("Storage & cleanup");
@@ -786,6 +854,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
+  await verifySiteApis(path.join(root, "reports/popup-review"));
   if (!process.argv.includes("--screenshots")) {
     const report = { version: currentVersion, chromium: browser.version(), pageErrors: errors, layouts };
     fs.writeFileSync(path.join(screenshotDir, "verification.json"), JSON.stringify(report, null, 2) + "\n");

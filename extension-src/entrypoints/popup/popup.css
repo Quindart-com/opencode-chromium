@@ -843,6 +843,8 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup .generate-api-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 12px; }
 .compact-popup .generate-api-row > span { overflow-wrap: anywhere; }
 .compact-popup .generate-api-row .button-mini { flex-shrink: 0; }
+.compact-popup .generate-api-confirm { padding: 3px 0 6px; }
+.compact-popup .generate-api-confirm .button-mini { margin-inline-end: 6px; }
 .compact-popup .browser-tools .capability-button { align-items: center; gap: 8px; min-height: 33px; padding: 4px 0; font-size: 12px; }
 .compact-popup .capability-button > span { flex: 1; font-weight: 500; }
 .compact-popup .capability-button > small { text-align: end; }

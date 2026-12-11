@@ -13,7 +13,7 @@ export const rpcMessageSchema = z.looseObject({
 });
 export type RpcMessage = z.output<typeof rpcMessageSchema>;
 export type RpcId = NonNullable<RpcMessage["id"]>;
-export type SiteGenerationCandidates = { sites: string[]; scope?: string };
+export type SiteGenerationCandidates = { sites: string[]; scope?: string; needsConsent?: boolean; unavailable?: string[] };
 export type SiteGenerationState = "requested" | "ready" | "unavailable";
 
 export const profileHelloSchema = z.object({

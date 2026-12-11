@@ -248,15 +248,15 @@ jobs:
       - run: bun run check:package
       - run: bun run check:schemas
       - run: bun run check:release
-      - name: Cache Chromium headless shell
+      - name: Cache Playwright Chromium
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: chromium-cache
         with:
           path: .cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-chromium-shell-${{ hashFiles('bun.lock') }}
-      - name: Install Chromium headless shell on cache miss
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('bun.lock') }}
+      - name: Install Chromium on cache miss
         if: steps.chromium-cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
+        run: bunx playwright install chromium
       - run: node scripts/verify-popup.js
       - run: node scripts/verify-onboarding.js && node scripts/verify-browsing-capabilities.js
       - run: bun scripts/build-extension-zip.js --firefox
