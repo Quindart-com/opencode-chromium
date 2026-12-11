@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath,pathToFileURL } from "node:url";
 import { parse as parseToml,stringify as stringifyToml } from "smol-toml";
-import type { HarnessId } from "../shared/harnesses.ts";
+import { harnessDefinitions,type HarnessId } from "../shared/harnesses.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { record } from "../shared/values.ts";
 import { deepSeekManaged,planDeepSeek } from "./deepseek.ts";
@@ -47,6 +47,10 @@ function set(text: string, keys: string[], value: unknown): string {
     formattingOptions: { insertSpaces: true, tabSize: 2, eol: text.includes("\r\n") ? "\r\n" : "\n" },
   }));
 }
+function jsonMcpKey(client: HarnessId) {
+  const definition = client === "opencode-mcp" ? null : harnessDefinitions[client];
+  return definition && "mcpKey" in definition ? definition.mcpKey : undefined;
+}
 export function nativeCodexPluginEnabled(before: string): boolean {
   const plugins = object(parseToml(before).plugins);
   return Object.entries(plugins).some(([name, settings]) =>
@@ -63,8 +67,9 @@ export function managedConfiguration(before: string, client: HarnessId, serverPa
   try {
     if (client === "dsh") return deepSeekManaged(before);
     if (client === "codex") return nativeCodexMcpEnabled(before) || object(parseToml(before).mcp_servers)[SERVER_ID] !== undefined;
-    const config = jsonConfig(before, client === "antigravity");
-    if (client.startsWith("claude") || client === "antigravity") return object(config.mcpServers)[SERVER_ID] !== undefined;
+    const config = jsonConfig(before, client === "antigravity" || client === "cline");
+    const mcpKey = jsonMcpKey(client);
+    if (mcpKey) return object(config[mcpKey])[SERVER_ID] !== undefined;
     const plugins = [...(Array.isArray(config.plugin) ? config.plugin : []), ...(Array.isArray(config.plugins) ? config.plugins : [])];
     const mcp = object(config.mcp);
     return plugins.some(entry => ownPlugin(entry, serverPath)) || mcp[SERVER_ID] !== undefined || object(mcp.servers)[SERVER_ID] !== undefined;
@@ -113,14 +118,19 @@ function codexConfig(before: string, options: ConfigOptions): string {
 export function planConfiguration(before: string, options: ConfigOptions): string {
   if (options.client === "dsh") return planDeepSeek(before, options.serverPath, options.interpreter ?? process.execPath, options.action === "uninstall");
   if (options.client === "codex") return codexConfig(before, options);
-  const config = jsonConfig(before, options.client === "antigravity");
+  const { client } = options;
+  const config = jsonConfig(before, client === "antigravity" || client === "cline");
   let after = before;
   const installing = options.action !== "uninstall";
-  if (options.client.startsWith("claude") || options.client === "antigravity") {
-    object(config.mcpServers);
-    return set(after, ["mcpServers", SERVER_ID], installing ? {
-      command: options.interpreter ?? process.execPath, args: [options.serverPath],
-    } : undefined);
+  const mcpKey = jsonMcpKey(client);
+  if (mcpKey) {
+    const existing = object(config[mcpKey])[SERVER_ID];
+    const entry = [mcpKey, SERVER_ID];
+    if (!installing) return set(before, entry, undefined);
+    const fields = { ...(client === "vscode" ? { type: "stdio" } : {}), command: options.interpreter ?? process.execPath, args: [options.serverPath] };
+    if (existing === undefined || client.startsWith("claude") || client === "antigravity") return set(before, entry, fields);
+    object(existing);
+    return Object.entries(fields).reduce((text, [key, value]) => set(text, [...entry, key], value), before);
   }
   const major = Number.parseInt(options.version ?? "1", 10);
   const key = major >= 2 ? "plugins" : "plugin";

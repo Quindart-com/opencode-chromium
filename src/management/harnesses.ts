@@ -51,14 +51,19 @@ export function detectHarnesses(home = os.homedir(), { versions = true } = {}): 
     let filePath = harnessConfigPath(id, home);
     if (id === "opencode" && !process.env[harnessEnv(id, "CONFIG")] && fs.existsSync(filePath + "c")) filePath += "c";
     const override = process.env[harnessEnv(id, "EXECUTABLE")];
-    const binary = override ? existingFile(override) : definition.command ? findExecutable(definition.command) : null;
+    const executableOnPath = definition.command && !override ? findExecutable(definition.command) : null;
+    const binary = override ? existingFile(override) : executableOnPath ?? (id === "windsurf" ? findExecutable("devin-desktop") : null);
+    const editor = Boolean(definition.desktop) && "standaloneMcp" in definition && id !== "antigravity";
     let guiInstalled = false;
-    if (!override && definition.desktop) {
-      if (process.platform === "darwin") guiInstalled = ["/Applications", path.join(home, "Applications")].some(root => fs.existsSync(path.join(root, definition.desktop + ".app", "Contents", "MacOS")));
+    if (!override && definition.desktop && (!editor || !binary)) {
+      const names = id === "windsurf" ? ["Devin", "Devin Desktop", definition.desktop] : [definition.desktop];
+      if (process.platform === "darwin") guiInstalled = ["/Applications", path.join(home, "Applications")].some(root => names.some(name => fs.existsSync(path.join(root, name + ".app", "Contents", "MacOS"))));
       if (process.platform === "win32") {
         const executable = definition.desktop + ".exe", local = process.env.LOCALAPPDATA;
         const roots = [local, process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"]].filter((value): value is string => !!value);
-        guiInstalled = !!windowsAppPath(executable) || roots.some(root => ["Programs", ""].some(prefix => !!existingFile(path.join(root, prefix, definition.desktop!, executable))));
+        const relativePaths = id === "vscode" ? ["Microsoft VS Code/Code.exe"] : names.map(name => path.join(name, name + ".exe"));
+        guiInstalled = (!editor && !!windowsAppPath(executable)) || roots.some(root => ["Programs", ""].some(prefix =>
+          relativePaths.some(file => !!existingFile(path.join(root, prefix, file)))));
         if (!guiInstalled && id === "claude-desktop" && local) {
           const root = path.join(local, "AnthropicClaude");
           try { guiInstalled = !!existingFile(path.join(root, executable)) || fs.readdirSync(root).filter(name => /^app-\d/.test(name)).some(name => !!existingFile(path.join(root, name, executable))); } catch { /* No Squirrel installation. */ }
@@ -67,8 +72,8 @@ export function detectHarnesses(home = os.homedir(), { versions = true } = {}): 
     }
     const config = fs.existsSync(filePath), installed = supported && !!(binary || guiInstalled);
     return { id, label: definition.label, configPath: filePath, supported, installed, detected: Boolean(installed || config),
-      version: id !== "antigravity" && (versions || /\.(cmd|ps1)$/i.test(binary ?? "")) ? harnessVersion(binary) : null,
-      executable: binary, restart: id === "claude-desktop" || id === "antigravity" ? "desktop" as const : "terminal" as const,
+      version: id !== "antigravity" && !editor && (versions || /\.(cmd|ps1)$/i.test(binary ?? "")) ? harnessVersion(binary) : null,
+      executable: binary, restart: editor || id === "claude-desktop" || id === "antigravity" ? "desktop" as const : "terminal" as const,
       managed: config && managedConfiguration(fs.readFileSync(filePath, "utf8"), id, path.join(runtimeDir(), "plugin.mjs")) };
   });
 }

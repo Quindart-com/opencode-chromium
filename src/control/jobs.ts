@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LocalAction,LocalActionKind } from "../shared/control-protocol.ts";
-import { harnessTargets } from "../shared/harnesses.ts";
+import { harnessDefinitions,harnessTargets } from "../shared/harnesses.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { desiredRuntime } from "../shared/runtime-config.ts";
 import { record } from "../shared/values.ts";
@@ -78,7 +78,7 @@ async function execute(job: Job, dir: string): Promise<{ state: Job["state"]; co
   }
   if (job.kind === "reconnect") {
     const link = harnessControls(dir).find(row => row.harness === job.target);
-    if (!link && job.target === "antigravity") {
+    if (!link && job.target && "standaloneMcp" in (harnessDefinitions[job.target] ?? {})) {
       const { reconnectHarness } = await import("../management/harness-reconnect.ts");
       const result = await reconnectHarness(job.target, dir);
       return { state: result.ok ? result.refreshed ? "succeeded" : "waiting" : "failed", code: result.code };
