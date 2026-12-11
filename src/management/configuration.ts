@@ -44,6 +44,13 @@ function jsonConfig(before: string, strict = false): ObjectValue {
   if (errors.length) throw new Error("Invalid JSON/JSONC configuration; no files changed");
   return object(value);
 }
+function readJsonConfig(source: string, client: HarnessId) {
+  const strict = client === "antigravity" || client === "cline";
+  // JSONC tree offsets and edits must refer to the same text, without the BOM.
+  const prefix = !strict && source.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const text = source.slice(prefix.length);
+  return { prefix, text, strict, config: jsonConfig(text, strict) };
+}
 function set(text: string, keys: string[], value: unknown): string {
   return applyEdits(text.trim() ? text : "{}\n", modify(text.trim() ? text : "{}\n", keys, value, {
     formattingOptions: { insertSpaces: true, tabSize: 2, eol: text.includes("\r\n") ? "\r\n" : "\n" },
@@ -65,7 +72,10 @@ function jsonMcpProperty(before: string, key: string) {
   const containers = parseTree(before, [], { allowTrailingComma: true })?.children?.filter(node => node.children?.[0]?.value === key) ?? [];
   const entries = containers[0]?.children?.[1]?.children ?? [];
   const index = entries.findIndex(node => node.children?.[0]?.value === SERVER_ID);
-  if (containers.length > 1 || entries.slice(index + 1).some(node => node.children?.[0]?.value === SERVER_ID)) {
+  // The parser reads the last duplicate key, but modify() edits the first.
+  const entry = entries[index]?.children?.[1];
+  const keys = entry?.type === "object" ? entry.children?.map(node => node.children?.[0]?.value) ?? [] : [];
+  if (containers.length > 1 || entries.slice(index + 1).some(node => node.children?.[0]?.value === SERVER_ID) || new Set(keys).size !== keys.length) {
     throw new Error(`Duplicate MCP configuration keys for ${SERVER_ID}`);
   }
   return { property: entries[index], previous: entries[index - 1] };
@@ -98,9 +108,9 @@ export function managedConfiguration(before: string, client: HarnessId, serverPa
   try {
     if (client === "dsh") return deepSeekManaged(before);
     if (client === "codex") return nativeCodexMcpEnabled(before) || object(parseToml(before).mcp_servers)[SERVER_ID] !== undefined;
-    const config = jsonConfig(before, client === "antigravity" || client === "cline");
+    const { config, text } = readJsonConfig(before, client);
     const mcpKey = jsonMcpKey(client);
-    if (mcpKey) return ownsJsonMcp(object(config[mcpKey])[SERVER_ID], serverPath) && !!jsonMcpProperty(before, mcpKey).property;
+    if (mcpKey) return ownsJsonMcp(object(config[mcpKey])[SERVER_ID], serverPath) && !!jsonMcpProperty(text, mcpKey).property;
     const plugins = [...(Array.isArray(config.plugin) ? config.plugin : []), ...(Array.isArray(config.plugins) ? config.plugins : [])];
     const mcp = object(config.mcp);
     return plugins.some(entry => ownPlugin(entry, serverPath)) || mcp[SERVER_ID] !== undefined || object(mcp.servers)[SERVER_ID] !== undefined;
@@ -146,12 +156,11 @@ function codexConfig(before: string, options: ConfigOptions): string {
 }
 
 /** Pure, validated planning. JSONC edits preserve unrelated bytes and comments. */
-export function planConfiguration(before: string, options: ConfigOptions): string {
-  if (options.client === "dsh") return planDeepSeek(before, options.serverPath, options.interpreter ?? process.execPath, options.action === "uninstall");
-  if (options.client === "codex") return codexConfig(before, options);
+export function planConfiguration(source: string, options: ConfigOptions): string {
+  if (options.client === "dsh") return planDeepSeek(source, options.serverPath, options.interpreter ?? process.execPath, options.action === "uninstall");
+  if (options.client === "codex") return codexConfig(source, options);
   const { client } = options;
-  const strict = client === "antigravity" || client === "cline";
-  const config = jsonConfig(before, strict);
+  const { prefix, text: before, config, strict } = readJsonConfig(source, client);
   let after = before;
   const installing = options.action !== "uninstall";
   const mcpKey = jsonMcpKey(client);
@@ -168,7 +177,7 @@ export function planConfiguration(before: string, options: ConfigOptions): strin
       after = property ? Object.entries(fields).reduce((text, [key, value]) => set(text, [...entry, key], value), before) : set(before, entry, fields);
     }
     jsonConfig(after, strict);
-    return after;
+    return prefix + after;
   }
   const major = Number.parseInt(options.version ?? "1", 10);
   const key = major >= 2 ? "plugins" : "plugin";
@@ -193,5 +202,5 @@ export function planConfiguration(before: string, options: ConfigOptions): strin
     } : undefined);
   }
   jsonConfig(after);
-  return after;
+  return prefix + after;
 }

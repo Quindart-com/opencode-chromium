@@ -135,6 +135,29 @@ test("JSON MCP setup and uninstall reject foreign and mixed-transport server ent
   }
   expect(managedConfiguration(JSON.stringify({ servers: { [SERVER_ID]: local } }), options.client, serverPath)).toBe(true);
 });
+test("duplicate fields within the browser entry cannot hide a different launcher during setup or removal", () => {
+  const options = { client: "vscode" as const, serverPath: "current.mjs", interpreter: "node-new" };
+  for (const extra of ['"command":"node-other"', '"args":["foreign.mjs"]', '"type":"http"']) {
+    const before = '{"servers":{"' + SERVER_ID + '":{' + extra + ',"command":"node-old","args":["current.mjs"],"type":"stdio"}}}';
+    expect(managedConfiguration(before, options.client, options.serverPath)).toBe(false);
+    expect(() => planConfiguration(before, options)).toThrow("Duplicate MCP configuration keys");
+    expect(() => planConfiguration(before, { ...options, action: "uninstall" })).toThrow("Duplicate MCP configuration keys");
+  }
+});
+
+test("JSONC setup preserves the UTF-8 byte order mark and edits the correct server across repeated installs", () => {
+  const options = { client: "vscode" as const, serverPath: "current.mjs", interpreter: "node" };
+  const before = '\uFEFF{\r\n  // user settings\r\n  "servers": { "other": { "command": "keep" } }\r\n}\r\n';
+  const installed = planConfiguration(before, options);
+  expect(installed.startsWith("\uFEFF{\r\n  // user settings")).toBe(true);
+  expect(managedConfiguration(installed, options.client, options.serverPath)).toBe(true);
+  expect(planConfiguration(installed, options)).toBe(installed);
+  const removed = planConfiguration(installed, { ...options, action: "uninstall" });
+  expect(removed.startsWith("\uFEFF{\r\n  // user settings")).toBe(true);
+  expect(parse(removed.slice(1))).toEqual({ servers: { other: { command: "keep" } } });
+  expect(managedConfiguration(removed, options.client, options.serverPath)).toBe(false);
+});
+
 test("Claude registrations preserve unrelated servers", () => {
   const before = '{"mcpServers":{"other":{"command":"keep"}}}';
   const options = { client: "claude-code" as const, serverPath: "mcp.mjs" };
