@@ -427,10 +427,13 @@ test("Firefox must allow delivery before a funnel milestone is claimed", async (
 
 test("Zaraz receives bounded counters with transient IDs and no browsing context or returned script execution", async () => {
   const batch = { schema_version: 1, events: [{ dimensions: { ...sample, browser_family: "chromium", browser_major: 142, os_family: "windows" }, count: 4 }] };
-  const first = zarazPayload(batch, "https://collector.example.test/diagnostics");
+  const first = zarazPayload({ ...batch, events: [{ ...batch.events[0], dimensions: { ...batch.events[0]!.dimensions, browser_version: "192.0.2.1" } }] },
+    "https://collector.example.test/diagnostics");
   const second = zarazPayload(batch, "https://collector.example.test/diagnostics");
   expect(first.events[0]?.client.cid).not.toBe(second.events[0]?.client.cid);
   expect(first.events[0]?.client.__zarazTrack).toBe("opencode_tool_outcome");
+  expect(first.events[0]?.client).toMatchObject({ browser_family: "chromium", browser_major: 142 });
+  expect(first.events[0]?.client).not.toHaveProperty("browser_version");
   expect(first.events[0]?.client.occurrences).toBe(4);
   expect(first.events[0]?.system.cookies).toEqual({});
   expect(first.events[0]?.system.page.url).toBe("https://collector.example.test/");
@@ -577,7 +580,7 @@ test("collector uses only coarse edge location and groups events by validated de
     device: { browser: "Chromium", browser_version: "142", operating_system: "Windows" },
     events: [{ name: "opencode_tool_outcome", params: { session_id: expect.any(Number), engagement_time_msec: 1 } }],
   });
-  expect(payloads[1]).toMatchObject({ device: { browser: "Firefox", browser_version: "151.0.1", operating_system: "Linux" } });
+  expect(payloads[1]).toMatchObject({ device: { browser: "Firefox", browser_version: "151", operating_system: "Linux" } });
   expect(JSON.stringify(payloads)).not.toMatch(/fixture-city|latitude|ip_override|CF-IPCountry/);
   expect((await handle(request(body({ country: "FR" })))).status).toBe(400);
   expect((await handle(request(body({ decision_provider: "private-key" })))).status).toBe(400);

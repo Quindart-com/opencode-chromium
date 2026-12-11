@@ -159,14 +159,14 @@ export function createTabClaims({ getTab, queryTabs, findTabOwner, profileId, se
     async openAt(params: CommandParams) {
       const { profileId: profile, sessionId: session } = await identifySession(params);
       const wanted = pageHref(params.url);
-      const tabs: { id: number; title: string; status: "settled" | "in-use" }[] = [];
+      const tabs: { id: number; status: "settled" | "in-use" }[] = [];
       if (!wanted || (hasOtherOwnedTabs?.(session) === false && !finalizedTabs?.size)) return { tabs };
       for (const tab of await queryTabs()) {
         if (tab.id === undefined || tab.incognito || pageHref(tab.url) !== wanted) continue;
         const owner = findTabOwner(tab.id), receipt = finalizedTabs?.get(tab.id);
         const status = owner ? (owner.sessionId === session ? null : "in-use")
           : receipt?.profileId === profile && await reclaimAllowed(receipt, tab, params) ? "settled" : null;
-        if (status) tabs.push({ id: tab.id, title: (tab.title ?? "").slice(0, 160), status });
+        if (status) tabs.push({ id: tab.id, status });
         if (tabs.length === 20) break;
       }
       return { tabs };

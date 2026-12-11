@@ -357,11 +357,12 @@ export async function browserRequest(method: string, params: Record<string, unkn
       if (!before) throw new Error("Could not establish the session's tab state before creation");
       // The recovery snapshot already includes the session's controlled tabs.
       if (typeof params.reuseUrl === "string") {
-        const own = before.find(tab => typeof tab.url === "string" && URL.parse(tab.url)?.href === params.reuseUrl);
-        if (own) {
-          const live = own.id === params.activeTabId ? own : record(await client.request("getTab", { ...params, tabId: own.id }, options));
+        for (const own of before) {
+          if (typeof own.url !== "string" || URL.parse(own.url)?.href !== params.reuseUrl) continue;
+          const live = record(await client.request("getTab", { ...params, tabId: own.id }, options));
           if (live.id !== own.id) throw new BrowserRuntimeError("The selected tab is outside this session.", { code: "TAB_NOT_CONTROLLED" });
-          if (typeof live.url === "string" && URL.parse(live.url)?.href === params.reuseUrl) return { ...live, reusedTab: "session" };
+          if (live.navigationPending === false && typeof live.url === "string" && URL.parse(live.url)?.href === params.reuseUrl)
+            return { ...live, reusedTab: "session" };
         }
       }
     }

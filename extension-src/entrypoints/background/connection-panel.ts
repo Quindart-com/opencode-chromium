@@ -23,10 +23,14 @@ export async function connectionPanelMessage(message: { type: string; params?: R
       ? dependencies.rpc.request("siteSettings.generationSites", {}, { timeoutMs: 6000 })
       : dependencies.rpc.request("siteSettings.requestGeneration", message.params ?? {}, { timeoutMs: 14000 });
   }
-  if (["SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) && !fromPanel)
+  if (["SET_SITE_APIS", "SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) && !fromPanel)
     throw Error("Manage task sharing from the extension panel");
   if(message.type==="GET_SITE_SETTINGS") return dependencies.rpc.request("siteSettings.status",{}, {timeoutMs:2500});
   const consentScope = message.params?.consentScope;
+  if (message.type === "SET_SITE_APIS") {
+    if (typeof message.enabled !== "boolean") throw Error("Invalid Site APIs setting");
+    return dependencies.rpc.request("siteSettings.configureApis", { enabled: message.enabled, consentScope }, { timeoutMs: 2500 });
+  }
   if (message.type === "ENABLE_MEMORY_WITH_PATTERNS")
     return dependencies.rpc.request("siteSettings.enableMemory", { consentScope }, { timeoutMs: 2500 });
   if (message.type === "SET_SITE_SETTINGS" || message.type === "SET_PATTERN_SHARING") {

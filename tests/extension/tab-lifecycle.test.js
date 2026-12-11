@@ -93,15 +93,28 @@ test("a create request picks up an unchanged finished tab or reports a busy tab 
   const b = await fixture();
   const url = "https://audit.invalid/fixture";
   const tabId = await b.create();
-  b.update(tabId, { url }, true);
+  b.update(tabId, { url, title: "Busy tab title" }, true);
   const busy = await b.ok("createTab", { reuseUrl: url }, "another");
   assert.notEqual(busy.id, tabId);
-  assert.deepEqual(Array.from(busy.inUse, tab => tab.tabId), [tabId]);
+  assert.equal(busy.openElsewhere, true);
+  assert.equal(busy.inUse, undefined);
+  assert.ok(!JSON.stringify(busy).includes("Busy tab title"));
   await b.ok("finalizeTabs", { keep: [{ tabId, status: "deliverable" }] });
   const picked = await b.ok("createTab", { reuseUrl: url, creationRequestId: "pickup" }, "another");
   assert.equal(picked.id, tabId);
   assert.equal(picked.reusedTab, "settled");
   assert.equal((await b.ok("getTabs", {}, "another")).tabs.find(tab => tab.id === tabId).creationRequestId, "pickup");
+});
+
+test("a controlled tab reports pending navigation from either a pending URL or loading status", async () => {
+  const b = await fixture();
+  const tabId = await b.create();
+  for (const state of [{ pendingUrl: "https://next.example", status: "complete" }, { pendingUrl: undefined, status: "loading" }]) {
+    b.update(tabId, state, false);
+    assert.equal((await b.ok("getTab", { tabId })).navigationPending, true);
+  }
+  b.update(tabId, { status: "complete" }, false);
+  assert.equal((await b.ok("getTab", { tabId })).navigationPending, false);
 });
 
 for (const fault of ["group", "color", "persistSessions"]) {

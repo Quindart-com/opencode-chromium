@@ -81,6 +81,36 @@ test("the packaged native-host handshake reports its installed package version",
   child.stdin.end();
 });
 
+test("only the merged Site APIs RPC can grant consent, and either legacy switch can revoke it", { timeout: 10000 }, async (t) => {
+  const { child } = startHost(t);
+  let reply, id = 0;
+  const decoder = new FrameDecoder({ onMessage(message) { if (message.id === id) reply(message); } });
+  child.stdout.on("data", chunk => decoder.push(chunk));
+  const request = (method, params = {}) => new Promise(resolve => {
+    reply = resolve;
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: ++id, method, params }));
+  });
+  assert.equal((await request("profile.hello", { profileId: "fixture" })).result.registered, true);
+  const { result: { consentScope, mergedApisSupported } } = await request("siteSettings.status");
+  assert.equal(mergedApisSupported, true);
+  assert.ok(consentScope);
+
+  await request("siteSettings.enableMemory", { consentScope });
+  assert.equal((await request("siteSettings.status")).result.patternChoice, false);
+  for (const method of ["siteSettings.configure", "siteSettings.sharePatterns"]) {
+    const { error } = await request(method, { enabled: true, consentScope, includePackages: true });
+    assert.equal(error.data.code, "SITE_APIS_UPDATE_REQUIRED");
+    const { result: off } = await request("siteSettings.status");
+    assert.deepEqual([off.enabled, off.sharing], [false, false]);
+    assert.ok((await request("siteSettings.configureApis", { enabled: true, consentScope: "stale" })).error);
+    const { result: on } = await request("siteSettings.configureApis", { enabled: true, consentScope });
+    assert.deepEqual([on.enabled, on.sharing], [true, true]);
+    const { result: revoked } = await request(method, { enabled: false });
+    assert.deepEqual([revoked.enabled, revoked.sharing], [false, false]);
+  }
+  child.stdin.end();
+});
+
 for (const browserName of ["Chromium", "Firefox"]) {
   test(`extension EOF follows ${browserName} diagnostics permissions`, { timeout: 10000 }, async (t) => {
     const { child, upload } = startHost(t, true);
@@ -177,11 +207,12 @@ test("runtime tool outcomes reach the native host and its Zaraz upload", { timeo
     ["memory_search", "search", "opencode", 1],
     ["memory_status", "status", "opencode", 1],
   ]);
-  assert.ok(outcomes.every(({ client }) => client.outcome === "success" && client.browser_family === "chromium" && client.browser_version === "142.0.1"));
+  assert.ok(outcomes.every(({ client }) => client.outcome === "success" && client.browser_family === "chromium" && client.browser_major === 142));
   const funnel = bodies.filter(body => body.events.some(event => ["extension_connected", "first_tool_call"].includes(event.client.operation)));
   assert.ok(funnel.every(body => body.events.length === 1));
   assert.equal(new Set(bodies.map(body => body.events[0].client.cid)).size, bodies.length);
-  assert.ok(funnel.every(({ events: [{ client }] }) => client.browser_version === undefined && client.browser_major === 0));
+  assert.ok(funnel.every(({ events: [{ client }] }) => client.browser_family === "chromium" && client.browser_major === 0));
+  assert.ok(bodies.flatMap(body => body.events).every(({ client }) => !("browser_version" in client)));
   assert.deepEqual(funnel.map(({ events: [{ client }] }) => [client.operation, client.__zarazTrack, client.occurrences]).sort(), [
     ["extension_connected", "opencode_runtime_health", 1],
     ["first_tool_call", "opencode_runtime_health", 1],

@@ -54,14 +54,16 @@ const browserVersionSchema = z.string().regex(/^\d{1,4}(?:\.\d{1,6}){0,3}$/);
 export const telemetryDimensionsSchema = telemetrySampleSchema.extend({
   browser_family: z.enum(["chromium", "firefox", "edge", "opera", "unknown"]),
   browser_major: z.number().int().min(0).max(9999),
-  browser_version: browserVersionSchema.optional(),
   os_family: z.enum(["windows", "macos", "linux", "other"]),
   decision_tokens_bucket: z.enum(["zero", "lt_1k", "lt_10k", "lt_100k", "gte_100k"]).optional(),
   decision_cost_bucket: z.enum(["zero", "lt_0_01", "lt_0_10", "lt_1", "gte_1"]).optional(),
 });
+// Older hosts can still send this field. Discard it before forwarding any event.
+const incomingDimensions = telemetryDimensionsSchema.extend({ browser_version: browserVersionSchema.optional() })
+  .transform(({ browser_version: _version, ...dimensions }) => dimensions);
 export const telemetryBatchSchema = z.strictObject({
   schema_version: z.literal(1),
-  events: z.array(z.strictObject({ dimensions: telemetryDimensionsSchema, count: z.number().int().min(1).max(1000000) })).min(1).max(25),
+  events: z.array(z.strictObject({ dimensions: incomingDimensions, count: z.number().int().min(1).max(1000000) })).min(1).max(25),
 });
 export type TelemetryDimensions = z.output<typeof telemetryDimensionsSchema>;
 export function telemetryEnvironment(environment?: { browserName?: string | null; browserVersion?: string | null } | null) {
@@ -70,7 +72,7 @@ export function telemetryEnvironment(environment?: { browserName?: string | null
     /firefox|librewolf|waterfox/i.test(name) ? "firefox" : /edge/i.test(name) ? "edge" : /opera/i.test(name) ? "opera" : /chrom|brave|vivaldi/i.test(name) ? "chromium" : "unknown";
   const browser_version = browserVersionSchema.safeParse(environment?.browserVersion).data;
   const browser_major = Number(browser_version?.split(".")[0] ?? 0);
-  return { browser_family, browser_major, ...(browser_version ? { browser_version } : {}) };
+  return { browser_family, browser_major };
 }
 export function telemetryOperation(value: unknown): TelemetrySample["operation"] { return operationSchema.safeParse(value).data ?? "unknown"; }
 export function telemetryError(value: unknown): TelemetrySample["error_code"] { return errorSchema.safeParse(value).data ?? "OTHER"; }

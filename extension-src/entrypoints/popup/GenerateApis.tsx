@@ -16,38 +16,52 @@ export default function GenerateApis({ available }: { available: boolean }) {
     const first = window.requestAnimationFrame(() => { next = window.requestAnimationFrame(() => setPainted(true)); });
     return () => { window.cancelAnimationFrame(first); window.cancelAnimationFrame(next); };
   }, [available, painted]);
-  const { data } = usePopupQuery<SiteGenerationCandidates>("GET_GENERATION_SITES", "result", available && painted);
-  return <GenerateApisSection key={data?.scope} candidates={available ? data : null} />;
+  const { data, state, retry } = usePopupQuery<SiteGenerationCandidates>("GET_GENERATION_SITES", "result", available && painted);
+  if (!available || !painted || (state === "ready" && !data?.scope)) return null;
+  const issue = state === "error" ? "generateApisLoadFail" : data?.indexUnavailable ? "generateApiIndexUnavailable" : null;
+  return <section className="generate-apis" aria-labelledby="generate-apis-title">
+    <h3 id="generate-apis-title">{t("generateApisTitle")}</h3>
+    <p>{t("generateApisHelp")}</p>
+    {issue ? <div className="split-actions"><p role="status">{t(issue)}</p>
+      <button className="button-mini" type="button" onClick={retry}>{t("retry")}</button></div>
+      : data?.scope ? <GenerationList key={data.scope} candidates={data} scope={data.scope} />
+      : <p role="status">{t("checking")}</p>}
+  </section>;
 }
 
-function GenerateApisSection({ candidates }: { candidates: SiteGenerationCandidates | null }) {
+function GenerationList({ candidates, scope }: { candidates: SiteGenerationCandidates; scope: string }) {
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [updated, setUpdated] = useState<SiteGenerationCandidates | null>(null);
-  const scope = candidates?.scope;
-  if (!scope) return null;
+  const [refreshIssue, setRefreshIssue] = useState<"generateApisLoadFail" | "generateApiIndexUnavailable" | null>(null);
   const listing = updated ?? candidates;
+
+  async function refresh(site?: string) {
+    setRefreshIssue(null);
+    try {
+      const { result } = await sendMessage<{ result?: SiteGenerationCandidates }>({ type: "GET_GENERATION_SITES" });
+      if (!result || result.scope !== scope || result.needsConsent) throw Error("Unavailable");
+      if (result.indexUnavailable) { setRefreshIssue("generateApiIndexUnavailable"); return; }
+      setUpdated(!site || result.sites.includes(site) ? result : {
+        ...result, sites: [site, ...result.sites.slice(0, 2)], unavailable: [...(result.unavailable ?? []), site],
+      });
+    } catch { setRefreshIssue("generateApisLoadFail"); }
+  }
 
   async function enable(site: string) {
     await setSiteApis(true, scope);
     setConfirmation(null);
     setUpdated({ ...listing, needsConsent: false });
-    void sendMessage<{ result?: SiteGenerationCandidates }>({ type: "GET_GENERATION_SITES" }).then(({ result }) => {
-      if (!result || result.scope !== scope || result.needsConsent) return;
-      setUpdated(result.sites.includes(site) ? result : {
-        ...result, sites: [site, ...result.sites.slice(0, 2)], unavailable: [...(result.unavailable ?? []), site],
-      });
-    }).catch(() => {});
+    void refresh(site);
   }
 
-  return <section className="generate-apis" aria-labelledby="generate-apis-title">
-    <h3 id="generate-apis-title">{t("generateApisTitle")}</h3>
-    <p>{t("generateApisHelp")}</p>
-    {listing.sites.length ? <ul>{listing.sites.map(site => <GenerationRow key={site} site={site} scope={scope}
-      unavailable={listing.unavailable?.includes(site) === true}
-      needsConsent={listing.needsConsent === true} confirming={confirmation === site}
-      onConfirm={() => setConfirmation(site)} onCancel={() => setConfirmation(null)} enable={() => enable(site)} />)}</ul>
-      : <p>{t("noSavedActions")}</p>}
-  </section>;
+  return <>{listing.sites.length ? <ul>{listing.sites.map(site => <GenerationRow key={site} site={site} scope={scope}
+    unavailable={listing.unavailable?.includes(site) === true}
+    needsConsent={listing.needsConsent === true} confirming={confirmation === site}
+    onConfirm={() => setConfirmation(site)} onCancel={() => setConfirmation(null)} enable={() => enable(site)} />)}</ul>
+    : <p>{t("noSavedActions")}</p>}
+    {refreshIssue && <div className="split-actions"><p role="status">{t(refreshIssue)}</p>
+      <button className="button-mini" type="button" onClick={() => void refresh()}>{t("retry")}</button></div>}
+  </>;
 }
 
 function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onConfirm, onCancel, enable }: {
@@ -57,6 +71,7 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
   const [state, setState] = useState<SiteGenerationState | "sending" | "failed" | null>(null);
   const [receipt, setReceipt] = useState<string>();
   const [saveFailed, setSaveFailed] = useState(false);
+  const retryable = state === "failed" || state === "index_unavailable" || state === "unavailable";
   const disabled = unavailable || state === "sending" || state === "requested" || state === "ready";
   useEffect(() => {
     // Older hosts can queue a request but do not return a status receipt.
@@ -104,8 +119,9 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
           if (!event.nativeEvent.isTrusted) return;
           if (needsConsent) onConfirm();
           else void request();
-        }}>{state === "failed" || state === "unavailable" ? t("retry") : label}</button>}
+        }}>{retryable ? t("retry") : label}</button>}
     </div>
+    {state === "index_unavailable" && <p role="status">{t("generateApiIndexUnavailable")}</p>}
     {confirming && <div className="generate-api-confirm">
       <p>{t("generateApiConsent")}</p>
       <button className="button-mini" type="button" disabled={disabled} onClick={event => {

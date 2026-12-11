@@ -18,10 +18,10 @@ test("generation uses local profile rankings and sends only the requested eligib
     ]);
     const calls: [string, string, unknown][] = [];
     const keys: Array<Buffer | string> = [];
-    let lookups = 0;
+    let lookups = 0, indexUnavailable = false;
     const generation = createSiteGeneration(db, () => profile, id => patterns.grant(id), {
       origin: () => destination,
-      index: async origin => { lookups++; return index(origin); },
+      index: async origin => { lookups++; return indexUnavailable ? null : index(origin); },
       send: async (origin, route, input, key) => {
         calls.push([origin, route, input]);
         keys.push(key);
@@ -52,6 +52,11 @@ test("generation uses local profile rankings and sends only the requested eligib
     expect(lookups).toBe(0);
     patterns.configure(profile, true);
     patterns.configure("secondary", true);
+    indexUnavailable = true;
+    expect(await generation.list()).toEqual({ sites: [], scope: beforeConsent.scope, indexUnavailable: true });
+    expect(await generation.request({ site: "second.example", scope: beforeConsent.scope })).toEqual({ state: "index_unavailable" });
+    expect(calls).toHaveLength(0);
+    indexUnavailable = false;
     const { sites, scope, unavailable } = await generation.list();
     expect(scope).toBe(beforeConsent.scope);
     expect(sites).toEqual(["popular.example", "second.example", "unlisted.example"]);

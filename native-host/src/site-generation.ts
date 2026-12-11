@@ -38,13 +38,14 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
       const hostnames = localSites(profile);
       if (!hostnames.length) return { sites: [], scope };
       if (!grant) return { sites: hostnames.slice(0, 3), scope, needsConsent: true };
-      const indexSites = await index(destination);
+      const indexSites = await index(destination, true);
       if (!current(profile, destination, grant)) return { sites: [] };
+      if (!indexSites) return { sites: [], scope, indexUnavailable: true };
       const supported = hostnames.filter(site => indexSites.has(site)).slice(0, 3);
       const unavailable = hostnames.filter(site => !indexSites.has(site)).slice(0, 3 - supported.length);
       return { sites: [...supported, ...unavailable], scope, unavailable };
     },
-    async request(input: unknown) {
+    async request(input: unknown): Promise<{ state: SiteGenerationState; receipt?: string }> {
       const { site, scope, receipt } = inputSchema.parse(input);
       const profile = activeProfile();
       const grant = profile && patternGrant(profile);
@@ -61,8 +62,10 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
       }
       const hostnames = localSites(profile);
       if (!hostnames.includes(site)) return { state: "unavailable" };
-      const supported = await index(destination);
-      if (!current(profile, destination, grant) || !hostnames.filter(hostname => supported.has(hostname)).slice(0, 3).includes(site))
+      const supported = await index(destination, true);
+      if (!current(profile, destination, grant)) return { state: "unavailable" };
+      if (!supported) return { state: "index_unavailable" };
+      if (!hostnames.filter(hostname => supported.has(hostname)).slice(0, 3).includes(site))
         return { state: "unavailable" };
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
       const key = privateKey.export({ format: "pem", type: "pkcs8" }), id = randomUUID();
