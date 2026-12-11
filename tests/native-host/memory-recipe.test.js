@@ -76,26 +76,22 @@ test("merging two fragments records both parents on an existing profile head", (
   } finally { store.close(); removeMemoryRoot(root); }
 });
 
-test("upgrading v3 retains owned exact recipes and excludes ambiguous old merge heads", () => {
-  const root = createMemoryRoot();
-  const v3 = new MemoryStore({ root });
-  let upgraded;
+test("overlaps only use finalized fragments from the same profile", () => {
+  const { store, root } = openStore();
   try {
-    v3.enable();
-    const owned = recordChain(v3, "work", "owned", ["Open menu"]);
-    const head = recordChain(v3, "work", "old-head", ["A", "B", "C", "D"]);
-    const fragment = recordChain(v3, "personal", "old-fragment", ["A", "B", "C"]);
-    v3.db.prepare("UPDATE memory_chains_v2 SET fingerprint = substr(fingerprint, -64)").run();
-    v3.db.prepare("UPDATE memory_chains_v2 SET replaced_by = ? WHERE id = ?").run(head.id, fragment.id);
-    v3.profiles.attribute("chain", head.id, "personal");
-    v3.writeMeta("schema_version", 3);
-    v3.close();
-    upgraded = new MemoryStore({ root });
-    assert.equal(upgraded.findRecipe({ ...owned.request, profileId: "work" }).match?.id, owned.id);
-    assert.equal(upgraded.findRecipe({ ...owned.request, profileId: "personal" }).match, null);
-    assert.equal(upgraded.findRecipe({ ...head.request, profileId: "work" }).match, null);
-    assert.equal(upgraded.findRecipe({ ...head.request, profileId: "personal" }).match, null);
-  } finally { upgraded?.close(); if (v3.open) v3.close(); removeMemoryRoot(root); }
+    const profileId = "work", hostname = "fixture.test";
+    ["A", "B", "C"].forEach((query, position) => store.recordStep({
+      action: "click", target: { query }, hostname, profileId, chainId: "draft", position,
+    }));
+    const confirmed = recordChain(store, profileId, "confirmed", ["B", "C", "D"]);
+    const steps = ["A", "B", "C", "D"].map(query => ({ action: "click", target: { query } }));
+    const request = { profileId, hostname, steps };
+    assert.equal(store.findRecipe(request).match, null);
+    assert.deepEqual(candidateRecipes(store, { profileId, hostname, stepCount: 4 }), []);
+    assert.equal(store.findRecipe({ ...confirmed.request, profileId }).match?.id, confirmed.id);
+    assert.equal(store.finalizeChain({ profileId, chainId: "draft" }).chainId, store.findRecipe(request).match?.id);
+    assert.equal(candidateRecipes(store, { profileId, hostname, stepCount: 4 }).length, 1);
+  } finally { store.close(); removeMemoryRoot(root); }
 });
 
 test("decision recipe candidates are scoped by profile, host, and step count", () => {

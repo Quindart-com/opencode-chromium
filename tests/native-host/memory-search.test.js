@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
 import { EmbedQueue, MemoryStore, SCHEMA_VERSION } from "../../native-host/src/memory/index.ts";
+import { chainV2Fingerprint,recipeRecord,shortFingerprint } from "../../native-host/src/memory/recipe.ts";
 import { sessionMemoryCommand } from "../../native-host/src/memory/session-commands.ts";
+import { candidateRecipes } from "../../native-host/src/memory/store-query.ts";
 
 // Token-overlap embedding: shared tokens give high cosine similarity and
 // unrelated texts stay near-orthogonal, so threshold gating is meaningful.
@@ -40,8 +42,7 @@ function lexicalVectors(dims = 64) {
   } };
 }
 
-function openMemory() {
-  const root = createMemoryRoot();
+function openMemory(root = createMemoryRoot()) {
   const { embed, query } = lexicalVectors();
   const queue = new EmbedQueue({ embed, onResults: null });
   queue.setQueryEmbedder(query);
@@ -72,12 +73,92 @@ test("session search filters recipes and uses each profile's action history", as
     assert.equal((await search("work", "chain")).results[0]?.id, work.chainId);
     assert.deepEqual((await search("personal", "chain")).results, []);
     assert.deepEqual((await search(null, "all")).results, []);
-    assert.deepEqual((await sessionMemoryCommand(store, "personal", "memory.query", {})).events, []);
     const [workAction] = (await search("work", "action")).results;
     const [personalAction] = (await search("personal", "action")).results;
     assert.deepEqual([workAction.confirmed_count, workAction.failed_count, workAction.negative], [1, 0, false]);
     assert.deepEqual([personalAction.confirmed_count, personalAction.failed_count, personalAction.negative], [0, 1, true]);
   } finally { store.close(); removeMemoryRoot(root); }
+});
+
+test("scoped metadata query returns v2 actions and honors session and id filters", async () => {
+  const { store, root } = openMemory();
+  try {
+    const hostname = "fixture.test";
+    const step = (profileId, chainId, query, success = true) => store.recordStep({ profileId, chainId, success, hostname, action: "click", target: { query } });
+    const shared = step("work", "fixture:1", "Open menu").actionId;
+    step("work", "fixture:replay:2", "Open menu");
+    step("work", "fixture:other:3", "Open another menu");
+    step("personal", "fixture:1", "Open menu", false);
+    step("personal", "fixture:4", "Personal menu");
+    store.record({ capability: "browser.click", hostname, label: "Legacy menu" });
+    const query = (profile, params) => sessionMemoryCommand(store, profile, "memory.query", params);
+    const work = await query("work", { sessionId: "fixture", hostname, capability: "click", sinceId: shared, untilId: shared });
+    assert.equal(work.events.length, 1);
+    assert.deepEqual([work.events[0].label, work.events[0].confirmed_count, work.events[0].failed_count], ["Open menu", 2, 0]);
+    assert.deepEqual((await query("work", { sessionId: "fixture" })).events.map(row => row.label), ["Open menu"]);
+    assert.deepEqual((await query("personal", { limit: 1 })).events.map(row => row.label), ["Personal menu"]);
+    assert.equal((await query("personal", { untilId: shared })).events[0].failed_count, 1);
+    assert.deepEqual((await query(null, {})).events, []);
+  } finally { store.close(); removeMemoryRoot(root); }
+});
+
+test("pruning detaches failures before SQLite reuses an action id", async () => {
+  const { store, root, queue } = openMemory();
+  try {
+    const profileId = "work", hostname = "fixture.test", old = "2020-01-01T00:00:00.000Z";
+    const record = (query, success) => store.recordStep({ hostname, profileId, action: "click", target: { query }, success }).actionId;
+    const expired = record("Expired button", false);
+    store.db.prepare("UPDATE memory_actions_v2 SET last_seen = ? WHERE id = ?").run(old, expired);
+    store.prune();
+    assert.equal(store.db.prepare("SELECT id FROM memory_actions_v2 WHERE id = ?").get(expired), null);
+    assert.equal(record("Open menu", true), expired);
+    const history = store.db.prepare("SELECT action_id FROM memory_usage_events WHERE event_type = 'action_recorded' AND success = 0").get();
+    assert.equal(history.action_id, null);
+    // Also ignore events already left behind by an older prune.
+    store.usageEvent({ eventType: "action_recorded", actionId: expired, profileId, success: false });
+    store.db.prepare("UPDATE memory_usage_events SET occurred_at = ? WHERE action_id = ? AND success = 0").run(old, expired);
+    await queue.flush();
+    const result = await store.search({ profileId, query: "fixture.test click Open menu", kind: "action" });
+    assert.deepEqual(result.results.map(row => [row.confirmed_count, row.failed_count, row.negative]), [[1, 0, false]]);
+    assert.equal(store.query({ profileId }).events[0].failed_count, 0);
+    assert.equal(store.status({ profileIds: [profileId] }).counts.negative_actions_v2, 0);
+  } finally { store.close(); removeMemoryRoot(root); }
+});
+
+test("v3 mixed-profile chains and v4 promoted copies are quarantined on upgrade", async () => {
+  for (const version of [3, 4]) {
+    const { store, root, queue } = openMemory();
+    let upgraded;
+    try {
+      const hostname = "fixture.test", profileId = "work", now = new Date().toISOString();
+      const steps = ["Work item", "Personal item", "Unknown item"].map(query => ({ action: "click", target: { query } }));
+      const recipe = steps.map((step, position) => recipeRecord({ ...step, hostname, position }));
+      // v3 wrote all three steps under one draft id but only attributed its finalized head.
+      steps.forEach((step, position) => store.recordStep({
+        ...step, hostname, chainId: "mixed:0", profileId: [profileId, "personal", null][position],
+      }));
+      const canonical = chainV2Fingerprint(recipe);
+      const fingerprint = version === 3 ? canonical : `profile:${shortFingerprint(profileId)}:${canonical}`;
+      const summary = "fixture.test click Work item click Personal item click Unknown item";
+      const { lastInsertRowid } = store.db.prepare(`INSERT INTO memory_chains_v2
+        (fingerprint, safe_summary, recipe_json, confirmed_count, first_seen, last_seen) VALUES (?, ?, ?, 1, ?, ?)`)
+        .run(fingerprint, summary, JSON.stringify(recipe), now, now);
+      store.profiles.attribute("chain", lastInsertRowid, profileId);
+      store.usageEvent({ eventType: "chain_recorded", chainId: Number(lastInsertRowid), profileId, success: true });
+      queue.push({ fingerprint: `v2:chain:${fingerprint}`, kind: "v2_chain", text: summary });
+      await queue.flush();
+      assert.ok(store.db.prepare("SELECT embedding FROM memory_chains_v2 WHERE fingerprint = ?").get(fingerprint).embedding);
+      store.writeMeta("schema_version", version);
+      store.close();
+      upgraded = openMemory(root).store;
+      assert.equal(upgraded.findRecipe({ profileId, hostname, steps }).match, null);
+      assert.deepEqual(candidateRecipes(upgraded, { profileId, hostname, stepCount: steps.length }), []);
+      for (const scope of [{ profileId }, {}]) {
+        assert.deepEqual((await upgraded.search({ ...scope, query: summary, kind: "chain", hostname })).results, []);
+      }
+      assert.equal(upgraded.db.prepare("SELECT COUNT(*) AS n FROM memory_chains_v2 WHERE fingerprint = ?").get(fingerprint).n, 1);
+    } finally { upgraded?.close(); store.close(); removeMemoryRoot(root); }
+  }
 });
 
 test("v2 search returns ranked high-level results with confidence semantics", async () => {

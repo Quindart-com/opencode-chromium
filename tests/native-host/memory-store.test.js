@@ -120,11 +120,16 @@ test("configure validates quota, purge days, and power user bounds", () => {
   assert.throws(() => store.configure({ purge_days: 0 }));
 });
 
-test("hardDelete removes the database and its WAL", async () => {
+test("hardDelete removes the database, its sidecars and migration backups", async () => {
   const { root, store } = openMemory();
   store.record({ success: true, capability: "browser.tab.create", hostname: "x.com" });
-  await store.hardDelete();
-  assert.equal(fs.existsSync(path.join(root, "memory.db")), false);
+  store.writeMeta("schema_version", 3);
+  store.close();
+  const migrated = new MemoryStore({ root });
+  assert.ok(fs.readdirSync(root).some(name => name.startsWith("memory.db.backup-")));
+  fs.writeFileSync(path.join(root, "unrelated.txt"), "");
+  assert.equal((await migrated.hardDelete()).deleted, true);
+  assert.deepEqual(fs.readdirSync(root), ["unrelated.txt"]);
 });
 
 // Recorded action chains

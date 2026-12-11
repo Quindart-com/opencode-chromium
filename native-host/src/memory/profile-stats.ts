@@ -30,7 +30,9 @@ export class ProfileStatistics {
 
   negativeActions(scope: StatisticsScope): number {
     const filter = this.filter("event", scope, "memory_usage_events.id");
-    return integerField(this.db.prepare(`SELECT COUNT(DISTINCT action_id) AS n FROM memory_usage_events WHERE event_type = 'action_recorded' AND success = 0 AND action_id IN (SELECT id FROM memory_actions_v2) AND ${filter.sql}`).get(...filter.params), "n");
+    return integerField(this.db.prepare(`SELECT COUNT(DISTINCT action_id) AS n FROM memory_usage_events
+      JOIN memory_actions_v2 a ON a.id = action_id AND occurred_at >= a.first_seen
+      WHERE event_type = 'action_recorded' AND success = 0 AND ${filter.sql}`).get(...filter.params), "n");
   }
 
   attribute(kind: "action" | "chain" | "event", id: number | bigint, profileId: string | null): void {

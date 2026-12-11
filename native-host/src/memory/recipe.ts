@@ -21,11 +21,12 @@ export function shortFingerprint(value: string) {
 }
 
 export function scopedChainFingerprint(fingerprint: string, profileId: string | null) {
-  return profileId === null ? `unattributed:${fingerprint}` : `profile:${shortFingerprint(profileId)}:${fingerprint}`;
+  const scope = profileId === null ? "unattributed" : shortFingerprint(profileId);
+  return `captured:${scope}:${fingerprint}`;
 }
 
-export function chainFingerprintScope(profileId: string | null) {
-  return scopedChainFingerprint("*", profileId);
+export function chainFingerprintScope(profileId?: string | null) {
+  return profileId === undefined ? "captured:*" : scopedChainFingerprint("*", profileId);
 }
 
 function requiresRuntimeValueFor(action: string) {

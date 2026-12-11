@@ -17,7 +17,7 @@ opencode-chromium memory status     # inspect state and success statistics
 opencode-chromium memory pause      # pause capture, keep the store
 opencode-chromium memory resume     # resume capture
 opencode-chromium memory disable    # stop capture, keep the store
-opencode-chromium memory delete --yes  # destroy the store (and its WAL)
+opencode-chromium memory delete --yes  # destroy the store, sidecars and migration backups
 ```
 
 `enable` initializes the SQLite store and verifies read/write before enabling
@@ -87,8 +87,9 @@ exploration - never a hard failure. A corrective run records a fresh chain
 generation (`replaced_by` lineage).
 
 Browser-session recall uses the selected profile's recipes and action history.
-Older recipes with ambiguous profile ownership remain available for local
-inspection from the CLI.
+Older chain records lack trustworthy ownership for every step. They stay on
+disk as history while replay, semantic search, and recipe suggestions use
+new captures.
 
 Recall has two stages, and the first needs no model call:
 
@@ -177,8 +178,8 @@ the OpenCode plugin register three read-only tools:
 - `memory_status` — state, model, embedding profile, quota, purge settings,
   counts, replay metrics, embedding health, and a `recent_daily` 14-day
   series built from timestamped usage events;
-- `memory_query` — a bounded provenance slice with optional capability,
-  hostname, session, and id filters;
+- `memory_query` — a bounded slice of the selected profile's action metadata
+  with optional capability (the high-level action), hostname, session, and ID filters;
 - `memory_search` — top-k semantic retrieval of actions or chains.
 
 Agents cannot enable, pause, delete, or change retention through these tools.
