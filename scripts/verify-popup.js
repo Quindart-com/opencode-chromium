@@ -854,6 +854,18 @@ try {
     }
   }
   assert.deepEqual(errors, []);
+  await page.evaluate(() => sessionStorage.removeItem("review-locale"));
+  await page.route(/\/chunks\/ProfileMenu-[^/]+\.js$/, route => route.abort(), { times: 1 });
+  await page.reload();
+  await page.locator("#open-profiles").click();
+  await page.getByRole("alert").filter({ hasText: fixtureMessages.assistanceStatusUnavailable }).waitFor();
+  assert.equal(await page.locator(".back-button").isVisible(), true);
+  assert.equal(await page.locator("#app-footer").isVisible(), true);
+  await page.getByRole("button", { name: fixtureMessages.retry, exact: true }).click();
+  await page.locator("#rename-profile").waitFor();
+  await page.locator(".back-button").click();
+  await page.locator("#open-settings").click();
+  await page.getByRole("heading", { name: fixtureMessages.permissionsTitle, exact: true }).waitFor();
   await verifySiteApis(path.join(root, "reports/popup-review"));
   if (!process.argv.includes("--screenshots")) {
     const report = { version: currentVersion, chromium: browser.version(), pageErrors: errors, layouts };
