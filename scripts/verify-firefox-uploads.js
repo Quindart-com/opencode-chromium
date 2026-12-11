@@ -10,6 +10,7 @@ import { executableCandidates } from "../src/cli/browsers.ts";
 import { createUploadFiles } from "../native-host/src/uploads.ts";
 import { createUploadConsent } from "../extension-src/entrypoints/background/upload-consent.ts";
 import { guardedCdp, uploadTargetUrl } from "../extension-src/entrypoints/background/upload-gate.ts";
+import { localeMessages } from "./fixtures/extension-locales.js";
 
 // Real Firefox input/file assignment and the compiled shared consent panel.
 // Only synthetic content in a disposable profile is exposed to the test shim.
@@ -23,7 +24,7 @@ fs.writeFileSync(path.join(fixture, "user.js"), 'user_pref("termsofuse.bypassNot
 const file = path.join(fixture, "approved-fixture.txt"); fs.writeFileSync(file, "approved fixture contents");
 const locale = JSON.parse(fs.readFileSync("extension-firefox/_locales/en/messages.json", "utf8"));
 const version = JSON.parse(fs.readFileSync("extension-firefox/manifest.json", "utf8")).version;
-const fixtureMessages = Object.fromEntries(Object.entries(locale).map(([key, value]) => [key, value.message]));
+const fixtureMessages = localeMessages(locale);
 const windows = new Map(), removed = []; let id = 100, origin, consent, backend, child;
 const native = createUploadFiles();
 const server = http.createServer(async (req, res) => {

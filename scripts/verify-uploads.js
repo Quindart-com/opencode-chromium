@@ -8,6 +8,7 @@ import { createUploadFiles } from "../native-host/src/uploads.ts";
 import { createUploadConsent } from "../extension-src/entrypoints/background/upload-consent.ts";
 import { guardedCdp, uploadTargetUrl } from "../extension-src/entrypoints/background/upload-gate.ts";
 import { createDebuggerAttacher } from "../extension-src/entrypoints/background/debugger-attach.ts";
+import { readLocaleMessages } from "./fixtures/extension-locales.js";
 import { verifyUploadStates } from "./verify-upload-states.js";
 
 // Isolated browser, local website, real CDP and native file snapshots. No personal profile.
@@ -17,8 +18,7 @@ fs.writeFileSync(file, "approved fixture contents");
 const windows = new Map();
 const removed = [];
 const native = createUploadFiles();
-const locale = JSON.parse(fs.readFileSync("extension/_locales/en/messages.json", "utf8"));
-const fixtureMessages = Object.fromEntries(Object.entries(locale).map(([key, value]) => [key, value.message]));
+const fixtureMessages = readLocaleMessages("extension/_locales/en/messages.json");
 let browser, consent, origin, id = 100;
 const server = http.createServer(async (req, res) => {
   try {

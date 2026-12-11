@@ -51,15 +51,13 @@ const rootNames = [];
 function collect(directory) {
   // TypeScript assigns union member order as it visits files. Pin traversal
   // order so clean checkouts emit the same declarations and tarball digest.
-  const entries = fs.readdirSync(directory, { withFileTypes: true });
-  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const input = path.join(directory, entry.name);
     if (entry.isDirectory()) collect(input);
     else if (/\.ts$/.test(entry.name)) rootNames.push(input);
   }
 }
-collect(path.join(root, "src"));
-collect(path.join(root, "native-host", "src"));
+for (const source of ["src", "native-host/src"]) collect(path.join(root, source));
 function outputPath(input) {
   const relative = path.relative(root, input).replaceAll(path.sep, "/");
   if (relative.startsWith("native-host/src/")) return path.join(hostDist, relative.slice(16).replace(/\.ts$/, ".js"));
@@ -125,15 +123,9 @@ for (const relative of ["cli/index.js", "adapters/mcp/server.js"]) {
   fs.chmodSync(path.join(dist, relative), 0o755);
 }
 
-const files = [];
-function walk(directory) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const absolute = path.join(directory, entry.name);
-    if (entry.isDirectory()) walk(absolute);
-    else files.push(path.relative(dist, absolute).replaceAll(path.sep, "/"));
-  }
-}
-walk(dist);
+const files = fs.readdirSync(dist, { recursive: true, withFileTypes: true })
+  .filter(entry => !entry.isDirectory())
+  .map(entry => path.relative(dist, path.join(entry.parentPath, entry.name)).replaceAll(path.sep, "/"));
 const hash = createHash("sha256");
 for (const file of files.sort()) hash.update(file).update(fs.readFileSync(path.join(dist, file)));
 const manifest = {

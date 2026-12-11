@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { PNG } from "pngjs";
+import { readLocaleMessages } from "./fixtures/extension-locales.js";
 
 // A synthetic receipt exercises the same local raster preview as a native-host response.
 function receiptPreview() {
@@ -21,8 +22,7 @@ export async function verifyUploadStates(context, origin) {
     { name: "invoice.pdf", path: "/fixtures/Documents/invoice.pdf", size: 88000 },
   ];
   for (const lang of fs.readdirSync("extension/_locales")) {
-    const catalog = JSON.parse(fs.readFileSync(`extension/_locales/${lang}/messages.json`, "utf8"));
-    const messages = Object.fromEntries(Object.entries(catalog).map(([key, value]) => [key, value.message]));
+    const messages = readLocaleMessages(`extension/_locales/${lang}/messages.json`);
     const page = await context.newPage();
     await page.addInitScript(({ lang, messages, files }) => {
       globalThis.chrome = {
