@@ -838,6 +838,7 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup .browser-tools h2 { font-size: 14px; line-height: 18px; color: var(--text); }
 .compact-popup .browser-tools ul { display: block; margin: 6px 0 0; padding: 0 9px; border: 1px solid var(--surface-border); border-radius: 8px; background: var(--surface); }
 .compact-popup .browser-tools li + li { border-top: 1px solid var(--surface-border); }
+.compact-popup .generate-apis { margin-top: 9px; }
 .compact-popup .generate-apis p { margin: 3px 0; color: var(--text-muted); font-size: 11px; }
 .compact-popup .generate-api-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 12px; }
 .compact-popup .generate-api-row > span { overflow-wrap: anywhere; }

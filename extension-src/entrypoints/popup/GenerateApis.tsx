@@ -20,8 +20,8 @@ export default function GenerateApis({ available }: { available: boolean }) {
 export function GenerateApisSection({ candidates }: { candidates: SiteGenerationCandidates | null }) {
   const scope = candidates?.scope;
   if (!scope || !candidates.sites.length) return null;
-  return <section className="browser-tools generate-apis" aria-labelledby="generate-apis-title">
-    <h2 id="generate-apis-title">{t("generateApisTitle")}</h2>
+  return <section className="generate-apis" aria-labelledby="generate-apis-title">
+    <h3 id="generate-apis-title">{t("generateApisTitle")}</h3>
     <p>{t("generateApisHelp")}</p>
     <ul>{candidates.sites.map(site => <GenerationRow key={site} site={site} scope={scope} />)}</ul>
   </section>;

@@ -41,6 +41,7 @@ if (storeFixture) decisionSettings = { ...decisionSettings, provider: "off", sha
 let uploadSettings = { allowWithoutConfirmation: false };
 const fixtureConsentScope = "a".repeat(64);
 let siteSettings = { consentScope: fixtureConsentScope, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
+let generationSites = { sites: [] };
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadDelayMs = 0;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
@@ -103,6 +104,7 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "DISCONNECT_HARNESS") { harnessConnections = { ...harnessConnections, clients: harnessConnections.clients.filter(client => client.id !== message.params.id) }; result = { result: harnessConnections }; }
       else if (message.type === "RECONNECT_NATIVE_HOST") { bridgeReconnects++; result = { result: { reconnecting: true } }; }
       else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
+      else if (message.type === "GET_GENERATION_SITES") result = { result: generationSites };
       else if (message.type === "SET_PATTERN_SHARING" || message.type === "SET_SITE_SETTINGS") {
         assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
         siteSettings = message.type === "SET_SITE_SETTINGS" ? { ...siteSettings, enabled: message.enabled } : { ...siteSettings, sharing: message.enabled, enabled: message.enabled && siteSettings.enabled };
@@ -234,6 +236,14 @@ try {
   const section = async title => { await openGroup(["Decision assistance", "Local search and models"].includes(title) ? "assistance" : "maintenance"); await page.locator(".settings-list").getByRole("button", { name: title, exact: false }).click(); };
   const popupUrl = `http://127.0.0.1:${server.address().port}/popup.html`;
   await verifyRepositoryStar(page, popupUrl, screenshotDir, fixtureMessages);
+  generationSites = { sites: ["example.com"], scope: fixtureConsentScope };
+  await page.goto(popupUrl);
+  const agentTools = page.getByRole("region", { name: fixtureMessages.availableToAgent });
+  const generateApis = agentTools.getByRole("heading", { level: 3, name: fixtureMessages.generateApisTitle });
+  await generateApis.waitFor();
+  await agentTools.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", "example.com") }).waitFor();
+  await capture("agent-tools-generate-apis");
+  generationSites = { sites: [] };
   const beforeReview = { sessions: 2, firstDay: 1, multipleDays: true };
   const eligibleReview = { ...beforeReview, sessions: 3 };
   const chromeStoreId = "hdljmmpfnhojebplbbgdgejoobmjcbml";
@@ -259,6 +269,7 @@ try {
     await page.waitForLoadState("networkidle");
   };
   await openReviewFixture(beforeReview);
+  assert.equal(await generateApis.count(), 0, "Agent tools hides API generation without eligible sites");
   assert.equal(await reviewPrompt.count(), 0);
   assert.equal(storeReads, 0);
   await openReviewFixture({ ...eligibleReview, multipleDays: false });

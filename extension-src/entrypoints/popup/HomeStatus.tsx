@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { t } from "../../i18n";
 import { sendMessage, type NativeStatus, type SemanticState, type DecisionSettings } from "./api";
+import GenerateApis from "./GenerateApis";
 import Icon from "./Icon";
 import { type Navigate, type PopupRoute } from "./navigation";
 import usePopupQuery from "./usePopupQuery";
@@ -28,6 +29,7 @@ export default function HomeStatus({ status, onNavigate }: { status: NativeStatu
           <small className={usable ? "online-text" : ""}>{t(usable ? "capabilityAvailable" : checking ? "checking" : "memoryUnavailableShort")}</small><Icon name="chevron-right" size={12} />
         </button>
       </li>)}</ul>
+      <GenerateApis available={connected} />
     </section>
     {connected && <div className="home-decision"><button type="button" id="open-decision" className="setting-row home-link" onClick={() => onNavigate("decision")}>
       <span><strong>{t("decisionAssistance")}</strong><small>{failed ? t("assistanceStatusUnavailable") : !semantic.data || !decision.data ? t("checking") :
