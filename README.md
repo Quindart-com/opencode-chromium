@@ -145,9 +145,11 @@ import { createBrowserAgent } from "opencode-chromium/sdk";
 
 Run `npx -y opencode-chromium@latest setup --targets <target>`, or `setup --all` for every harness found on this machine.
 
-VS Code setup writes the default profile’s `mcp.json`. Copilot can forward eligible entries from the editor profile. For another profile, open **MCP: Open User Configuration** and pass its file with `--config vscode=/absolute/path/to/mcp.json`. [VS Code MCP forwarding](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot).
+VS Code setup writes the default profile’s `mcp.json`. Copilot can forward eligible entries from the editor profile. For another profile, open **MCP: Open User Configuration** and pass its file with `--config vscode=/absolute/path/to/mcp.json`. That flag applies to one invocation. Set `OPENCODE_BROWSER_VSCODE_CONFIG` to the absolute path in the environment used for setup and future updates to keep using that file. [VS Code MCP forwarding](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
 
-For a Windsurf or Cline IDE installation with a separate configuration file, open that file from the client’s MCP menu and pass it with `--config windsurf=/absolute/path/to/mcp_config.json` or `--config cline=/absolute/path/to/cline_mcp_settings.json`.
+Windsurf setup prefers the current Devin config and falls back to an existing `~/.codeium/windsurf/mcp_config.json`. For a different file, use `--config windsurf=/absolute/path/to/mcp_config.json` or set `OPENCODE_BROWSER_WINDSURF_CONFIG`. [Windsurf MCP configuration](https://docs.devin.ai/windsurf/plugins/cascade/mcp#mcp-config-json)
+
+`setup --all` can miss Cline when only the IDE extension is installed. Open **Configure MCP Servers** in Cline and run `setup --targets cline --config cline=/absolute/path/to/cline_mcp_settings.json`. For older Cline installs in VS Code on Windows, pass `--config "cline=$env:APPDATA\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json"` in PowerShell. Set `OPENCODE_BROWSER_CLINE_CONFIG` to keep using the same file for later setup and updates. [Cline MCP configuration](https://docs.cline.bot/mcp/mcp-overview#manual-config), [legacy paths](https://github.com/cline/cline-community#for-cline-in-vs-codecursor)
 
 ## Choose your browser
 
