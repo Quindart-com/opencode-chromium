@@ -14,12 +14,14 @@ export type EvaluateWorld = "agent" | "page";
 const STALE_CONTEXT = /Cannot find context with specified id|Execution context was destroyed|No frame for given id|Inspected target navigated or closed/i;
 const UNSUPPORTED = /unsupported|not implemented|not supported|wasn't found|is not a function/i;
 
-/** A context id that no longer exists. Raised before the expression ran, so it is safe to retry once. */
+/** A missing or invalidated context rejected before the expression ran. */
 export function isMissingContextError(error: unknown) {
-  return /Cannot find context with specified id|No frame for given id/i.test(error instanceof Error ? error.message : String(error));
+  const detail = record(error);
+  return (detail.code === "STALE_CONTEXT" && detail.executionState === "not_started" && detail.uncertain !== true) ||
+    /Cannot find context with specified id|No frame for given id/i.test(error instanceof Error ? error.message : String(error));
 }
 export function isStaleContextError(error: unknown) {
-  return STALE_CONTEXT.test(error instanceof Error ? error.message : String(error));
+  return record(error).code === "STALE_CONTEXT" || STALE_CONTEXT.test(error instanceof Error ? error.message : String(error));
 }
 export function isMainFrame(context: BrowserContext) {
   return !context.frameId || context.frameId === "main";
@@ -97,7 +99,7 @@ export function createAgentWorld({ cdp, key }: { cdp: PageCdpRequest<BrowserCont
           if (record(error).code === "UNSUPPORTED_FRAME" && attempt === 0) { world.markUnsupported(context, tabId); break; }
           if (!isStaleContextError(error)) throw error;
           world.invalidate(context, tabId);
-          // Only a context that never existed is safe to replay; one destroyed
+          // Only a context rejected before dispatch is safe to retry; one destroyed
           // mid-evaluation may already have changed the page.
           if (attempt === 1 || !isMissingContextError(error)) throw error;
           continue;

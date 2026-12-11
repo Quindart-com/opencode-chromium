@@ -67,6 +67,19 @@ test("an older extension can still create a world with the actual frame id", asy
   assert.equal(calls[2].params.frameId, "main-frame");
 });
 
+test("navigation before evaluation recreates the helper world without falling back to the page", async () => {
+  const { calls, world, context } = harness({
+    worldId: index => 10 + index,
+    evaluate: ({ contextId }) => {
+      if (contextId === 10) throw Object.assign(new Error("The helper world expired before dispatch."), { code: "STALE_CONTEXT", executionState: "not_started", uncertain: false });
+      return { result: { value: contextId } };
+    },
+  });
+  assert.equal(await world.evaluate(context, 1, "x"), 11);
+  assert.equal(await world.evaluate(context, 1, "y"), 11);
+  assert.deepEqual(calls.filter(call => call.method === "Runtime.evaluate").map(call => call.params.contextId), [10, 11, 11]);
+});
+
 test("a second missing-context failure is reported instead of looping", async () => {
   const { calls, world, context } = harness({ evaluate: () => { throw new Error("Cannot find context with specified id"); } });
   await assert.rejects(world.evaluate(context, 1, "x"), /Cannot find context/);

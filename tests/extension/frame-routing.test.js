@@ -70,5 +70,26 @@ test("the runtime's top-level helper world may be addressed only by contexts the
   const child = await router.command(1, "Page.createIsolatedWorld", { frameId: "first", worldName: "opencode-agent" }, undefined, () => {}, 1000);
   assert.equal(typeof child.executionContextId, "string");
   router.event({ tabId: 1 }, "Page.frameNavigated", { frame: { id: "root" } });
-  await assert.rejects(router.command(1, "Runtime.evaluate", { expression: "1", contextId: 17 }, undefined, () => {}, 1000), { code: "UNSUPPORTED_FRAME" });
+  const count = calls.length;
+  await assert.rejects(router.command(1, "Runtime.evaluate", { expression: "1", contextId: 17 }, undefined, () => {}, 1000), {
+    code: "STALE_CONTEXT", executionState: "not_started", uncertain: false,
+  });
+  assert.equal(calls.length, count);
 });
+
+for (const frameId of ["main", "root"]) {
+  test(`helper-world setup for ${frameId} stops when the tab changes owners`, async () => {
+    let ownerId = "requesting-session";
+    const calls = [];
+    const router = new FrameRouting(async (_tab, method, _params, dispatch) => {
+      if (dispatch.ownerId && dispatch.ownerId !== ownerId) throw Object.assign(new Error("Debugger unattached for this session"), { code: "DEBUGGER_DETACHED" });
+      calls.push([method, dispatch.ownerId]);
+      ownerId = "next-session";
+      return { frameTree: tree };
+    });
+    await assert.rejects(router.command(1, "Page.createIsolatedWorld", { frameId, worldName: "opencode-agent" }, undefined, () => {}, {
+      ownerId, deadlineAt: Date.now() + 1000,
+    }), { code: "DEBUGGER_DETACHED" });
+    assert.deepEqual(calls, [["Page.getFrameTree", "requesting-session"]]);
+  });
+}
