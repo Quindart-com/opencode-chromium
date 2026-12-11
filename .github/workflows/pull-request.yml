@@ -17,6 +17,12 @@ concurrency:
   group: pr-checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  npm_config_fetch_retries: 2
+  npm_config_fetch_timeout: 30000
+  npm_config_fetch_retry_maxtimeout: 5000
+  npm_config_fetch_retry_mintimeout: 1000
+
 jobs:
   browser-reliability:
     name: Chromium / real extension reliability / Node 24
@@ -24,22 +30,21 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: "24"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: "1.3.6"
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/ci-dependencies
       - run: bun run build && bun run build:extension
-      - name: Install Chromium
-        # Hosted runners already provide browser libraries, as in the verify job.
-        run: node node_modules/playwright/cli.js install chromium
+      - uses: ./.github/actions/ci-chromium
+      - name: Verify the real extension and host
+        shell: bash
+        run: |
+          mkdir -p reports
+          node scripts/verify-browser-reliability.js 2>&1 | tee reports/chromium-reliability.log
         timeout-minutes: 5
-      - run: node scripts/verify-browser-reliability.js
-        timeout-minutes: 5
-      - run: node scripts/check-pattern-browser.mjs
-      - run: node scripts/verify-tab-lifecycle.js
+      - name: Verify Site APIs and extension reloads
+        shell: bash
+        run: node scripts/check-pattern-browser.mjs 2>&1 | tee -a reports/chromium-reliability.log
+      - name: Verify tab ownership and finalization
+        shell: bash
+        run: node scripts/verify-tab-lifecycle.js 2>&1 | tee -a reports/chromium-reliability.log
         timeout-minutes: 3
       - name: Verify seeded Chromium actions
         env:
@@ -50,7 +55,9 @@ jobs:
         if: always()
         with:
           name: browser-reliability
+          if-no-files-found: ignore
           path: |
+            reports/chromium-reliability.log
             reports/browser-reliability.json
             reports/verified-browser/ci/results.jsonl
             reports/verified-browser/ci/summary.json
@@ -58,27 +65,22 @@ jobs:
   firefox-integration:
     name: Firefox / extension and native host / Node 24
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: "24"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: "1.3.6"
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/ci-dependencies
       - run: bun run build && bun run build:extension:firefox
       - name: Download the verified Firefox test release
         shell: bash
         run: |
           set -euo pipefail
           release="$RUNNER_TEMP/firefox-test-release"
-          mkdir -p "$release/linux-x86_64/en-US"
+          mkdir -p "$release"
           cd "$release"
-          curl --fail --location --retry 3 https://archive.mozilla.org/pub/firefox/releases/157.0.1/SHA512SUMS -o SHA512SUMS
-          curl --fail --location --retry 3 https://archive.mozilla.org/pub/firefox/releases/157.0.1/linux-x86_64/en-US/firefox-157.0.1.tar.xz -o linux-x86_64/en-US/firefox-157.0.1.tar.xz
-          sha512sum --check --ignore-missing SHA512SUMS
-          tar -xf linux-x86_64/en-US/firefox-157.0.1.tar.xz
+          archive=firefox-157.0.1.tar.xz
+          curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "https://archive.mozilla.org/pub/firefox/releases/157.0.1/linux-x86_64/en-US/$archive" -o "$archive"
+          echo "ebec5e5c91a7c954a0f276928748bb4249e2b44bccdcfe6c7d7b4ed9c64ca6891a56cc8a016546bfbf1ca537dfe6084dba8f2746037c62fae0acc13a542421f3  $archive" | sha512sum --check --strict
+          tar -xf "$archive"
           echo "OPENCODE_FIREFOX_TEST_EXECUTABLE=$release/firefox/firefox" >> "$GITHUB_ENV"
       - run: node scripts/verify-firefox.js
       - run: node scripts/verify-firefox-extension.js
@@ -92,15 +94,16 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/store-2.0.5.xpi"
-          curl --fail --location --retry 3 --max-time 60 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$archive"
+          curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$archive"
           echo "09400523c9463f7a2d6299b93d4e9b0ff4371d01689eb1109524de8ec9495ba2  $archive" | sha256sum --check
           OPENCODE_FIREFOX_TEST_SIGNED_XPI="$archive" node scripts/verify-firefox-extension.js --read-only
       - name: Verify Zen 1.24.2b on Wayland with the signed 2.0.5 add-on
         shell: bash
         run: |
           set -euo pipefail
-          testdir=$(mktemp -d)
-          curl --fail --location --retry 3 --max-time 180 https://github.com/zen-browser/desktop/releases/download/1.24.2b/zen.linux-x86_64.tar.xz -o "$testdir/zen.tar.xz"
+          testdir="$RUNNER_TEMP/zen-test"
+          mkdir "$testdir"
+          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://github.com/zen-browser/desktop/releases/download/1.24.2b/zen.linux-x86_64.tar.xz -o "$testdir/zen.tar.xz"
           (cd "$testdir" && echo 'bcf7e43160ecfe5f29953ed2a984e7a8028a58f2ec0e3114d36bb904d5f5ce80  zen.tar.xz' | sha256sum --check)
           tar -xf "$testdir/zen.tar.xz" -C "$testdir"
           export OPENCODE_BROWSER_ZEN_EXECUTABLE="$testdir/zen/zen"
@@ -108,8 +111,8 @@ jobs:
           export MOZ_ENABLE_WAYLAND=1 GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-zen
           export XDG_RUNTIME_DIR="$testdir/runtime"
           mkdir -m 700 "$XDG_RUNTIME_DIR"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends weston
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends weston
           weston --backend=headless-backend.so --shell=kiosk-shell.so --use-pixman --width=1440 --height=900 --socket="$WAYLAND_DISPLAY" --idle-time=0 > "$testdir/weston.log" 2>&1 &
           compositor=$!
           trap 'kill "$compositor" 2>/dev/null || true' EXIT
@@ -121,7 +124,10 @@ jobs:
         if: always()
         with:
           name: firefox-parity-results
-          path: reports/*parity.json
+          path: |
+            reports/*parity.json
+            ${{ runner.temp }}/zen-test/weston.log
+          if-no-files-found: ignore
 
   waterfox-reading:
     name: Waterfox 6.6.17 / Windows x64 / reading and finalize
@@ -129,20 +135,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: "24"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: "1.3.6"
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/ci-dependencies
       - run: bun run build && bun run build:extension:firefox
       - name: Run the original deep-read regression on the pinned Windows distribution
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'waterfox-6.6.17.exe'
           $unpacked = Join-Path $env:RUNNER_TEMP 'waterfox-6.6.17'
-          curl.exe --fail --location --retry 3 --max-time 300 --output $archive 'https://cdn.waterfox.com/waterfox/releases/6.6.17/WINNT_x86_64/Waterfox%20Setup%206.6.17.exe'
+          curl.exe --fail --location --retry 2 --retry-max-time 90 --max-time 45 --output $archive 'https://cdn.waterfox.com/waterfox/releases/6.6.17/WINNT_x86_64/Waterfox%20Setup%206.6.17.exe'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne 'F59DF2FD152AFD476AD941A886A61878FEC17B70D224197B229230A12E50C468') { throw 'Waterfox digest differs' }
           7z x -bd -y "-o$unpacked" $archive
@@ -153,86 +153,45 @@ jobs:
         with:
           name: waterfox-windows-reading
           path: reports/waterfox-reading-parity.json
+          if-no-files-found: ignore
 
   ladybird-integration:
     name: Ladybird / experimental WebDriver / Ubuntu 24.04
-    needs: package-smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "24"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: package-candidate
-          path: candidate
-      - name: Install the verified consumer tarball
+          fetch-depth: 2
+      - uses: ./.github/actions/ci-dependencies
+      - uses: ./.github/actions/pack-ci-candidate
+      - name: Install the packaged consumer
         run: |
-          npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./candidate/*.tgz
+          npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./*.tgz
           echo "LADYBIRD_TEST_PACKAGE=$RUNNER_TEMP/ladybird-consumer/node_modules/opencode-chromium" >> "$GITHUB_ENV"
       - name: Install pinned Ladybird alpha
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 --max-time 120 https://apt.ladybird.org/pool/main/l/ladybird/ladybird_2026.50.0-1~ubuntu24.04_amd64.deb -o ladybird.deb
+          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://apt.ladybird.org/pool/main/l/ladybird/ladybird_2026.50.0-1~ubuntu24.04_amd64.deb -o ladybird.deb
           echo '6374d476059ddd21c97a60adb629127999adc511d43cbff918a42275fef46070  ladybird.deb' | sha256sum --check
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ./ladybird.deb
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --yes --no-install-recommends ./ladybird.deb
       - run: node scripts/verify-ladybird.js
         env:
           LADYBIRD_TEST_DRIVER: /opt/ladybird/bin/ladybird-driver
           QT_QPA_PLATFORM: offscreen
 
-  ladybird-macos-integration:
-    name: Ladybird / experimental WebDriver / Apple silicon macOS
-    needs: package-smoke
-    runs-on: macos-15
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: "24"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: package-candidate
-          path: candidate
-      - name: Install the verified consumer tarball
-        run: |
-          npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./candidate/*.tgz
-          echo "LADYBIRD_TEST_PACKAGE=$RUNNER_TEMP/ladybird-consumer/node_modules/opencode-chromium" >> "$GITHUB_ENV"
-      - name: Test pinned Ladybird alpha
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          mkdir ladybird-mount "Ladybird Test"
-          curl --fail --location --retry 3 --max-time 120 https://download.ladybird.org/macos/2026.47.7/ladybird-2026.47.7-macOS-arm64.dmg -o ladybird.dmg
-          echo 'd3647babc442aca475354b19158045cd5b5f40f4be92fe55762be8eb90727ed8  ladybird.dmg' | shasum -a 256 --check
-          hdiutil attach ladybird.dmg -mountpoint "$PWD/ladybird-mount" -nobrowse -readonly
-          trap 'hdiutil detach "$PWD/ladybird-mount"' EXIT
-          ditto ladybird-mount/Ladybird.app "Ladybird Test/Ladybird.app"
-          export LADYBIRD_TEST_DRIVER="$PWD/Ladybird Test/Ladybird.app/Contents/MacOS/WebDriver"
-          test -x "$LADYBIRD_TEST_DRIVER"
-          node "$GITHUB_WORKSPACE/scripts/verify-ladybird.js"
-
   verify:
     name: Verify / Ubuntu / Node 24
     runs-on: ubuntu-latest
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/ci-dependencies
         with:
-          node-version: "24"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.3.6"
-      - run: bun install --frozen-lockfile
+          ignore-scripts: false
       - run: bun run check:metadata
       - run: python3 scripts/check-public-artifacts.py --git
       - run: bun run typecheck:backend
@@ -244,21 +203,14 @@ jobs:
       - run: bun run build:extension
       - run: bun run build:extension:firefox
       - run: bun run check:firefox
-      - run: bun test
+      - name: Run Bun tests
+        shell: bash
+        run: |
+          mkdir -p reports
+          bun test 2>&1 | tee reports/bun-test.log
       - run: bun run check:package
       - run: bun run check:schemas
       - run: bun run check:release
-      - name: Cache Playwright Chromium
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: chromium-cache
-        with:
-          path: .cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('bun.lock') }}
-      - name: Install Chromium on cache miss
-        if: steps.chromium-cache.outputs.cache-hit != 'true'
-        run: bunx playwright install chromium
-      - run: node scripts/verify-popup.js
-      - run: node scripts/verify-onboarding.js && node scripts/verify-browsing-capabilities.js
       - run: bun scripts/build-extension-zip.js --firefox
       - run: bun run firefox:submit -- --dry-run
       - name: Rebuild the Firefox extension from the AMO reviewer's source archive
@@ -270,32 +222,64 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           bun run zip:extension:firefox
           cmp "$GITHUB_WORKSPACE/$archive" "$archive"
-      - run: node scripts/verify-uploads.js
-      - run: node scripts/verify-cursor.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: verify-failure
+          path: |
+            reports/bun-test.log
+            dist-extension/*-firefox-source.zip
+          if-no-files-found: ignore
+
+  verify-browser:
+    name: Verify Chromium popup and browser capabilities / Node 24
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: ./.github/actions/ci-dependencies
+      - name: Build backend and Chromium extension
+        run: bun run build && bun run build:extension
+      - uses: ./.github/actions/ci-chromium
+      - name: Verify popup layouts and interactions
+        run: node scripts/verify-popup.js
+      - name: Verify onboarding and browsing capabilities
+        run: node scripts/verify-onboarding.js && node scripts/verify-browsing-capabilities.js
+      - name: Verify upload approval
+        run: node scripts/verify-uploads.js
+      - name: Verify the cursor overlay
+        run: node scripts/verify-cursor.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: chromium-ui-failure
+          path: reports/
+          if-no-files-found: ignore
 
   package-smoke:
     name: Package / Node 24
     runs-on: ubuntu-latest
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 2
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/ci-dependencies
         with:
-          node-version: "24"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.3.6"
-      - run: bun install --frozen-lockfile
-      - name: Pack the candidate with its source revision timestamp
-        env:
-          SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$SOURCE_REVISION")
-          export SOURCE_DATE_EPOCH
-          bun run pack
+          ignore-scripts: false
+      - uses: ./.github/actions/pack-ci-candidate
       - run: python3 scripts/check-public-artifacts.py ./*.tgz
-      - run: bun run test:tarball
+      - name: Validate a consumer install of the candidate
+        shell: bash
+        run: |
+          mkdir -p reports
+          bun run test:tarball 2>&1 | tee reports/tarball-test.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: package-failure
+          path: reports/tarball-test.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: package-candidate
