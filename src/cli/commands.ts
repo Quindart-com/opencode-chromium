@@ -131,8 +131,7 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
       return;
     }
     const { formatSetupResult,manageSetup } = await import("../management/setup.ts");
-    const result = await manageSetup(rest, command === "uninstall", command === "setup" || command === "manage"
-      ? { reportSetup: (await import("../telemetry/setup.ts")).reportSetup } : {});
+    const result = await manageSetup(rest, command === "uninstall", { recordMilestone: command !== "update" });
     console.log(has(rest, "--json") ? JSON.stringify(result, null, 2) : formatSetupResult(result));
     return;
   }

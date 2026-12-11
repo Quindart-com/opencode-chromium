@@ -7,12 +7,14 @@ import { launcherSource,opencodeV2Launcher } from "../cli/runtime-link.ts";
 import { parseRuntimeActivation,withRuntimeLock } from "../control/state.ts";
 import { globalInstall,npmCliFile } from "../control/npm-client.ts";
 import { packagedRuntime } from "../control/update.ts";
+import { PLUGIN_VERSION } from "../core/versions.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { harnessTargets } from "../shared/harnesses.ts";
 import { samePath } from "../shared/node-files.ts";
 import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { desiredRuntime,selectDesiredRuntime,type RuntimeRelease } from "../shared/runtime-config.ts";
 import { record } from "../shared/values.ts";
+import { stageSetup } from "../telemetry/funnel.ts";
 import { managedConfiguration,nativeCodexPluginEnabled,type HarnessId } from "./configuration.js";
 import { detectHarnesses,planHarness,type Harness } from "./harnesses.js";
 import { refreshBrowserMarketplace } from "./marketplace.ts";
@@ -31,7 +33,7 @@ interface SetupEnvironment {
   registerHosts?: typeof applyRegistryChanges;
   nodeRuntime?: typeof chooseNodeRuntime;
   restart?: typeof offerRestart;
-  reportSetup?(directory: string, targets: readonly string[], succeeded: boolean): void;
+  recordMilestone?: boolean;
 }
 
 export async function manageSetup(argv: string[], remove = false, environment: SetupEnvironment = {}) {
@@ -70,8 +72,8 @@ export async function manageSetup(argv: string[], remove = false, environment: S
     succeeded = true;
     return result;
   } finally {
-    if (!remove && !argv.includes("--dry-run")) {
-      try { environment.reportSetup?.(path.join(dir, "diagnostics"), selected, succeeded); }
+    if (!remove && !argv.includes("--dry-run") && environment.recordMilestone !== false) {
+      try { await stageSetup(path.join(dir, "diagnostics"), PLUGIN_VERSION, selected, succeeded); }
       catch { /* Diagnostics cannot change the setup outcome. */ }
     }
   }

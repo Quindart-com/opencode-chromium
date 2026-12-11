@@ -58,7 +58,7 @@ On November 30, 2026, a synthetic batch reached GA4 Realtime through the Quindar
 
 For a standalone collector pilot, start the receiver with `COLLECTOR_RELEASES` set to a comma-separated list of candidate versions. To stop forwarding immediately, restart it with `COLLECTOR_DISCARD=1`. It acknowledges requests with HTTP 204 and forwards zero events. For a Zaraz pilot, apply the release filter and disable forwarding in the zone's GA4 action. Ship the next package with its receiver URL cleared to stop client requests.
 
-Uploads have a four-second timeout, no redirects, no cookies and no retry backlog. Ordinary diagnostics have 250 counter slots and use at most 25 slots per request. Funnel milestones have a separate bounded queue. Data is intentionally lossy on shutdown, network failure or ordinary counter overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every host upload. A Firefox host discards its pending batch if the extension has already disconnected at shutdown.
+Uploads have a four-second timeout, no redirects and no cookies. Ordinary diagnostics have 250 counter slots and use at most 25 slots per request. Ordinary counters are lossy on shutdown, network failure or overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every host upload. A Firefox host discards pending in-memory diagnostics if the extension has already disconnected at shutdown.
 
 ### Setup and retention funnel
 
@@ -66,12 +66,14 @@ Sum `occurrences` for each operation on `opencode_runtime_health`.
 
 | Operation | What it measures |
 | --- | --- |
-| `setup_completed` | First successful CLI setup per runtime directory. Failed setup attempts are counted separately by `outcome`. The CLI reports its own result without requiring a browser connection. |
+| `setup_completed` | First successful CLI setup per runtime directory. The CLI stages one local result per outcome, keeping the first pending attempt in each slot. Only the native host can upload it, subject to its normal preference and browser permission checks. A preference change invalidates earlier pending results. |
 | `extension_connected` | First native-host registration by an extension, across browser profiles in the same runtime directory. |
 | `first_tool_call` | First reported success among the four browser tools through a connected extension host. |
 | `install_returned` | First host launch at or after each age threshold. An install first returning after 30 days can count in both buckets, so report each bucket separately. |
 
-Setup or the first permitted host start establishes the local first-run time. The timestamp and empty milestone files stay on the machine. A milestone is claimed at the first permitted upload attempt. Existing installations enter the measurement when first observed by this release. These totals cover participating runtime directories, and the events cannot be linked into individual journeys.
+The first permitted host start establishes the local first-run time. Timestamp and milestone files stay on the machine. Each funnel event gets its own request and fresh client ID. Funnel events carry browser family and omit the browser version.
+
+The host holds an exclusive local claim during each delivery and records completion only after a 2xx response. A failed request releases the claim for another permitted attempt. The first host to receive a 2xx wins attribution. Setup uses the saved target and release with that host's browser family. Connection, tool and return events use the first observation queued by the winning host. An interrupted acknowledgement can cause a duplicate on retry. Acknowledged setup failures free their slot for a later failure. Counts cover participating runtime directories.
 
 The two event names and batch version stay the same. Zaraz actions with explicit mappings need the two new parameters. The standalone collector's strict allowlist must be updated before shipping clients that use that transport. Older collectors return HTTP 400 for the separate funnel batch and can continue accepting ordinary diagnostics.
 

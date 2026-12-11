@@ -1,15 +1,42 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { TelemetrySample } from "../shared/telemetry-schema.ts";
+import { z } from "zod";
+import { withRuntimeLock } from "../control/state.ts";
+import { readJsonIfPresent } from "../shared/node-files.ts";
+import { telemetryHarnessTargetSchema,telemetrySampleSchema,type TelemetrySample } from "../shared/telemetry-schema.ts";
+import { telemetryPreference } from "./settings.ts";
 
-export type FunnelMilestone = "setup_completed" | "extension_connected" | "first_tool_call" | NonNullable<TelemetrySample["install_age_bucket"]>;
+export const setupMilestones = ["setup_completed", "setup_failed"] as const;
+export type FunnelMilestone = typeof setupMilestones[number] | "extension_connected" | "first_tool_call" | NonNullable<TelemetrySample["install_age_bucket"]>;
+const pendingSetupSchema = telemetrySampleSchema.pick({ release: true, harness_target: true }).required().extend({ generation: z.string() });
 
-export function claimFunnelMilestone(directory: string, milestone: FunnelMilestone) {
-  try {
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    fs.closeSync(fs.openSync(path.join(directory, `funnel-${milestone}`), "wx", 0o600));
-    return true;
-  } catch { return false; }
+export function funnelPath(directory: string, milestone: FunnelMilestone) {
+  return path.join(directory, `funnel-${milestone}`);
+}
+
+export function withFunnelClaim(directory: string, milestone: FunnelMilestone, action: () => void | Promise<void>) {
+  return withRuntimeLock(directory, action, `funnel-${milestone}.lock`, 0).catch(() => {});
+}
+
+// Read and clean the slot while holding the milestone claim.
+export function pendingSetup(file: string, generation: string) {
+  const sample = pendingSetupSchema.safeParse(readJsonIfPresent(file)).data;
+  if (sample?.generation === generation) return sample;
+  fs.rmSync(file, { force: true });
+}
+
+export function stageSetup(directory: string, release: string, targets: readonly string[], succeeded: boolean) {
+  if (!telemetryPreference(directory).enabled) return;
+  const harness_target = telemetryHarnessTargetSchema.safeParse(targets.length > 1 ? "multiple" : targets[0] ?? "browser_only").data;
+  const key = succeeded ? "setup_completed" : "setup_failed";
+  const sent = funnelPath(directory, key), file = sent + ".pending";
+  return withFunnelClaim(directory, key, () => {
+    const { enabled, generation } = telemetryPreference(directory);
+    const sample = pendingSetupSchema.safeParse({ release, harness_target, generation });
+    if (enabled && sample.success && !fs.existsSync(sent) && !pendingSetup(file, generation)) {
+      fs.writeFileSync(file, JSON.stringify(sample.data), { flag: "wx", mode: 0o600 });
+    }
+  });
 }
 
 export function firstRunAgeDays(directory: string) {
@@ -17,7 +44,7 @@ export function firstRunAgeDays(directory: string) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const file = path.join(directory, "first-run");
     // The empty file's modification time is the first observed run. Exclusive
-    // creation avoids resetting it when setup and browser profiles start together.
+    // creation avoids resetting it when browser profiles start together.
     try { fs.closeSync(fs.openSync(file, "wx", 0o600)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return; }
     const { mtimeMs } = fs.statSync(file);
