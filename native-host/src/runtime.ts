@@ -218,7 +218,10 @@ const relay: RpcRelay = new RpcRelay({
     }
     const diagnosticsTelemetry = telemetry.handle(method, params);
     if (diagnosticsTelemetry !== undefined) {
-      if (method === "telemetry.configure" && params.enabled === true && activeProfileId) reportFeaturePreferences(activeProfileId);
+      if (method === "telemetry.configure" && params.enabled === true && activeProfileId) {
+        void telemetry.start(nativeHostVersion);
+        reportFeaturePreferences(activeProfileId);
+      }
       return diagnosticsTelemetry;
     }
     const firefox = await firefoxHost(method, params);

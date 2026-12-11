@@ -79,6 +79,25 @@ test("targeted setup previews all changes, registers a host, preserves unrelated
   } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
 });
 
+test("setup stages only applied attempts and preserves transaction failures", async () => {
+  const f = fixture();
+  const diagnostics = path.join(f.dir, "diagnostics");
+  const { environment } = f;
+  try {
+    await manageSetup(["--all", "--dry-run"], false, environment);
+    await manageSetup(["--json"], false, environment);
+    expect(fs.existsSync(diagnostics)).toBe(false);
+    const args = ["--targets", "codex"];
+    await expect(manageSetup(args, false, { ...environment, registerHosts() { throw Error("fixture failure"); } })).rejects.toThrow("rolled back");
+    await manageSetup(args, false, environment);
+    await manageSetup(args, true, environment);
+    expect(fs.readdirSync(diagnostics).sort()).toEqual(["funnel-setup_completed.pending", "funnel-setup_failed.pending"]);
+    for (const file of fs.readdirSync(diagnostics)) {
+      expect(JSON.parse(fs.readFileSync(path.join(diagnostics, file), "utf8"))).toMatchObject({ harness_target: "codex" });
+    }
+  } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
+});
+
 test("setup refreshes a previously managed MCP command even when the client is off PATH", async () => {
   const f = fixture();
   try {
