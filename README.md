@@ -310,11 +310,13 @@ Cloud assistance is off by default. Choose Jev through OpenRouter or TypeSafe, o
 
 ## Anonymous diagnostics
 
-In the standard release, diagnostics stay on your device. Remote reporting requires a configured collector and respects your diagnostics setting. On Firefox, remote reporting also requires Firefox’s optional technical-data permission. See [what is collected and how to opt out](docs/telemetry.md) and the [privacy policy](docs/PRIVACY.md).
+Anonymous diagnostics are on by default. When permitted, the native host sends reliability counters through Cloudflare Zaraz to Google Analytics. Firefox also requires its optional technical-data permission. Turn reporting off in **Settings → Anonymous diagnostics**. See [what is collected](docs/telemetry.md) and the [privacy policy](docs/PRIVACY.md).
 
-## Task patterns
+## Site APIs
 
-OpenCode Browser connects to its shared site registry without setup. To improve shared site reads, task pattern sharing reports which supported public sites and tasks your agent completes while Action Memory is on. Reports exclude full URLs, page text and credentials. Sharing turns on when you turn on Action Memory beside the sharing notice. If Action Memory was already on, sharing starts off. Change it anytime in **Settings → Contribute task patterns**. Enable **Shared site reads** separately to let your agent use the registry for reads. See the [privacy policy](docs/PRIVACY.md).
+Site APIs is off by default. **Settings → Site APIs** and the confirmation in **Generate APIs** enable public reads and contributions for the current profile. The popup ranks sites locally and sends the selected hostname to the shared registry when you request generation. Reopen the popup within 15 minutes to resume a pending request.
+
+Action Memory alone keeps sharing off. With Site APIs on and Action Memory recording, successful public reads can contribute the supported site and a read category or coarse count. Contributions exclude full URLs, page text and credentials. Turning Site APIs off stops both features and queues withdrawal of recent contributions. See the [privacy policy](docs/PRIVACY.md).
 
 ## Updates
 

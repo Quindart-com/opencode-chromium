@@ -32,6 +32,9 @@ export class PatternSharing {
         profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL, PRIMARY KEY(profile, origin));
       CREATE TABLE IF NOT EXISTS pattern_consent_v2 (
         profile TEXT PRIMARY KEY, origin TEXT NOT NULL, grant_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS generation_pending_v1 (
+        profile TEXT NOT NULL, grant_id TEXT NOT NULL, site TEXT NOT NULL, receipt TEXT NOT NULL,
+        secret TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(profile,site));
       CREATE TABLE IF NOT EXISTS pattern_signers_v1 (
         id TEXT PRIMARY KEY, profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL,
         site TEXT NOT NULL, period INTEGER NOT NULL, secret TEXT NOT NULL, withdrawing INTEGER NOT NULL DEFAULT 0,
@@ -85,21 +88,6 @@ export class PatternSharing {
   chosen(profile: string) {
     return Boolean(this.db.prepare("SELECT 1 FROM pattern_preferences_v1 WHERE profile=?").get(profile));
   }
-  /**
-   * Turning on Action Memory next to its sharing note is the agreement. Profiles that
-   * already chose keep their setting, so an opt-out survives later Action Memory changes.
-   */
-  applyDefault(profile: string) {
-    const origin = this.origin();
-    if (!origin) return false;
-    inTransaction(this.db, () => {
-      const inserted = this.db.prepare("INSERT OR IGNORE INTO pattern_preferences_v1 VALUES(?)").run(profile);
-      if (Number(inserted.changes)) {
-        this.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, origin, randomUUID());
-      }
-    });
-    return true;
-  }
   configure(profile: string, enable: boolean, staleOnly = false, enableReads?: () => void) {
     const origin = this.origin();
     if (enable && !origin) throw Error("Configure the registry before enabling pattern sharing.");
@@ -114,6 +102,7 @@ export class PatternSharing {
         // Also revoke a previously configured destination after a destination change.
         this.deps.disableReads?.(profile);
         this.db.prepare("DELETE FROM pattern_consent_v2 WHERE profile=?").run(profile);
+        this.db.prepare("DELETE FROM generation_pending_v1 WHERE profile=?").run(profile);
         this.db.prepare("DELETE FROM pattern_usage_v2 WHERE profile=? AND attempted=0").run(profile);
         this.db.prepare("UPDATE pattern_usage_v2 SET withdrawing=1,due=0,attempts=0 WHERE profile=?").run(profile);
         this.db.prepare("DELETE FROM pattern_signers_v1 WHERE profile=? AND attempted=0").run(profile);
@@ -185,6 +174,7 @@ export class PatternSharing {
   async flush() {
     if (this.sending) return;
     const profile = this.deps.activeProfile(), origin = this.origin(), now = this.deps.now();
+    this.db.prepare("DELETE FROM generation_pending_v1 WHERE expires <= ?").run(now);
     this.db.prepare("DELETE FROM pattern_signers_v1 WHERE period < ?").run(patternWindow(now) - 1);
     this.db.prepare("DELETE FROM pattern_usage_v2 WHERE period < ?").run(patternWindow(now) - 1);
     if (!profile) return;

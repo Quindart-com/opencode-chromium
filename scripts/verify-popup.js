@@ -281,6 +281,12 @@ async function verifySiteApis(screenshotDir) {
     await panel.close();
     await new Promise(resolve => setTimeout(resolve, 5200));
     assert.deepEqual(registryTraffic.slice(3), ["/v1/catalog-request"], "Closing a queued popup stops status polling");
+    const reopened = await context.newPage();
+    await reopened.goto(`chrome-extension://${extensionId}/popup.html`);
+    await reopened.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
+    await reopened.getByText(fixtureMessages.generateApiReady, { exact: true }).waitFor();
+    assert.deepEqual(registryTraffic.slice(3), ["/v1/catalog-request", "/v1/catalog-status"],
+      "Reopening the popup resumes the existing request without generating twice");
   } finally {
     await cleanup();
     if (priorRegistry === undefined) delete process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR;
@@ -948,10 +954,12 @@ try {
   await page.locator("#open-settings").click();
   await page.getByRole("heading", { name: fixtureMessages.permissionsTitle, exact: true }).waitFor();
   const legacyRequests = [];
+  let retryAt;
   await page.route("**/rpc", async route => {
     const message = route.request().postDataJSON();
     if (message.type === "GET_GENERATION_SITES") return route.fulfill({ json: { result: { sites: [generationSite], scope: fixtureConsentScope } } });
     if (message.type !== "REQUEST_SITE_GENERATION") return route.fallback();
+    if (retryAt) return route.fulfill({ json: { result: { state: "throttled", retryAt } } });
     legacyRequests.push(message.params);
     return route.fulfill({ json: { result: { state: "requested" } } });
   });
@@ -961,6 +969,15 @@ try {
   await page.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
   await page.clock.fastForward(6000);
   assert.deepEqual(legacyRequests, [{ site: generationSite, scope: fixtureConsentScope }], "Older hosts without receipts get no status RPC");
+  await page.reload();
+  const retryGeneration = page.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) });
+  await retryGeneration.waitFor();
+  retryAt = await page.evaluate(() => Date.now() + 60000);
+  await retryGeneration.click();
+  await page.getByText(fixtureMessages.generateApiRetryAt.split("$1")[0], { exact: false }).waitFor();
+  assert.equal(await retryGeneration.count(), 0);
+  await page.clock.fastForward(61000);
+  await retryGeneration.waitFor();
   assert.deepEqual(errors, []);
   await verifySiteApis(path.join(root, "reports/popup-review"));
   if (!process.argv.includes("--screenshots")) {
