@@ -16,6 +16,8 @@ const operation = { request: { origin: "https://" + site, path: "/api/books/{boo
   fields: [{ name: "title", type: "string" }] };
 const pageSite = "unlisted.example";
 const pageFields = [{ field: "title", source: "heading" }];
+const sharedList = { name: "listItems", mode: "list", rows: "li.item", columns: [{ name: "color", select: "b" }] };
+let sharedPublished = false;
 let published = false;
 const demands = [];
 const siteReceipts = new Map();
@@ -24,16 +26,25 @@ const receiver = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+  assert.equal(req.headers.cookie, undefined);
+  assert.equal(req.headers.authorization, undefined);
+  assert.doesNotMatch(JSON.stringify(input), /fixture-session-secret|Blue|Green|Local title/);
   let payload = { ok: true };
   if (["/v1/catalog-request", "/v1/catalog-status"].includes(req.url)) {
     assert.deepEqual(input, { v: 2, site: pageSite, receipt: input.receipt });
-    payload = { state: published ? "ready" : "requested" };
+    payload = { state: published || sharedPublished ? "ready" : "requested" };
   }
-  if (req.url === "/v1/community-publish") {
-    assert.deepEqual(input, { v: 1, site: pageSite, base: 0, fields: pageFields });
-    published = true;
-  }
-  if (req.url.startsWith("/v1/community")) {
+  if (req.url.startsWith("/v1/community") && input.v === 2) {
+    if (req.url === "/v1/community-publish") {
+      assert.deepEqual(input, { v: 2, site: pageSite, base: 0, operations: [sharedList] });
+      sharedPublished = true;
+    } else assert.deepEqual(input, { v: 2, site: pageSite });
+    payload = { v: 2, site: pageSite, revision: sharedPublished ? 1 : 0, operations: sharedPublished ? [sharedList] : null, pending: null };
+  } else if (req.url.startsWith("/v1/community")) {
+    if (req.url === "/v1/community-publish") {
+      assert.deepEqual(input, { v: 1, site: pageSite, base: 0, fields: pageFields });
+      published = true;
+    }
     if (req.url === "/v1/community") assert.deepEqual(input, { v: 1, site: pageSite });
     payload = { v: 1, site: pageSite, revision: published ? 1 : 0, fields: published ? pageFields : null, pending: null };
   }
@@ -188,15 +199,7 @@ try {
   assert.deepEqual(eligible.result.siteGeneration, { site, rank: 1, action: "site.generationJob" });
   await call("browser_observe", { mode: "read" });
   const capability = async (name, input = {}) => {
-    const steps = [{ action: "capability", capability: name, input }];
-    if (name === "site.publish" || name === "site.propose") {
-      const approval = await agent.call("browser_run", { sessionId, profile, steps });
-      assert.equal(approval.status, "approval_required");
-      const approved = await agent.call("browser_run", { sessionId, approvalToken: approval.approvalToken });
-      assert.equal(approved.ok, true, JSON.stringify(approved));
-      return approved.results[0].result;
-    }
-    const run = await call("browser_run", { steps });
+    const run = await call("browser_run", { steps: [{ action: "capability", capability: name, input }] });
     return run.results[0].result;
   };
   const { job } = await capability("site.generationJob");
@@ -222,8 +225,13 @@ try {
     "Repeated reads queue a coarse site usage signal");
   assert.ok(demands.length <= 1);
   for (const demand of demands) assert.deepEqual(demand, { v: 2, site, window: Math.floor(Date.now() / (7 * 86400000)), weight: 2 });
-  await context.route("https://" + pageSite + "/**", route =>
-    route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private</div></form></main>' }));
+  // The fixture requires a first-party session. The registry must never receive it.
+  await context.addCookies([{ name: "session", value: "fixture-session-secret", url: "https://" + pageSite, httpOnly: true, secure: true }]);
+  await context.route("https://" + pageSite + "/**", async route => {
+    if (await route.request().headerValue("cookie") !== "session=fixture-session-secret")
+      return route.fulfill({ status: 401, body: "Sign in" });
+    return route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private</div></form></main>' });
+  });
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
   const requestPanel = await context.newPage();
   await requestPanel.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
@@ -261,6 +269,13 @@ try {
   assert.equal((await capability("site.call", { localOnly, name: "countColors" })).matched, 2);
   assert.deepEqual((await capability("site.call", { localOnly, name: operation.name, params: { offset: 1, limit: 1 } })).items, [{ color: "Green" }]);
   assert.equal(mappingTraffic(), before, "local operations must not contact the shared catalog");
+  const discovery = await capability("site.discover", { inspect: true });
+  assert.deepEqual(await capability("site.test", { operation: sharedList, validateOnly: true }),
+    { matched: 2, scanned: 2, clipped: false, shareable: true, issues: [] });
+  assert.equal(mappingTraffic(), before + 1, "testing a shared recipe is local");
+  assert.equal((await capability("site.share", { handle: discovery.handle, operations: [sharedList] })).state, "ready");
+  assert.equal(mappingTraffic(), before + 2, "one lookup and one submission");
+  assert.equal(sharedPublished, true);
   const design = await capability("site.design");
   assert.ok(design.availableSources.includes("heading"));
   assert.equal((await capability("site.publish", { handle: design.handle, fields: pageFields })).state, "ready");

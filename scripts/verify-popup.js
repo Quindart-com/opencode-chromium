@@ -267,8 +267,11 @@ async function verifySiteApis(screenshotDir) {
     assert.ok(prompt.includes(JSON.stringify({ profile: profileId })));
     assert.match(prompt, /https:\/\/example\.org\/, https:\/\/docs\.example\.org\/\./);
     assert.doesNotMatch(prompt, /private\?q|secret|#test|claim-tab/);
-    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "localOnly", "site.test", "site.save", "site.call", "browser_finalize"])
+    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "localOnly", "site.test", "validateOnly:true", "site.share", "site.save", "site.call", "browser_finalize"])
       assert.ok(prompt.includes(tool));
+    assert.match(prompt, /automatically submit safe definitions/);
+    assert.match(prompt, /Never extract or send cookies/);
+    assert.doesNotMatch(prompt, /No edits or publishing|ask before publishing/i);
     assert.deepEqual(registryTraffic, [], "Copying requires no actions or registry traffic");
 
     const memory = new MemoryStore({ root: path.join(fixture, "memory") });

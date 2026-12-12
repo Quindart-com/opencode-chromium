@@ -31,11 +31,21 @@ const words = new Set((
   "a b i p h1 h2 h3 h4 h5 h6 div span tr td th tbody thead ul ol li dl dt dd section aside strong small em role " +
   "gridcell rowheader columnheader option tab treeitem button self"
 ).split(" "));
-function shareable(value: string) {
+export function shareable(value: string) {
   return value.replace(/[A-Z]/g, letter => " " + letter.toLowerCase()).split(/[ ._=:[\]-]+/).every(word => !word || words.has(word));
 }
-export const sharedOperations = operations.refine(ops => ops.every(op => shareable(op.name) && shareable(op.rows) &&
-  op.columns.every(column => shareable(column.name) && shareable(column.select))));
+// Return field paths only. Never echo a rejected identifier in diagnostics.
+export function privateFields(op: PageOperation) {
+  const issues: string[] = [];
+  if (!shareable(op.name)) issues.push("name");
+  if (!shareable(op.rows)) issues.push("rows");
+  op.columns.forEach((column, index) => {
+    if (!shareable(column.name)) issues.push(`columns[${index}].name`);
+    if (!shareable(column.select)) issues.push(`columns[${index}].select`);
+  });
+  return issues;
+}
+export const sharedOperations = operations.refine(ops => ops.every(op => privateFields(op).length === 0));
 export const operationChange = operationLookup.extend({ base: z.number().int().nonnegative(), operations: sharedOperations });
 export const operationCatalog = operationLookup.extend({
   revision: z.number().int().nonnegative(), operations: operations.nullable(), pending: operations.nullable(),

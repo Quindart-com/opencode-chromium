@@ -318,7 +318,7 @@ Site APIs is off by default. Turn on **Site APIs** in Settings to show **Generat
 
 Under **Generate APIs**, check the current hostname or enter up to ten comma-separated sites. Click **Copy agent prompt** and paste it into your connected agent. The prompt includes your browser profile and the active tab ID for the matching site. This works with Action Memory off. **Copy & queue** also requests generation for a saved hostname.
 
-The development prompt keeps [named operations](docs/action-memory.md#named-page-operations) local. Agents can inspect repeated rows, test a list, single record or count, then save and reuse it with filters and pagination. Results cover the current page's loaded content. Existing single-record recipes remain available through `site.page`.
+The agent tests [named operations](docs/action-memory.md#named-page-operations) on the existing tab and automatically submits verified definitions to the public catalog under your Site APIs opt-in. The page can use its normal signed-in session. Cookies, page values and account identifiers stay out of the recipe. Ask for local-only generation to keep a draft private. Existing single-record recipes remain available through `site.page`.
 
 For a provider-backed public read, the runtime downloads a verified recipe by hostname from Convex. The runtime fetches public data directly from the provider without cookies. Resource IDs stay out of registry requests.
 

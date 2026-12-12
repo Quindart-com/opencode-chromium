@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { local, saveLocal } from "../site-registry/local-operations.ts";
 import { registryRequest } from "../site-registry/client.ts";
-import { operationChange, operationCatalog, operations, pageOperation, selector, type PageOperation } from "../site-registry/page-operations.ts";
+import { communitySite } from "../site-registry/catalog.ts";
+import { operationChange, operationCatalog, operations, pageOperation, privateFields, selector, shareable, type PageOperation } from "../site-registry/page-operations.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { defineObjectOperation } from "./operation-definition.ts";
 
@@ -21,7 +22,7 @@ const scope = { localOnly: z.boolean().default(false) };
 const saveArgs = { ...args, handle: z.string().uuid(), operations };
 
 // Only this fixed reader executes. All selectors and arguments are validated JSON data.
-function expression(op?: PageOperation, input: Params = {}, within?: string) {
+function expression(op?: PageOperation, input: Params = {}, within?: string, validateOnly = false) {
   return `(() => {
     const { op, input, within } = ${JSON.stringify({ op, input, within })};
     const blocked = 'form, input, textarea, select, [contenteditable], [hidden], [aria-hidden="true"], script, style, template';
@@ -78,7 +79,7 @@ function expression(op?: PageOperation, input: Params = {}, within?: string) {
       if (input.query && !Object.values(row).some(v => v && v.toLowerCase().includes(input.query.toLowerCase()))) continue;
       if (input.field && row[input.field] !== input.equals) continue;
       matched++;
-      if (matched <= (input.offset || 0) || items.length >= (input.limit || 10)) continue;
+      if (${validateOnly} || matched <= (input.offset || 0) || items.length >= (input.limit || 10)) continue;
       size += JSON.stringify(row).length;
       if (size <= 16000) items.push(row);
       else clipped = true;
@@ -90,7 +91,6 @@ function expression(op?: PageOperation, input: Params = {}, within?: string) {
 const rows = z.object({ items: z.array(z.record(z.string(), z.string().nullable())), matched: z.number(), scanned: z.number(), clipped: z.boolean() });
 async function catalog(target: Target, localOnly: boolean, change?: { base: number; operations: PageOperation[] }) {
   const site = target.url.hostname;
-  if (change && !operationChange.safeParse({ v: 2, site, ...change }).success) throw Error("SITE_PRIVATE_DEFINITION");
   const result = localOnly ? local(target) : operationCatalog.parse(await registryRequest(target.profile,
     change ? "community-publish" : "community", { v: 2, site, ...change }, AbortSignal.timeout(5000), target.grant));
   if (result.site !== site) throw Error("SITE_CATALOG_MISMATCH");
@@ -100,11 +100,11 @@ async function catalog(target: Target, localOnly: boolean, change?: { base: numb
 export function pageOperations(bind: Bind, read: ReadPage) {
   const handles = new Map<string, { scope: string; until: number; localOnly: boolean; current: Catalog }>();
   function reader(context: BrowserContext, tabId: number, target: Target) {
-    return async (op?: PageOperation, input?: Params, within?: string) => {
+    return async (op?: PageOperation, input?: Params, within?: string, validateOnly = false) => {
       if (input && (op?.mode === "count" && Object.keys(input).length ||
           (input.field !== undefined) !== (input.equals !== undefined) ||
           input.field !== undefined && !op?.columns.some(c => c.name === input.field))) throw Error("SITE_INVALID_ARGUMENT");
-      const response = z.object({ url: z.string(), data: z.unknown() }).parse(await read(context, tabId, expression(op, input, within)));
+      const response = z.object({ url: z.string(), data: z.unknown() }).parse(await read(context, tabId, expression(op, input, within, validateOnly)));
       if (response.url !== target.url.href || (await bind(context, tabId)).scope !== target.scope) throw Error("SITE_HANDLE_MISMATCH");
       if (!op) return response.data;
       if (!response.data) throw Error("SITE_PAGE_CHANGED");
@@ -122,16 +122,21 @@ export function pageOperations(bind: Bind, read: ReadPage) {
           throw Error("SITE_HANDLE_MISMATCH");
         const run = reader(context, tabId, target);
         const merged = new Map(saved.current.operations?.map(op => [op.name, op]));
-        for (const op of proposed) {
-          const sample = rows.parse(await run(op));
-          if (!sample.scanned) throw Error("SITE_PAGE_CHANGED");
-          merged.set(op.name, op);
-        }
+        for (const op of proposed) merged.set(op.name, op);
         const next = operations.parse([...merged.values()].sort((a,b) => a.name.localeCompare(b.name)));
         const base = saved.current.revision;
         const site = target.url.hostname;
-        handles.delete(handle);
+        // Let the agent repair a rejected draft without consuming its handle or contacting the registry.
+        if (!localOnly && !operationChange.safeParse({ v: 2, site, base, operations: next }).success)
+          throw Error("SITE_PRIVATE_DEFINITION");
+        for (const op of proposed) {
+          const sample = rows.parse(await run(op, undefined, undefined, true));
+          if (!sample.scanned) throw Error("SITE_PAGE_CHANGED");
+        }
+        if (!handles.delete(handle) || saved.until <= Date.now()) throw Error("SITE_HANDLE_MISMATCH");
         if (localOnly) return saveLocal(target, base, next);
+        if (JSON.stringify(saved.current.operations) === JSON.stringify(next))
+          return { site, revision: base, state: "ready" };
         const published = await catalog(target, false, { base, operations: next });
         if ((await bind(context, tabId)).scope !== target.scope) throw Error("SITE_HANDLE_MISMATCH");
         return { site, revision: published.revision, state: JSON.stringify(published.operations) === JSON.stringify(next) ? "ready" : "awaiting_confirmation" };
@@ -150,16 +155,25 @@ export function pageOperations(bind: Bind, read: ReadPage) {
             next: "Use site.call. For changes, repeat site.discover with inspect:true." };
         }
         const raw = await reader(context, tabId, target)(undefined, undefined, within);
-        const candidates = z.array(z.tuple([z.string(), z.number()])).parse(raw).filter(([name]) => selector.safeParse(name).success);
+        const candidates = z.array(z.tuple([z.string(), z.number()])).parse(raw)
+          .filter(([name]) => selector.safeParse(name).success && (localOnly || shareable(name)));
         const handle = crypto.randomUUID();
         if (handles.size >= 64) handles.delete(handles.keys().next().value!);
         handles.set(handle, { scope: target.scope, current, localOnly, until: Date.now() + 120000 });
-        return { ...current, handle, localOnly, candidates, scope: "loaded DOM only", next: "Use within to inspect a row. Test each operation with site.test. Save verified operations using this handle within 120s." };
+        const submit = localOnly ? "site.save" : "site.share";
+        return { ...current, handle, localOnly, candidates, scope: "loaded DOM only", next: `Inspect rows locally with within and localOnly:true. Test with site.test validateOnly:true. Use this handle with ${submit} within 120s.` };
       },
     }),
-    browser_site_test: defineObjectOperation({ capabilityOnly: true, args: { ...args, operation: pageOperation, params },
-      async execute({ tabId, operation, params }, context) {
-        return reader(context, tabId, await bind(context, tabId))(operation, params);
+    browser_site_test: defineObjectOperation({ capabilityOnly: true, args: { ...args, operation: pageOperation, params, validateOnly: z.boolean().optional() },
+      async execute({ tabId, operation, params, validateOnly }, context) {
+        const target = await bind(context, tabId);
+        const data = await reader(context, tabId, target)(operation, params, undefined, validateOnly);
+        if (!validateOnly) return data;
+        const { matched, scanned, clipped } = rows.parse(data);
+        const issues = privateFields(operation);
+        if (!communitySite.safeParse(target.url.hostname).success) issues.push("site");
+        if (!scanned) issues.push("no matching rows");
+        return { matched, scanned, clipped, shareable: !issues.length, issues };
       },
     }),
     browser_site_save: save(true),

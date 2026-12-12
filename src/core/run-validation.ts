@@ -16,7 +16,6 @@ export function requiresApproval(steps: Step[] = []) {
       reasons.push("sensitive form input");
     }
     if (step.action === "capability" && /clipboard\.write|uploads\.|forms\.|advanced\.(drag|locator)/i.test(step.capability ?? "")) reasons.push(`capability ${step.capability}`);
-    if (step.action === "capability" && ["site.share", "site.publish", "site.propose"].includes(step.capability ?? "")) reasons.push("publish operations to the public site catalog");
     const includeBody = record(step.input).includeBody;
     if (step.action === "capability" && step.capability === "network.inspect" && typeof includeBody === "string" && ["request", "response", "both"].includes(includeBody)) {
       reasons.push("network body inspection");

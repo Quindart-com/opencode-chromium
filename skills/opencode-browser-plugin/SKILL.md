@@ -27,7 +27,9 @@ When the goal names a known label or ID, use it as the first read's `query`, inc
 
 Reuse `sessionId`. Read the displayed tab with `browser_observe` mode `read`. Set `query` to the record ID or label for a targeted read, and verify the resource and value. Use `source: "public"` only for a requested current public value on a supported site with registry access enabled. A result identifies its provider and retrieval time. Page search defaults to lexical-first adaptive retrieval. For advanced arguments request mode `capabilities` with `pack: "schema"` and the core tool name as `query`.
 
-For shared page APIs, use `site.page` on the controlled tab. When `siteGeneration.action` is `site.design`, call `site.design`. Reuse existing fields if they work. Otherwise choose relevant allowed fields and available sources, and call `site.publish` with the handle and complete fields array, e.g. `[{"field":"title","source":"heading"}]`. Only confirm a pending update after checking that its fields match the page. Never publish page text.
+For Generate APIs or a `site.discover` hint, stay on the same controlled tab. Discover once with `inspect:true`, reuse working definitions, and check changes locally using `site.test` with `validateOnly:true`. Repair flagged fields locally. Site APIs opt-in covers submission, so use `site.share` with the shared handle for verified definitions. Report pending changes once. For private hosts or explicit local-only work, use `localOnly:true` and `site.save` with a local handle. Use the existing signed-in page. Never extract or publish cookies, headers, credentials, identifiers or page values.
+
+For legacy `site.design` hints, use `site.page` or choose allowed fields and available sources from `site.design` and submit with `site.publish`.
 
 When a read returns a ranked `site.generationJob` hint, use the site capability pack on the same controlled tab. Request the ranked job with `site.generationJob`, select relevant fields and task aliases from its supplied choices, and submit with `site.propose`. Keep the receipt. Use `site.submission` to resume or check a queued proposal on a controlled public tab for that site.
 

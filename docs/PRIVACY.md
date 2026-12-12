@@ -30,8 +30,8 @@ off. Turn on Site APIs in Settings to show Generate APIs and enable public reads
 and contributions for the current browser profile and registry.
 
 - **Generation.** The popup ranks sites locally from successful recorded
-  actions. Selecting a site and confirming generation sends the chosen hostname
-  to the shared registry. The host saves a request receipt and its own
+  actions. Using **Copy & queue** sends the chosen hostname to the shared
+  registry. The host saves a request receipt and its own
   per-request signing key locally to resume progress after a restart. The key
   expires after 15 minutes and is removed on completion or opt-out.
 
@@ -41,9 +41,10 @@ and contributions for the current browser profile and registry.
   removes saved drafts. Page reads may return signed-in content to the agent.
 
 - **Community recipes.** Shared discovery and calls send the hostname to Convex.
-  Publishing shares the hostname, operation names, column names and structural
-  selectors from a fixed vocabulary, or a legacy field mapping. Review names and selectors for personal
-  information before approving publication. The current mapping is public
+  Enabling Site APIs authorizes the agent to submit verified definitions automatically.
+  Publication includes the hostname and generic names and structural selectors
+  from a fixed vocabulary, or a legacy field mapping. Use local-only generation
+  for a private hostname. The current mapping is public
   until replaced or revoked. Opting out clears local requests and stops future
   sharing. It does not retract a published mapping. A pending replacement records
   a pseudonymous signing identity and can be confirmed for 24 hours. A page read

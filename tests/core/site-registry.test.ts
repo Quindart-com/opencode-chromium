@@ -409,9 +409,14 @@ test("page operation definitions reject raw scripts, value selectors and unconst
   for (const rows of ["input[value=secret]", "div:has(*)", "#account", "div,body", "script()", "*", "[href]", "tr > td", ".a .b .c .d"])
     expect(pageOperation.safeParse({ ...base, rows }).success).toBe(false);
   expect(pageOperation.safeParse({ ...base, code: "alert(1)" }).success).toBe(false);
-  for (const capability of ["site.share", "site.publish", "site.propose"])
-    expect(requiresApproval([{ action: "capability", capability }])).toHaveLength(1);
-  expect(requiresApproval([{ action: "capability", capability: "site.save" }])).toHaveLength(0);
+});
+
+test("Site APIs opt-in covers submissions while other actions retain their approval checks", () => {
+  for (const capability of ["site.share", "site.publish", "site.propose", "site.save"]) {
+    const step = { action: "capability" as const, capability };
+    expect(requiresApproval([step])).toEqual([]);
+    expect(requiresApproval([step, { action: "upload" }])).toEqual(["upload"]);
+  }
 });
 
 test("shared recipes exclude arbitrary identifiers, tenant hosts and private values", () => {
@@ -424,6 +429,43 @@ test("shared recipes exclude arbitrary identifiers, tenant hosts and private val
   }
   expect(communitySite.safeParse("mail.example.org").success).toBe(true);
   expect(communitySite.safeParse("privateperson.example.org").success).toBe(false);
+});
+
+test("repair and validate locally, publish once and keep signed-in values out of registry traffic", async () => {
+  const sent: unknown[] = [];
+  const profile = "fixture", url = "https://" + site + "/account?private=value#inbox";
+  const operation = { name: "listInbox", rows: "tr.item", mode: "list", columns: [{ name: "sender", select: ".name" }] };
+  const unsafe = { ...operation, columns: [{ name: "sender", select: ".privatePerson" }] };
+  let published = false;
+  await serveRegistry(async (req, res) => {
+    sent.push(await requestJson(req));
+    if (req.url === "/v1/community-publish") published = true;
+    res.end(JSON.stringify({ v: 2, site, revision: published ? 1 : 0, operations: published ? [operation] : null, pending: null }));
+  });
+  const api = createSiteOperations(async () => ({ profile, url, incognito: false }), async (_, __, script) => ({
+    url, data: script.includes('"rows":') ? { items: [{ sender: "private value" }], matched: 1, scanned: 1, clipped: false }
+      : [["tr.item", 1], ["tr.privatePerson", 1]],
+  }));
+  const call = async (action: string, input: object = {}) =>
+    JSON.parse(await api["browser_site_" + action]!.execute({ tabId: 1, ...input }, { sessionId: "test" }));
+  configureSite(profile, true);
+  const { handle, candidates } = await call("discover");
+  expect(candidates).toEqual([["tr.item", 1]]);
+  expect(await call("test", { operation: unsafe, validateOnly: true })).toEqual({
+    matched: 1, scanned: 1, clipped: false, shareable: false, issues: ["columns[0].select"],
+  });
+  await expect(call("share", { handle, operations: [unsafe] })).rejects.toThrow("SITE_PRIVATE_DEFINITION");
+  expect((await call("test", { operation, validateOnly: true })).shareable).toBe(true);
+  expect(sent).toEqual([{ v: 2, site }]);
+  expect((await call("share", { handle, operations: [operation] })).state).toBe("ready");
+  expect(sent[1]).toEqual({ v: 2, site, base: 0, operations: [operation] });
+  const again = await call("discover", { inspect: true });
+  expect((await call("share", { handle: again.handle, operations: [operation] })).state).toBe("ready");
+  expect(sent).toHaveLength(3);
+  const last = await call("discover", { inspect: true });
+  configureSite(profile, false);
+  await expect(call("share", { handle: last.handle, operations: [operation] })).rejects.toThrow("SITE_REGISTRY_DISABLED");
+  expect(sent).toHaveLength(4);
 });
 
 test("local lists are bound to the grant, tab, view and revision, and never send page data", async () => {
