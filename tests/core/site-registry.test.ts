@@ -410,3 +410,40 @@ test("a burst cannot exceed the local public read budget", async () => {
   await expect(read()).rejects.toThrow("SITE_PROVIDER_THROTTLED");
   expect(provider).toHaveBeenCalledTimes(12);
 });
+
+test("community publication requires fresh page evidence and stays bound to the requesting tab and grant", async () => {
+  const sent: unknown[] = [];
+  const fields = [{ field: "title", source: "heading" }];
+  await serveRegistry(async (req, res) => {
+    sent.push(await requestJson(req));
+    const publish = req.url === "/v1/community-publish";
+    res.end(JSON.stringify({ v: 1, site, revision: publish ? 1 : 0, fields: publish ? fields : null, pending: null }));
+  });
+  const profile = "author";
+  configureSite(profile, true);
+  const url = "https://" + site + "/private?item=123";
+  let heading = "Private text", pageUrl = url, pending = false;
+  const operations = createSiteOperations(async () => ({ profile, url, pending, incognito: false }), undefined,
+    async () => ({ url: pageUrl, values: heading ? { heading } : {} }));
+  const context = { sessionId: "first" };
+  const design = JSON.parse(await operations.browser_site_design!.execute({ tabId: 1 }, context));
+  expect(JSON.stringify(design)).not.toContain(heading);
+  const publish = (tabId = 1, session = context) =>
+    operations.browser_site_publish!.execute({ tabId, fields, handle: design.handle }, session);
+  await expect(publish(2)).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  await expect(publish(1, { sessionId: "second" })).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  pending = true;
+  await expect(publish()).rejects.toThrow("SITE_TAB_UNAVAILABLE");
+  pending = false;
+  pageUrl = "https://elsewhere.example/";
+  await expect(publish()).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  pageUrl = url;
+  heading = "";
+  await expect(publish()).rejects.toThrow("SITE_PAGE_CHANGED");
+  heading = "New private text";
+  expect(JSON.parse(await publish()).state).toBe("ready");
+  await expect(publish()).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  configureSite(profile, false);
+  await expect(operations.browser_site_page!.execute({ tabId: 1 }, context)).rejects.toThrow("SITE_REGISTRY_DISABLED");
+  expect(sent).toEqual([{ v: 1, site }, { v: 1, site, base: 0, fields }]);
+});

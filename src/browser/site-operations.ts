@@ -11,6 +11,7 @@ import { executeRecipe } from "../site-registry/recipe.ts";
 import { packageField, packageResource, readPackage, type PackageField } from "../site-registry/package-read.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { defineObjectOperation } from "./operation-definition.ts";
+import { communityOperations, type ReadPage } from "./community.ts";
 import { assertNavigationAllowed } from "./url-policy.ts";
 
 export const resolveArgs = { tabId: z.number().int().positive(), task: z.string().trim().min(1).max(100) };
@@ -28,6 +29,7 @@ type Handle = { scope: string; until: number } & (
 export function createSiteOperations(
   getTab: (context: BrowserContext, tabId: number) => Promise<TabBinding>,
   getClient: (profile: string) => Promise<{ browserName?: string | null; extensionVersion?: string | null }> = async () => ({}),
+  readPage?: ReadPage,
 ) {
   const catalog = createCatalogClient();
   const demandSite = createDemandPolicy();
@@ -52,7 +54,7 @@ export function createSiteOperations(
     handles.set(id, entry);
     return id;
   }
-  async function binding(context: BrowserContext, tabId: number) {
+  async function binding(context: BrowserContext, tabId: number, page = false) {
     const { profile, url, incognito, pending } = await getTab(context, tabId);
     if (incognito !== false || pending) throw Error("SITE_TAB_UNAVAILABLE");
     const grant = siteGrant(profile);
@@ -63,7 +65,7 @@ export function createSiteOperations(
     const session = context.sessionId ?? context.sessionID;
     if (!session) throw Error("SITE_SESSION_REQUIRED");
     const scope = JSON.stringify([session, profile, grant, tabId, url]);
-    if (name) return { kind: "package" as const, profile, grant, name, scope };
+    if (name && !page) return { kind: "package" as const, profile, grant, name, scope };
     const publicTab = publicCatalogTab(url);
     if (!publicTab) throw Error("SITE_UNSUPPORTED_RESOURCE");
     return { kind: "catalog" as const, profile, grant, url: publicTab, scope };
@@ -86,6 +88,11 @@ export function createSiteOperations(
     return submission;
   }
   return {
+    ...(readPage && communityOperations(async (context, tabId) => {
+      const target = await binding(context, tabId, true);
+      if (target.kind !== "catalog") throw Error("SITE_UNSUPPORTED_RESOURCE");
+      return target;
+    }, readPage)),
     browser_site_generation_hint: defineObjectOperation({
       capabilityOnly: true,
       args: { tabId: resolveArgs.tabId, observedUrl: z.string() },

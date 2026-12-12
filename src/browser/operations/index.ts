@@ -455,7 +455,8 @@ export const createBrowserOperations = async () => {
     const { url, incognito, pendingUrl } = record(result);
     if (typeof url !== "string") throw Error("SITE_TAB_UNAVAILABLE");
     return { profile: profileId, url, incognito: typeof incognito === "boolean" ? incognito : undefined, pending: Boolean(pendingUrl) };
-  }, profile => resolveBrowserProfile(profile));
+  }, profile => resolveBrowserProfile(profile), (context, tabId, expression) =>
+    runtimeEvaluate(context, tabId, expression, { userGesture: false, world: "agent" }));
   for (const [name, definition] of Object.entries(siteOperations)) Object.defineProperty(tools, name, { value: definition });
   return { tool: tools };
 };

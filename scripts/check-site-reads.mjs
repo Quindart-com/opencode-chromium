@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSiteOperations } from "../dist/browser/site-operations.js";
+import { communityCatalog } from "../dist/site-registry/community.js";
 import { catalogManifest, publicCatalogResource } from "../dist/site-registry/catalog.js";
 import { configureSite, registryRequest } from "../dist/site-registry/client.js";
 import { publicPackages } from "../dist/site-registry/package-read.js";
@@ -29,6 +30,12 @@ async function check(name, run) {
 }
 try {
   configureSite(profile, true, true);
+  if (!only) await check("community catalog", async () => {
+    const site = "example.org";
+    const data = communityCatalog.parse(await registryRequest(profile, "community", { v: 1, site }));
+    assert.equal(data.site, site);
+    assert.equal(Boolean(data.fields), data.revision > 0);
+  });
   if (!only || only === "npm") {
     for (const name of publicPackages) for (const field of ["version", "license"]) {
       await check(`${name} ${field}`, async () => {

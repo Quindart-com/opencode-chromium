@@ -90,7 +90,7 @@ const server = http.createServer(async (req, res) => {
         for await (const chunk of req) body += chunk;
         const { receipt } = JSON.parse(body);
         assert.match(receipt, /^[a-f0-9-]{36}$/);
-        assert.deepEqual(JSON.parse(body), { v: 1, site: generationSite, receipt });
+        assert.deepEqual(JSON.parse(body), { v: 2, site: generationSite, receipt });
         assert.ok(req.headers["x-install"]);
         if (req.url === "/v1/catalog-status") {
           assert.equal(req.headers["x-install"], generationProofs.get(receipt));
@@ -260,12 +260,12 @@ async function verifySiteApis(screenshotDir) {
     await list.getByRole("button", { name: fixtureMessages.siteApisTurnOn }).click();
     await list.getByText(fixtureMessages.generateApiSending, { exact: true }).waitFor();
     await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
-    await list.getByText(fixtureMessages.generateApiUnavailable, { exact: true }).waitFor();
+    await list.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", unsupportedSite) }).waitFor();
     const { enabled, sharing } = (await message("GET_SITE_SETTINGS")).result;
     assert.equal(enabled && sharing, true);
     await capture("c-requested");
     await list.getByText(fixtureMessages.generateApiReady, { exact: true }).waitFor();
-    assert.deepEqual(registryTraffic, ["/v1/demand-index", "/v1/catalog-request", "/v1/catalog-status"]);
+    assert.deepEqual(registryTraffic, ["/v1/catalog-request", "/v1/catalog-status"]);
 
     await panel.locator("#open-settings").click();
     await panel.locator("#open-assistance").click();
@@ -280,12 +280,12 @@ async function verifySiteApis(screenshotDir) {
     await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
     await panel.close();
     await new Promise(resolve => setTimeout(resolve, 5200));
-    assert.deepEqual(registryTraffic.slice(3), ["/v1/catalog-request"], "Closing a queued popup stops status polling");
+    assert.deepEqual(registryTraffic.slice(2), ["/v1/catalog-request"], "Closing a queued popup stops status polling");
     const reopened = await context.newPage();
     await reopened.goto(`chrome-extension://${extensionId}/popup.html`);
     await reopened.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
     await reopened.getByText(fixtureMessages.generateApiReady, { exact: true }).waitFor();
-    assert.deepEqual(registryTraffic.slice(3), ["/v1/catalog-request", "/v1/catalog-status"],
+    assert.deepEqual(registryTraffic.slice(2), ["/v1/catalog-request", "/v1/catalog-status"],
       "Reopening the popup resumes the existing request without generating twice");
   } finally {
     await cleanup();

@@ -293,7 +293,17 @@ async function handleMemoryHostMethod(method: string, input: unknown, fromExtens
   if (method === "memory.beginReadPattern") {
     if (!activeProfileId || !patterns || !params.sessionId || !params.tabId || typeof params.query !== "string") return null;
     const grant = patterns.grant(activeProfileId);
-    return grant ? patterns.beginRead(activeProfileId, grant, params.sessionId, params.tabId, params.query) : null;
+    if (!grant) return null;
+    const profile = activeProfileId;
+    const queued = siteGeneration?.requested(profile, grant);
+    if (queued?.length) {
+      const tab = record(await relay.requestExtension("getTab", { sessionId: params.sessionId, tabId: params.tabId, patternContext: true }));
+      if (tab.controlled === true && tab.sessionId === params.sessionId && tab.id === params.tabId && tab.incognito === false &&
+          !tab.pendingUrl && typeof tab.url === "string" && tab.url.startsWith("https://") && queued.includes(new URL(tab.url).hostname) &&
+          activeProfileId === profile && patterns.grant(profile) === grant && siteEnabled(profile))
+        return { generationUrl: tab.url };
+    }
+    return patterns.beginRead(profile, grant, params.sessionId, params.tabId, params.query);
   }
   if (method === "memory.confirmReadPattern") {
     const store = memoryStore, profileId = activeProfileId;

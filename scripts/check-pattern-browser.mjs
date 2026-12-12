@@ -14,6 +14,9 @@ const site = "catalog-fixture.example";
 const route = [{ kind: "literal", value: "books" }, { kind: "slug", name: "book" }];
 const operation = { request: { origin: "https://" + site, path: "/api/books/{book}", responseIdentity: { book: "book" } }, id: "book_title", revision: 1, route, aliases: ["book title"],
   fields: [{ name: "title", type: "string" }] };
+const pageSite = "unlisted.example";
+const pageFields = [{ field: "title", source: "heading" }];
+let published = false;
 const demands = [];
 const siteReceipts = new Map();
 const receiver = http.createServer(async (req, res) => {
@@ -22,6 +25,18 @@ const receiver = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
   let payload = { ok: true };
+  if (["/v1/catalog-request", "/v1/catalog-status"].includes(req.url)) {
+    assert.deepEqual(input, { v: 2, site: pageSite, receipt: input.receipt });
+    payload = { state: published ? "ready" : "requested" };
+  }
+  if (req.url === "/v1/community-publish") {
+    assert.deepEqual(input, { v: 1, site: pageSite, base: 0, fields: pageFields });
+    published = true;
+  }
+  if (req.url.startsWith("/v1/community")) {
+    if (req.url === "/v1/community") assert.deepEqual(input, { v: 1, site: pageSite });
+    payload = { v: 1, site: pageSite, revision: published ? 1 : 0, fields: published ? pageFields : null, pending: null };
+  }
   if (req.url === "/v1/demand-index") payload = { v: 1, sites: [{ site, routes: [route] }] };
   if (req.url === "/v1/catalog-index") payload = { v: 1, sites: [site] };
   if (req.url === "/v1/catalog-site") {
@@ -198,6 +213,21 @@ try {
     "Repeated reads queue a coarse site usage signal");
   assert.ok(demands.length <= 1);
   for (const demand of demands) assert.deepEqual(demand, { v: 2, site, window: Math.floor(Date.now() / (7 * 86400000)), weight: 2 });
+  await context.route("https://" + pageSite + "/**", route =>
+    route.fulfill({ contentType: "text/html", body: "<main><h1>Local title</h1></main>" }));
+  await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
+  const requestPanel = await context.newPage();
+  await requestPanel.goto(base + "/popup.html");
+  await requestPanel.getByRole("button", { name: "Generate API for " + pageSite }).click({ timeout: 10000 });
+  await requestPanel.getByText("Waiting for agent", { exact: true }).waitFor({ timeout: 8000 });
+  const prompted = await call("browser_observe", { mode: "read" });
+  assert.equal(prompted.result.siteGeneration?.action, "site.design");
+  const design = await capability("site.design");
+  assert.ok(design.availableSources.includes("heading"));
+  assert.equal((await capability("site.publish", { handle: design.handle, fields: pageFields })).state, "ready");
+  assert.deepEqual((await capability("site.page")).data, { title: "Local title" });
+  await requestPanel.getByText("API ready", { exact: true }).waitFor({ timeout: 18000 });
+  await requestPanel.close();
   await panel.locator(siteApis).evaluate(button => button.click());
   assert.equal(grants(), 1);
   await panel.locator(siteApis).click();

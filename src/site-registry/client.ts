@@ -9,7 +9,7 @@ import { runtimeDirectory } from "../control/state.ts";
 import { validPatternBatch } from "./patterns.ts";
 
 export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-job" | "catalog-propose";
-type ReadRoute = "lookup" | "submit" | "withdraw" | CatalogRoute;
+type ReadRoute = "community" | "community-publish" | "lookup" | "submit" | "withdraw" | CatalogRoute;
 const productionRegistryOrigin = "https://fabulous-rooster-260.convex.site";
 
 function validOrigin(origin: string) {

@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { SiteGenerationCandidates, SiteGenerationResult, SiteGenerationState } from "../../src/shared/rpc.ts";
 import { catalogSite } from "../../src/site-registry/catalog.ts";
 import { configuredRegistryOrigin, signedRegistryRequest } from "../../src/site-registry/client.ts";
-import { publisherDemandIndex } from "../../src/site-registry/demand-policy.ts";
 import type { Database } from "./memory/database.ts";
 
 const inputSchema = z.strictObject({ site: catalogSite, scope: z.string().regex(/^[a-f0-9]{64}$/), receipt: z.string().uuid().optional() });
@@ -13,7 +12,7 @@ const pendingRow = z.object({ site: catalogSite, receipt: z.string().uuid() });
 const throttled = z.object({ code: z.literal("SITE_PROVIDER_THROTTLED"), retryAt: z.number().int().positive() });
 
 export function createSiteGeneration(db: Database, activeProfile: () => string | null, patternGrant: (profile: string) => string | null | undefined, {
-  origin = configuredRegistryOrigin, index = publisherDemandIndex, send = signedRegistryRequest,
+  origin = configuredRegistryOrigin, send = signedRegistryRequest,
 } = {}) {
   function localSites(profile: string) {
     const rows = db.prepare(`SELECT a.hostname FROM (
@@ -39,6 +38,9 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
   }
 
   return {
+    requested(profile: string, grant: string) {
+      return pending(profile, grant).map(row => row.site);
+    },
     async list(): Promise<SiteGenerationCandidates> {
       const profile = activeProfile();
       if (!profile) return { sites: [] };
@@ -46,13 +48,9 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
       const hostnames = localSites(profile);
       if (!hostnames.length) return { sites: [], scope };
       if (!grant) return { sites: hostnames.slice(0, 3), scope, needsConsent: true };
-      const indexSites = await index(destination, true);
-      if (!current(profile, destination, grant)) return { sites: [] };
-      if (!indexSites) return { sites: [], scope, indexUnavailable: true };
-      const requests = pending(profile, grant).filter(row => hostnames.includes(row.site) && indexSites.has(row.site)).slice(0, 3);
-      const supported = [...new Set([...requests.map(row => row.site), ...hostnames.filter(site => indexSites.has(site))])].slice(0, 3);
-      const unavailable = hostnames.filter(site => !indexSites.has(site)).slice(0, 3 - supported.length);
-      return { sites: [...supported, ...unavailable], scope, unavailable, ...(requests.length && { pending: requests }) };
+      const requests = pending(profile, grant).filter(row => hostnames.includes(row.site)).slice(0, 3);
+      const sites = [...new Set([...requests.map(row => row.site), ...hostnames])].slice(0, 3);
+      return { sites, scope, ...(requests.length && { pending: requests }) };
     },
     async request(input: unknown): Promise<SiteGenerationResult> {
       const { site, scope, receipt } = inputSchema.parse(input);
@@ -64,12 +62,7 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
       const id = receipt ?? randomUUID();
       if (!receipt) {
         const hostnames = localSites(profile);
-        if (!hostnames.includes(site)) return { state: "unavailable" };
-        const supported = await index(destination, true);
-        if (!current(profile, destination, grant)) return { state: "unavailable" };
-        if (!supported) return { state: "index_unavailable" };
-        if (!hostnames.filter(hostname => supported.has(hostname)).slice(0, 3).includes(site))
-          return { state: "unavailable" };
+        if (!hostnames.slice(0, 3).includes(site)) return { state: "unavailable" };
         const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
         const key = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
         // Atomically reserve before sending. Concurrent popups share the winner.
@@ -88,7 +81,7 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
       let result: SiteGenerationResult;
       try {
         result = resultSchema.parse(await send(destination, receipt ? "catalog-status" : "catalog-request",
-          { v: 1, site, receipt: id }, saved.secret, AbortSignal.timeout(8000)));
+          { v: 2, site, receipt: id }, saved.secret, AbortSignal.timeout(8000)));
       } catch (error) {
         const limit = throttled.safeParse(error);
         if (!limit.success) {

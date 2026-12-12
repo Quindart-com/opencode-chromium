@@ -35,6 +35,15 @@ enable the same features for the current browser profile and registry.
   per-request signing key locally to resume progress after a restart. The key
   expires after 15 minutes and is removed on completion or opt-out.
 
+- **Community recipes.** When asked to design or reuse a page API, the agent sends
+  the hostname to Convex. Publishing shares the hostname and a mapping of predefined
+  field and source names with other installations. The current mapping is public
+  until replaced or revoked. Opting out clears local requests and stops future
+  sharing. It does not retract a published mapping. A pending replacement records
+  a pseudonymous signing identity and can be confirmed for 24 hours. A page read
+  can return visible signed-in content to the connected agent. Page values, full
+  URLs, cookies and executable code are excluded from the recipe.
+
 - **Contributions.** While Action Memory is recording, the host shares the site
   and either the read category or a coarse usage count for successful agent reads
   on supported public routes. This helps prioritize and improve shared site reads.
