@@ -41,6 +41,7 @@ if (storeFixture) decisionSettings = { ...decisionSettings, provider: "off", sha
 let uploadSettings = { allowWithoutConfirmation: false };
 const fixtureConsentScope = "a".repeat(64);
 let siteSettings = { consentScope: fixtureConsentScope, mergedApisSupported: true, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
+let siteSettingsBarrier;
 const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
 const registryTraffic = [];
 const generationProofs = new Map();
@@ -130,7 +131,10 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "GET_LOCAL_ACTION") result = { result: localJobs.get(message.params.id) ?? null };
       else if (message.type === "DISCONNECT_HARNESS") { harnessConnections = { ...harnessConnections, clients: harnessConnections.clients.filter(client => client.id !== message.params.id) }; result = { result: harnessConnections }; }
       else if (message.type === "RECONNECT_NATIVE_HOST") { bridgeReconnects++; result = { result: { reconnecting: true } }; }
-      else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
+      else if (message.type === "GET_SITE_SETTINGS") {
+        result = { result: siteSettings };
+        await siteSettingsBarrier;
+      }
       else if (message.type === "GET_GENERATION_SITES") result = { result: { sites: [] } };
       else if (message.type === "SET_SITE_APIS") {
         assert.equal(siteSettings.mergedApisSupported, true);
@@ -407,11 +411,24 @@ try {
     await page.getByText("Bridge connected", { exact: true }).waitFor();
     await page.waitForLoadState("networkidle");
   };
-  await openReviewFixture(beforeReview);
+  const isSiteSettings = request => request.url().endsWith("/rpc") && request.postDataJSON()?.type === "GET_SITE_SETTINGS";
+  await Promise.all([page.waitForResponse(response => isSiteSettings(response.request())), openReviewFixture(beforeReview)]);
   assert.equal(await generateApis.count(), 0, "Site APIs are hidden until enabled in Settings");
   assert.equal(requests.some(request => request.type === "GET_GENERATION_SITES"), false);
   siteSettings = { ...siteSettings, enabled: true, sharing: true };
-  await openReviewFixture(beforeReview);
+  // The bridge can connect after networkidle. Hold the separate settings reply
+  // so both the loading state and the enabled render are observed in order.
+  const settingsReply = Promise.withResolvers();
+  siteSettingsBarrier = settingsReply.promise;
+  try {
+    await Promise.all([page.waitForRequest(isSiteSettings), page.reload()]);
+    assert.equal(await generateApis.count(), 0, "API generation stays hidden while consent is loading");
+    assert.equal(requests.some(request => request.type === "GET_GENERATION_SITES"), false);
+  } finally {
+    siteSettingsBarrier = undefined;
+    settingsReply.resolve();
+  }
+  await generateApis.waitFor({ state: "visible" });
   assert.equal(await generateApis.count(), 1, "API generation remains available without saved actions");
   const siteInput = agentTools.getByRole("textbox", { name: fixtureMessages.apiPromptSites });
   const copyPrompt = agentTools.getByRole("button", { name: fixtureMessages.apiPromptCopy });
