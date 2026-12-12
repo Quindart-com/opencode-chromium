@@ -235,18 +235,41 @@ async function verifySiteApis(screenshotDir) {
     await context.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
       value: { writeText: async text => { globalThis.fixtureCopiedText = text; } },
     }));
+    await panel.goto('chrome-extension://' + extensionId + '/popup.html');
+    await panel.locator("#open-settings").click();
+    await panel.locator("#open-assistance").click();
+    const enable = panel.getByRole("switch", { name: fixtureMessages.siteApis, exact: true });
+    await enable.click();
+    await enable.and(panel.locator('[aria-checked="true"]')).waitFor();
+    const active = await context.newPage();
+    await active.route("https://docs.example.org/**", route => route.fulfill({ contentType: "text/html", body: "<h1>Sample</h1>" }));
+    await active.goto("https://docs.example.org/article?token=secret#private");
+    await active.bringToFront();
     await panel.goto(`chrome-extension://${extensionId}/popup.html`);
     const list = panel.getByRole("region", { name: fixtureMessages.generateApisTitle });
     const sites = list.getByRole("textbox", { name: fixtureMessages.apiPromptSites });
+    await panel.waitForFunction(() => document.querySelector(".api-prompt input")?.value === "docs.example.org");
+    const tabId = await panel.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id);
+    await panel.bringToFront();
+    await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).click();
+    await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
+    const current = await panel.evaluate(() => globalThis.fixtureCopiedText);
+    assert.ok(current.includes(JSON.stringify({ action: "claim-tab", tabId, profile: profileId })));
+    assert.match(current, /one session and tab/);
+    assert.doesNotMatch(current, /new-tab|additional pages/);
+    assert.doesNotMatch(current, /article|token=secret|#private/);
+    await active.close();
+    await panel.reload();
     await sites.fill("https://example.org/private?q=secret#test, docs.example.org, example.org");
     await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).click();
     await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
     const prompt = await panel.evaluate(() => globalThis.fixtureCopiedText);
+    assert.ok(prompt.includes(JSON.stringify({ profile: profileId })));
     assert.match(prompt, /https:\/\/example\.org\/, https:\/\/docs\.example\.org\/\./);
-    assert.doesNotMatch(prompt, /private\?q|secret|#test/);
-    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.design", "site.publish", "site.page", "browser_finalize"])
+    assert.doesNotMatch(prompt, /private\?q|secret|#test|claim-tab/);
+    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "localOnly", "site.test", "site.save", "site.call", "browser_finalize"])
       assert.ok(prompt.includes(tool));
-    assert.deepEqual(registryTraffic, [], "Copying requires no actions, consent or registry traffic");
+    assert.deepEqual(registryTraffic, [], "Copying requires no actions or registry traffic");
 
     const memory = new MemoryStore({ root: path.join(fixture, "memory") });
     try {
@@ -258,18 +281,7 @@ async function verifySiteApis(screenshotDir) {
     const generate = list.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) });
     await generate.waitFor();
     await list.getByText(unsupportedSite, { exact: true }).waitFor();
-    assert.equal((await message("GET_SITE_SETTINGS")).result.enabled, false);
-    await capture("a-consent-off");
     await generate.click();
-    const confirm = list.getByText(fixtureMessages.generateApiConsent, { exact: true });
-    await confirm.waitFor();
-    await capture("b-inline-confirm");
-    await list.getByRole("button", { name: fixtureMessages.siteApisCancel }).click();
-    await confirm.waitFor({ state: "hidden" });
-    assert.deepEqual(registryTraffic, [], "The local list, confirmation and cancellation make no registry requests");
-
-    await generate.click();
-    await list.getByRole("button", { name: fixtureMessages.siteApisTurnOn }).click();
     await list.getByText(fixtureMessages.generateApiSending, { exact: true }).waitFor();
     await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
     assert.ok((await panel.evaluate(() => globalThis.fixtureCopiedText)).includes(generationSite));
@@ -393,6 +405,10 @@ try {
     await page.waitForLoadState("networkidle");
   };
   await openReviewFixture(beforeReview);
+  assert.equal(await generateApis.count(), 0, "Site APIs are hidden until enabled in Settings");
+  assert.equal(requests.some(request => request.type === "GET_GENERATION_SITES"), false);
+  siteSettings = { ...siteSettings, enabled: true, sharing: true };
+  await openReviewFixture(beforeReview);
   assert.equal(await generateApis.count(), 1, "API generation remains available without saved actions");
   const siteInput = agentTools.getByRole("textbox", { name: fixtureMessages.apiPromptSites });
   const copyPrompt = agentTools.getByRole("button", { name: fixtureMessages.apiPromptCopy });
@@ -401,8 +417,11 @@ try {
   await agentTools.getByText(fixtureMessages.apiPromptInvalid).waitFor();
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("blocked"); }; });
   await siteInput.fill("example.org");
+  const profileReads = () => requests.filter(request => request.type === "GET_PROFILE_DETAILS").length;
+  assert.equal(profileReads(), 0, "initial display and invalid input never request the identifier");
   await copyPrompt.click();
-  assert.match(await agentTools.locator("textarea").inputValue(), /site\.publish/);
+  assert.match(await agentTools.locator("textarea").inputValue(), /site\.save/);
+  assert.equal(profileReads(), 1, "an explicit copy resolves the exact profile once");
   assert.equal(await reviewPrompt.count(), 0);
   assert.equal(storeReads, 0);
   failedSummaryTypes.add("GET_GENERATION_SITES");
@@ -413,6 +432,7 @@ try {
   await generationRegion.getByRole("button", { name: fixtureMessages.retry }).click();
   await generationRegion.getByText(fixtureMessages.generateApisLoadFail).waitFor({ state: "hidden" });
   assert.equal(await copyPrompt.isEnabled(), true);
+  siteSettings = { ...siteSettings, enabled: false, sharing: false };
   await openReviewFixture({ ...eligibleReview, multipleDays: false });
   assert.equal(await reviewPrompt.count(), 0);
   await openReviewFixture(eligibleReview, chromeStoreId, "development");
@@ -510,7 +530,7 @@ try {
     await page.getByRole("button", { name: "Rename this profile", exact: true }).click();
     await bothProfileRequests;
     assert.equal(await page.getByRole("heading", { name: "Browser profile" }).evaluate(el => el === document.activeElement), true);
-    assert.equal(requests.filter(request => request.type === "GET_PROFILE_DETAILS").length, 0, "identifiers stay hidden before an explicit reveal or copy");
+    assert.equal(profileReads(), 1, "no additional identifier reads before an explicit reveal or copy");
     await profileInput.fill("Testing");
     profileLoad.resolve();
     await Promise.all(profileRequests.map(async request => {

@@ -38,8 +38,8 @@ export class RuntimeMemory extends RuntimeInteraction {
     const value = await this.observeValue(args, tabId, session, undefined, pattern !== null);
     const { matched, ...view } = record(value);
     if (typeof view.url === "string" && decision.generationUrl === view.url) {
-      return { ...view, siteGeneration: { action: "site.design", tabId,
-        instruction: "The user requested a page API. Call site.design on this tab. Reuse the current recipe if available, otherwise choose relevant field/source pairs and call site.publish with the handle. Never submit page text." } };
+      return { ...view, siteGeneration: { action: "site.discover", tabId,
+        instruction: "Use site.discover on this tab, site.test for visible rows and site.call to verify. Respect localOnly and use site.save for drafts. Share only with permission." } };
     }
     const ticket = demand && typeof view.view === "string" && view.view.length ? demand :
       pattern && typeof matched === "number" && matched > 0 ? pattern : null;

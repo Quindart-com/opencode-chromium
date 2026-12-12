@@ -20,6 +20,8 @@ function stepExtras(outcome: StepOutcome) {
   return { ...(outcome.tabTransition ? { tabTransition: outcome.tabTransition } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) };
 }
 
+const siteStep = (step: Step) => step.action === "capability" && step.capability?.startsWith("site.");
+
 function selectResults(results: RunStepResult[], mode: RunInput["returnMode"]) {
   if (mode === "all") return results;
   return (mode ?? "last") === "last" ? results.slice(-1) : results.map(summarizeStepResult);
@@ -72,6 +74,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       }
       validateSteps(request.steps);
       await this.validateCapabilitySteps(request.steps);
+      if (request.tab?.mode === "new" && request.steps.some(siteStep))
+        throw new BrowserRuntimeError("Site APIs require an existing tab. Use the current controlled tab or request a claim.", { code: "SITE_TAB_REQUIRED" });
       const reasons = requiresApproval(request.steps);
       if (request.tab?.mode === "claim") {
         const { tabId } = request.tab;
@@ -111,13 +115,15 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         ? await this.reuseTabFor(session, first.url) : undefined;
       const reused = reuse?.reused;
       const openElsewhere = reuse?.openElsewhere ? { note: "Another agent still controls this page, so this run opened its own tab. That agent can finalize the tab to let others pick it up." } : undefined;
-      const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab);
+      const hasSiteStep = request.steps.some(siteStep);
+      const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab, !hasSiteStep);
+      if (hasSiteStep && request.steps.some(step => siteStep(step) && record(step.input).tabId !== undefined && record(step.input).tabId !== tabId))
+        throw new BrowserRuntimeError("All Site API steps must target the same controlled tab.", { code: "SITE_HANDLE_MISMATCH" });
       if (!claimedSession && owner.profileId === session.profileId) owner.activeTabId = tabId;
       let correctiveCandidate: number | null = null;
       // Site capabilities use live consent and receipts. A learned page recipe
       // cannot stand in for their results or replay a proposal.
-      const memoryRequested = !reused && request.memoryMode !== "off" &&
-        !request.steps.some(step => step.action === "capability" && step.capability?.startsWith("site."));
+      const memoryRequested = !reused && request.memoryMode !== "off" && !hasSiteStep;
       const memoryState = memoryRequested ? await this.memoryCaptureState(session) : null;
       if (memoryRequested && (request.steps?.length ?? 0) > 0 && !approved) {
         const replay = await this.tryMemoryReplay(request, session, tabId, memoryState);
@@ -195,7 +201,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         postObservation = observed.value;
         stateUnknown ||= observed.stateUnknown;
         failed ||= observed.failed;
-      } else if (!stopped && session.activeTabId && request.steps.some(step => !READ_ACTIONS.has(step.action)) && await this.isGuardedTab(session.activeTabId, session)) {
+      } else if (!stopped && session.activeTabId && request.steps.some(step => !siteStep(step) && !READ_ACTIONS.has(step.action)) && await this.isGuardedTab(session.activeTabId, session)) {
         // On a guarded host the agent gets the script-free change summary for free,
         // so it never needs a screenshot to see what its action did.
         postObservation = await this.readView(session.activeTabId, session, {}).catch(() => undefined);

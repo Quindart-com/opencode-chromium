@@ -2,11 +2,8 @@ import { z } from "zod";
 import { communityCatalog, pageField, pageFields, pageSource, type PageFields } from "../site-registry/community.ts";
 import { registryRequest } from "../site-registry/client.ts";
 import { defineObjectOperation } from "./operation-definition.ts";
+import { pageOperations, type Target, type Bind, type ReadPage } from "./page-operations.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
-
-type Target = { profile: string; grant: string; scope: string; url: URL };
-type Bind = (context: BrowserContext, tabId: number) => Promise<Target>;
-export type ReadPage = (context: BrowserContext, tabId: number, expression: string) => Promise<unknown>;
 
 // Only shipped expressions run in the agent world. No selector or code comes from the registry.
 const expression = (sources: readonly string[]) => `(() => {
@@ -62,6 +59,7 @@ export function communityOperations(bind: Bind, read: ReadPage) {
     }));
   }
   return {
+    ...pageOperations(bind, read),
     browser_site_design: defineObjectOperation({
       capabilityOnly: true, args,
       async execute({ tabId }, context) {

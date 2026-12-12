@@ -6,6 +6,7 @@ import type { TcpNetConnectOpts } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 import { runtimeDirectory } from "../control/state.ts";
+import { communitySite } from "./catalog.ts";
 import { validPatternBatch } from "./patterns.ts";
 
 export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-job" | "catalog-propose";
@@ -126,6 +127,8 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
   if (route === "forget-patterns") {
     if (!validPatternBatch(input, Date.now(), true)) throw Error("SITE_INVALID_WITHDRAWAL");
   } else if (registryOrigin !== configuredRegistryOrigin()) throw Error("SITE_DESTINATION_CHANGED");
+  if ((route === "community" || route === "community-publish" || route === "catalog-request" || route === "catalog-status") &&
+      !z.object({ site: communitySite }).safeParse(input).success) throw Error("SITE_PRIVATE_HOST");
   const pub = createPublicKey(key).export({ format: "jwk" });
   const owner = Buffer.concat([
     Buffer.from([4]),

@@ -1,14 +1,14 @@
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SiteGenerationCandidates, SiteGenerationResult, SiteGenerationState } from "../../src/shared/rpc.ts";
-import { catalogSite } from "../../src/site-registry/catalog.ts";
+import { communitySite } from "../../src/site-registry/catalog.ts";
 import { configuredRegistryOrigin, signedRegistryRequest } from "../../src/site-registry/client.ts";
 import type { Database } from "./memory/database.ts";
 
-const inputSchema = z.strictObject({ site: catalogSite, scope: z.string().regex(/^[a-f0-9]{64}$/), receipt: z.string().uuid().optional() });
+const inputSchema = z.strictObject({ site: communitySite, scope: z.string().regex(/^[a-f0-9]{64}$/), receipt: z.string().uuid().optional() });
 const resultSchema = z.strictObject({ state: z.enum(["requested", "ready", "unavailable"] satisfies SiteGenerationState[]) });
-const hostnameRow = z.object({ hostname: catalogSite });
-const pendingRow = z.object({ site: catalogSite, receipt: z.string().uuid() });
+const hostnameRow = z.object({ hostname: communitySite });
+const pendingRow = z.object({ site: communitySite, receipt: z.string().uuid() });
 const throttled = z.object({ code: z.literal("SITE_PROVIDER_THROTTLED"), retryAt: z.number().int().positive() });
 
 export function createSiteGeneration(db: Database, activeProfile: () => string | null, patternGrant: (profile: string) => string | null | undefined, {
@@ -34,7 +34,7 @@ export function createSiteGeneration(db: Database, activeProfile: () => string |
   function pending(profile: string, grant: string) {
     return db.prepare(`SELECT site, receipt FROM generation_pending_v1
       WHERE profile=? AND grant_id=? AND expires>? ORDER BY expires DESC`)
-      .all(profile, grant, Date.now()).map(row => pendingRow.parse(row));
+      .all(profile, grant, Date.now()).flatMap(row => pendingRow.safeParse(row).data ?? []);
   }
 
   return {

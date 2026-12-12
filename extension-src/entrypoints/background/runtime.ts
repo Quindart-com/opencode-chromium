@@ -186,8 +186,10 @@ async function verifyControlledTab(sessionId: string, tabId: number, tab?: Brows
     const live = await getTab(tabId);
     const matches = matchesSessionGroup(group, live);
     const current = assertRecordedTabOwner(sessionId, tabId);
-    if (tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session || current.session.tabGroups?.get(tabId) !== group)
-        throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
+    if (tabPlacementEpoch(tabId) !== changeEpoch)
+        throw ownershipError("TAB_OWNERSHIP_BUSY", "Tab placement changed during group verification.");
+    if (current.session !== owner.session || current.session.tabGroups?.get(tabId) !== group)
+        throw ownershipError("TAB_OWNERSHIP_BUSY", "The session or group changed during group verification.");
     if (!green || !matches) {
         await revokeIfUngrouped(tabId, live, matches ? group?.id : undefined);
         throw ownershipError("TAB_OWNERSHIP_REVOKED", "The tab left its session's green group. Request approval to claim it again.");
@@ -382,9 +384,14 @@ async function sendCdpCommand(tabId: number, method: string, commandParams: obje
     const verifyCurrent = () => {
         if (deadlineAt <= Date.now()) throw deadlineError(preflight);
         const current = assertRecordedTabOwner(ownerId, tabId);
-        if (attachedTabs.get(tabId) !== ownerId || commandHealth.generation(tabId) !== epoch || tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session ||
-            current.session.tabGroups?.get(tabId) !== expectedGroup)
-            throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
+        if (attachedTabs.get(tabId) !== ownerId)
+            throw ownershipError("DEBUGGER_DETACHED", "Debugger detached before dispatch.");
+        if (commandHealth.generation(tabId) !== epoch)
+            throw ownershipError("TAB_OWNERSHIP_BUSY", "Command generation changed before dispatch.");
+        if (tabPlacementEpoch(tabId) !== changeEpoch)
+            throw ownershipError("TAB_OWNERSHIP_BUSY", "Tab placement changed before dispatch.");
+        if (current.session !== owner.session || current.session.tabGroups?.get(tabId) !== expectedGroup)
+            throw ownershipError("TAB_OWNERSHIP_BUSY", "The session or group changed before dispatch.");
         options.verifyCurrent?.();
     };
     verifyCurrent();

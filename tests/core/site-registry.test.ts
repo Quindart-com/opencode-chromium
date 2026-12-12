@@ -7,8 +7,10 @@ import { createServer, type IncomingMessage, type RequestListener } from "node:h
 import { createSiteOperations } from "../../src/browser/site-operations.ts";
 import { createCatalogClient } from "../../src/site-registry/catalog-client.ts";
 import { configuredRegistryOrigin, configureSite, registryRequest, siteGrant } from "../../src/site-registry/client.ts";
-import { catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
+import { communitySite, catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
 import { fieldsForTask } from "../../src/site-registry/intent.ts";
+import { requiresApproval } from "../../src/core/run-validation.ts";
+import { pageOperation, sharedOperations } from "../../src/site-registry/page-operations.ts";
 import { createDemandPolicy } from "../../src/site-registry/demand-policy.ts";
 
 const pilotSite = "news.ycombinator.com";
@@ -216,8 +218,7 @@ test("the generation receipt survives an accepted submission whose reply was los
   const profile = "generation-test";
   configureSite(profile, true);
   let url = "https://" + site + "/private/example";
-  const connect = () => createSiteOperations(async () => ({ profile, incognito: false, url }),
-    async () => ({ browserName: "Firefox", extensionVersion: "2.0.6" }));
+  const connect = () => createSiteOperations(async () => ({ profile, incognito: false, url }));
   const first = connect(), context = { sessionId: "first" };
   expect(JSON.parse(await first.browser_site_generation_job.execute({ tabId: 1 }, context))).toEqual({ job: null });
   url = siteUrl;
@@ -234,7 +235,8 @@ test("the generation receipt survives an accepted submission whose reply was los
   expect(JSON.parse(await status())).toEqual({ submission: { receipt: input.handle, outcome: "registered", revision: 1 } });
   expect(uploads).toHaveLength(2);
   expect(uploads[0]).toEqual(uploads[1]);
-  expect(uploads[0]).toMatchObject({ receipt: input.handle, client: { browser: "firefox", extensionVersion: "2.0.6" } });
+  expect(uploads[0]).toMatchObject({ receipt: input.handle });
+  expect(uploads[0]).not.toHaveProperty("client");
   expect(JSON.stringify(uploads)).not.toContain(siteUrl);
   configureSite(profile, false);
   await expect(status()).rejects.toThrow("SITE_REGISTRY_DISABLED");
@@ -401,6 +403,69 @@ test("a provider limit stops repeated reads locally", async () => {
   expect(provider).toHaveBeenCalledTimes(1);
 });
 
+test("page operation definitions reject raw scripts, value selectors and unconstrained queries", () => {
+  const base = { name: "orderCount", mode: "count", rows: "table.orders tr.active", columns: [] };
+  expect(pageOperation.safeParse(base).success).toBe(true);
+  for (const rows of ["input[value=secret]", "div:has(*)", "#account", "div,body", "script()", "*", "[href]", "tr > td", ".a .b .c .d"])
+    expect(pageOperation.safeParse({ ...base, rows }).success).toBe(false);
+  expect(pageOperation.safeParse({ ...base, code: "alert(1)" }).success).toBe(false);
+  for (const capability of ["site.share", "site.publish", "site.propose"])
+    expect(requiresApproval([{ action: "capability", capability }])).toHaveLength(1);
+  expect(requiresApproval([{ action: "capability", capability: "site.save" }])).toHaveLength(0);
+});
+
+test("shared recipes exclude arbitrary identifiers, tenant hosts and private values", () => {
+  const op = { name: "listInbox", rows: "tr.item", mode: "list", columns: [{ name: "sender", select: ".name" }] };
+  expect(sharedOperations.safeParse([op]).success).toBe(true);
+  for (const patch of [{ name: "listPrivatePerson" }, { rows: ".account123456" }, { rows: "[role=privateperson]" },
+    { columns: [{ name: "privatePerson", select: ".name" }] }, { columns: [{ name: "sender", select: ".privatePerson" }] }]) {
+    expect(pageOperation.safeParse({ ...op, ...patch }).success).toBe(true);
+    expect(sharedOperations.safeParse([{ ...op, ...patch }]).success).toBe(false);
+  }
+  expect(communitySite.safeParse("mail.example.org").success).toBe(true);
+  expect(communitySite.safeParse("privateperson.example.org").success).toBe(false);
+});
+
+test("local lists are bound to the grant, tab, view and revision, and never send page data", async () => {
+  let requests = 0;
+  await serveRegistry((_req, res) => { requests++; res.writeHead(500).end(); });
+  const profile = "dev";
+  configureSite(profile, true);
+  let url = "https://" + site + "/#inbox";
+  const operation = { name: "countItems", rows: "tr.item", mode: "count", columns: [] };
+  let scans = 0;
+  const api = () => createSiteOperations(async () => ({ profile, url, incognito: false }),
+    async (_, __, script) => {
+      scans++;
+      return { url, data: script.includes('"rows":"tr.item"') ?
+        { items: [], matched: 5, scanned: 5, clipped: false } : [["tr.item", 5]] };
+    });
+  const operations = api();
+  const call = async (action: string, input: object = {}, target = operations) =>
+    JSON.parse(await target["browser_site_" + action]!.execute({ tabId: 1, localOnly: true, ...input }, { sessionId: "test" }));
+  const draft = await call("discover");
+  const stale = await call("discover");
+  const save = { handle: draft.handle, operations: [operation] };
+  await expect(call("share", save)).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  await expect(call("save", { ...save, tabId: 2 })).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  url += "/message";
+  await expect(call("save", save)).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  url = "https://" + site + "/#inbox";
+  expect((await call("save", save)).state).toBe("local");
+  const before = scans;
+  expect((await call("discover", {}, api())).operations).toEqual([{ name: operation.name, mode: "count", fields: [] }]);
+  expect(scans).toBe(before);
+  expect((await call("discover", { inspect: true })).handle).toBeString();
+  expect(scans).toBe(before + 1);
+  await expect(call("save", { ...save, handle: stale.handle })).rejects.toThrow("SITE_STALE_REVISION");
+  expect((await call("call", { name: operation.name }, api())).matched).toBe(5);
+  configureSite(profile, false);
+  await expect(call("call", { name: operation.name })).rejects.toThrow("SITE_REGISTRY_DISABLED");
+  configureSite(profile, true);
+  await expect(call("call", { name: operation.name })).rejects.toThrow("SITE_OPERATION_MISSING");
+  expect(requests).toBe(0);
+});
+
 test("a burst cannot exceed the local public read budget", async () => {
   const url = new URL("https://burst.example/projects/test");
   const recipe = manifest.operations[0]!;
@@ -421,9 +486,11 @@ test("community publication requires fresh page evidence and stays bound to the 
   });
   const profile = "author";
   configureSite(profile, true);
-  const url = "https://" + site + "/private?item=123";
+  const inbox = "https://" + site + "/private?item=123#inbox";
+  expect(publicCatalogTab(inbox)).toBeNull();
+  let url = inbox;
   let heading = "Private text", pageUrl = url, pending = false;
-  const operations = createSiteOperations(async () => ({ profile, url, pending, incognito: false }), undefined,
+  const operations = createSiteOperations(async () => ({ profile, url, pending, incognito: false }),
     async () => ({ url: pageUrl, values: heading ? { heading } : {} }));
   const context = { sessionId: "first" };
   const design = JSON.parse(await operations.browser_site_design!.execute({ tabId: 1 }, context));
@@ -431,6 +498,9 @@ test("community publication requires fresh page evidence and stays bound to the 
   const publish = (tabId = 1, session = context) =>
     operations.browser_site_publish!.execute({ tabId, fields, handle: design.handle }, session);
   await expect(publish(2)).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  url = pageUrl = inbox.replace("#inbox", "#sent");
+  await expect(publish()).rejects.toThrow("SITE_HANDLE_MISMATCH");
+  url = pageUrl = inbox;
   await expect(publish(1, { sessionId: "second" })).rejects.toThrow("SITE_HANDLE_MISMATCH");
   pending = true;
   await expect(publish()).rejects.toThrow("SITE_TAB_UNAVAILABLE");

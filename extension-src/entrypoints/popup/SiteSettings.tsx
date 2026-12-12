@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { clearSharedMessages, sendMessage } from "./api";
 import usePopupQuery from "./usePopupQuery";
 
-type SiteStatus = { enabled: boolean; sharing?: boolean; configured?: boolean; consentScope?: string; mergedApisSupported?: boolean };
+export type SiteStatus = { enabled: boolean; sharing?: boolean; configured?: boolean; consentScope?: string; mergedApisSupported?: boolean };
 
 export async function setSiteApis(enabled: boolean, consentScope?: string) {
   const { result, error } = await sendMessage<{ result?: SiteStatus; error?: string }>({

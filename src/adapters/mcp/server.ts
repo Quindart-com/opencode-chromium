@@ -13,7 +13,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { markBrowserClientUsed,startBrowserClientPresence } from "../../browser/client-identity.ts";
-import { announceBrowserClient,resetBrowserClientConnections } from "../../browser/client.ts";
+import { announceBrowserClient,browserPresenceRefresh,resetBrowserClientConnections } from "../../browser/client.ts";
 import { startHarnessControl } from "../../control/harness-control.ts";
 import { artifactUriTemplate } from "../../core/artifacts.ts";
 import { errorMessage } from "../../core/errors.ts";
@@ -178,7 +178,8 @@ export async function createServer({ runtime, fallbackSessionId = `mcp-${randomU
   server.server.oninitialized = () => {
     const client = server.server.getClientVersion();
     if (client?.name === "managed-supervisor-probe") return;
-    stopPresence = startBrowserClientPresence(identifyHarness(client?.name), client?.version, "mcp", announceBrowserClient);
+    stopPresence = startBrowserClientPresence(identifyHarness(client?.name), client?.version, "mcp",
+      browserPresenceRefresh(() => server.server.sendToolListChanged()));
     void startHarnessControl({ harness: identifyHarness(client?.name), harnessVersion: client?.version, version: PLUGIN_VERSION,
       idle: () => trackRuntime(activeRuntime).reconnectIdle(), reload: async () => {
         resetBrowserClientConnections(); await announceBrowserClient(); await server.server.sendToolListChanged();

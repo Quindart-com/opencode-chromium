@@ -314,9 +314,11 @@ Anonymous diagnostics are on by default. When permitted, the native host sends r
 
 ## Site APIs
 
-Site APIs is off by default. **Settings → Site APIs** and the confirmation in **Generate APIs** enable public reads and contributions for the current profile. The popup ranks sites locally and sends the selected hostname to the shared registry when you request generation. Reopen the popup within 15 minutes to resume a pending request.
+Site APIs is off by default. Turn on **Site APIs** in Settings to show **Generate APIs** and enable public reads and contributions for the current profile. The popup ranks sites locally and sends the selected hostname to the shared registry when you request generation. Reopen the popup within 15 minutes to resume a pending request.
 
-Under **Generate APIs**, check the current hostname or enter up to ten comma-separated sites. Click **Copy agent prompt** and paste it into your connected agent. This works with Action Memory off. Enable Site APIs in Settings to use the catalog. For a saved site, **Copy & queue** also leaves a request for the next controlled page read within 15 minutes. Use `site.page` to reuse an existing community recipe. The agent can call `site.design` and `site.publish` to map fields to page elements. Convex stores the hostname and mapping. Page values stay between your browser and your agent. The first recipe becomes available immediately. A replacement needs confirmation from a second signing key within 24 hours.
+Under **Generate APIs**, check the current hostname or enter up to ten comma-separated sites. Click **Copy agent prompt** and paste it into your connected agent. The prompt includes your browser profile and the active tab ID for the matching site. This works with Action Memory off. **Copy & queue** also requests generation for a saved hostname.
+
+The development prompt keeps [named operations](docs/action-memory.md#named-page-operations) local. Agents can inspect repeated rows, test a list, single record or count, then save and reuse it with filters and pagination. Results cover the current page's loaded content. Existing single-record recipes remain available through `site.page`.
 
 For a provider-backed public read, the runtime downloads a verified recipe by hostname from Convex. The runtime fetches public data directly from the provider without cookies. Resource IDs stay out of registry requests.
 

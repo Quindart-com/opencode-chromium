@@ -61,6 +61,22 @@ test("reordering within a green group and moving the whole group preserve owners
   assert.equal((await b.ok("releaseTab", { tabId: siblingId })).released, true);
 });
 
+test("a debugger disconnect during preflight stops dispatch without misreporting a group change", async () => {
+  const b = await fixture();
+  const tabId = await b.create();
+  await b.ok("attach", { tabId });
+  const check = b.pauseOperation("readGroup");
+  const pending = b.call("executeCdp", { tabId, method: "Page.reload" });
+  await check.entered;
+  b.disconnectDebugger(tabId);
+  check.resume();
+  const { error } = await pending;
+  assert.equal(error.data.code, "DEBUGGER_DETACHED");
+  assert.equal(b.color(tabId), "green");
+  assert.equal(b.effects.some(effect => effect.method === "Page.reload"), false);
+  assert.equal(b.attached.has(tabId), false);
+});
+
 test("an undelivered group change prevents pending attach and all tab effects", async () => {
   const b = await fixture();
   const tabId = await b.create();

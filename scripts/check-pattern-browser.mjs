@@ -148,8 +148,9 @@ try {
 
   const panel = await context.newPage();
   await panel.goto(base + "/popup.html");
-  await panel.getByRole("button", { name: "Generate API for www.npmjs.com" }).waitFor();
-  assert.deepEqual(traffic, [], "Listing Action Memory sites before consent makes no registry requests");
+  await panel.waitForLoadState("networkidle");
+  assert.equal(await panel.locator(".generate-apis").count(), 0);
+  assert.deepEqual(traffic, []);
   await panel.locator("#open-settings").click();
   await panel.locator("#open-assistance").click();
   const waitChecked = (selector, value) => panel.waitForFunction(([selector, value]) =>
@@ -187,7 +188,15 @@ try {
   assert.deepEqual(eligible.result.siteGeneration, { site, rank: 1, action: "site.generationJob" });
   await call("browser_observe", { mode: "read" });
   const capability = async (name, input = {}) => {
-    const run = await call("browser_run", { steps: [{ action: "capability", capability: name, input }] });
+    const steps = [{ action: "capability", capability: name, input }];
+    if (name === "site.publish" || name === "site.propose") {
+      const approval = await agent.call("browser_run", { sessionId, profile, steps });
+      assert.equal(approval.status, "approval_required");
+      const approved = await agent.call("browser_run", { sessionId, approvalToken: approval.approvalToken });
+      assert.equal(approved.ok, true, JSON.stringify(approved));
+      return approved.results[0].result;
+    }
+    const run = await call("browser_run", { steps });
     return run.results[0].result;
   };
   const { job } = await capability("site.generationJob");
@@ -197,7 +206,7 @@ try {
   const checkedSubmission = await capability("site.submission");
   assert.deepEqual(checkedSubmission.submission, { receipt: job.handle, outcome: "registered", revision: 1 });
   assert.equal(siteReceipts.size, 1);
-  assert.equal(siteReceipts.get(job.handle).client.browser, "chromium");
+  assert.equal(siteReceipts.get(job.handle).client, undefined);
   const original = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
     assert.equal(String(url), "https://" + site + "/api/books/fixture");
@@ -214,7 +223,7 @@ try {
   assert.ok(demands.length <= 1);
   for (const demand of demands) assert.deepEqual(demand, { v: 2, site, window: Math.floor(Date.now() / (7 * 86400000)), weight: 2 });
   await context.route("https://" + pageSite + "/**", route =>
-    route.fulfill({ contentType: "text/html", body: "<main><h1>Local title</h1></main>" }));
+    route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private</div></form></main>' }));
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
   const requestPanel = await context.newPage();
   await requestPanel.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
@@ -224,11 +233,41 @@ try {
   await requestPanel.getByRole("button", { name: "Generate API for " + pageSite }).click({ timeout: 10000 });
   await requestPanel.getByText("Waiting for agent", { exact: true }).waitFor({ timeout: 8000 });
   const prompted = await call("browser_observe", { mode: "read" });
-  assert.equal(prompted.result.siteGeneration?.action, "site.design");
+  assert.equal(prompted.result.siteGeneration?.action, "site.discover");
+  await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/mail/u/0/#inbox" }] });
+  const startingPages = context.pages();
+  const createdPages = [];
+  const trackPage = page => createdPages.push(page);
+  context.on("page", trackPage);
+  const mappingTraffic = () => traffic.filter(path => path.startsWith("/v1/community")).length;
+  const before = mappingTraffic();
+  const localOnly = true;
+  const operation = { name: "listColors", mode: "list", rows: "li.item", columns: [{ name: "color", select: "b" }] };
+  const draft = await capability("site.discover", { localOnly });
+  assert.ok(draft.candidates.some(([selector, count]) => selector === "li.item" && count === 2));
+  assert.equal((await capability("site.test", { operation: { name: "countAll", mode: "count", rows: ".item", columns: [] } })).matched, 2);
+  assert.deepEqual((await capability("site.test", { operation: { name: "getHeader", mode: "one", rows: "main h1", columns: [{ name: "label", select: ":self" }] } })).items, [{ label: "Local title" }]);
+  assert.deepEqual((await capability("site.test", { operation, params: { query: "green" } })).items, [{ color: "Green" }]);
+  const saved = await capability("site.save", { handle: draft.handle, operations: [operation, { name: "countColors", mode: "count", rows: "li.item", columns: [] }] });
+  assert.equal(saved.state, "local");
+  const known = await capability("site.discover", { localOnly });
+  assert.equal(known.candidates, undefined);
+  assert.equal(known.handle, undefined);
+  assert.ok(known.operations.some(item => item.name === operation.name));
+  const batch = await call("browser_run", { returnMode: "all", steps: Array.from({ length: 10 }, () =>
+    ({ action: "capability", capability: "site.call", input: { localOnly, name: "countColors" } })) });
+  assert.equal(batch.results.length, 10);
+  assert.ok(batch.results.every(step => step.result.matched === 2));
+  assert.equal((await capability("site.call", { localOnly, name: "countColors" })).matched, 2);
+  assert.deepEqual((await capability("site.call", { localOnly, name: operation.name, params: { offset: 1, limit: 1 } })).items, [{ color: "Green" }]);
+  assert.equal(mappingTraffic(), before, "local operations must not contact the shared catalog");
   const design = await capability("site.design");
   assert.ok(design.availableSources.includes("heading"));
   assert.equal((await capability("site.publish", { handle: design.handle, fields: pageFields })).state, "ready");
   assert.deepEqual((await capability("site.page")).data, { title: "Local title" });
+  context.off("page", trackPage);
+  assert.equal(createdPages.length, 0, "even transient tabs are forbidden during the entire site API flow");
+  assert.ok(context.pages().length === startingPages.length && startingPages.every(p => !p.isClosed()));
   await requestPanel.getByText("API ready", { exact: true }).waitFor({ timeout: 18000 });
   await requestPanel.close();
   await panel.locator(siteApis).evaluate(button => button.click());

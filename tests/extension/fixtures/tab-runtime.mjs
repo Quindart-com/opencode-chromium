@@ -48,7 +48,7 @@ export function createAuditBrowser(engine = "chrome", evaluate) {
   let onUpdated;
   let updateGroup;
   let emitGroup;
-  const debuggerEvent = event();
+  const debuggerEvent = event(), debuggerDetach = event();
   let move;
   let call;
   async function pauseIfRequested(operation) {
@@ -192,7 +192,7 @@ export function createAuditBrowser(engine = "chrome", evaluate) {
         },
       },
       debugger: {
-        onEvent: debuggerEvent, onDetach: event(),
+        onEvent: debuggerEvent, onDetach: debuggerDetach,
         attach: async ({ tabId }) => {
           attached.add(tabId);
           effects.push({ method: "attach", id: tabId });
@@ -248,6 +248,10 @@ export function createAuditBrowser(engine = "chrome", evaluate) {
   return {
     addTab, tabs, groups, attached, pressed, effects, faults, boot, storage, reads,
     emitDebuggerEvent: debuggerEvent.emit,
+    disconnectDebugger(tabId) {
+      attached.delete(tabId);
+      debuggerDetach.emit({ tabId }, "canceled_by_user");
+    },
     move: (...args) => move(...args),
     updateGroup: (...args) => updateGroup(...args),
     // Deliver a group event without changing the group, like a late automatic colour from Chrome.

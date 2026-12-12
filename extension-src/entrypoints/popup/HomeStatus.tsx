@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { t } from "../../i18n";
 import { sendMessage, type NativeStatus, type SemanticState, type DecisionSettings } from "./api";
+import type { SiteStatus } from "./SiteSettings";
 import GenerateApis from "./GenerateApis";
 import Icon from "./Icon";
 import { type Navigate, type PopupRoute } from "./navigation";
@@ -19,6 +20,7 @@ export default function HomeStatus({ status, onNavigate }: { status: NativeStatu
   const semantic = usePopupQuery<SemanticState>("GET_SEMANTIC_SETTINGS", "semantic", connected);
   const failed = decision.state === "error" || semantic.state === "error";
   const usable = connected && status.browserCompatible !== false;
+  const sites = usePopupQuery<SiteStatus>("GET_SITE_SETTINGS", "result", usable);
   const checking = ["unknown", "connecting", "reconnecting"].includes(status.state ?? "unknown");
   return <>
     <section className="browser-tools" aria-labelledby="browser-tools-title">
@@ -29,7 +31,7 @@ export default function HomeStatus({ status, onNavigate }: { status: NativeStatu
           <small className={usable ? "online-text" : ""}>{t(usable ? "capabilityAvailable" : checking ? "checking" : "memoryUnavailableShort")}</small><Icon name="chevron-right" size={12} />
         </button>
       </li>)}</ul>
-      <GenerateApis available={connected} />
+      {usable && sites.data?.configured && sites.data.enabled === true && sites.data.mergedApisSupported === true && <GenerateApis />}
     </section>
     {connected && <div className="home-decision"><button type="button" id="open-decision" className="setting-row home-link" onClick={() => onNavigate("decision")}>
       <span><strong>{t("decisionAssistance")}</strong><small>{failed ? t("assistanceStatusUnavailable") : !semantic.data || !decision.data ? t("checking") :

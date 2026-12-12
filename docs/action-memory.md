@@ -46,11 +46,24 @@ full URLs or URL paths, and accessibility trees.
 
 ## Contributing task patterns
 
-Action Memory alone keeps sharing off. **Site APIs** in Settings and the confirmation in **Generate APIs** both enable public reads and contributions for this profile. The popup ranks sites locally and sends the selected hostname when you request generation. Reopen the popup within 15 minutes to resume a pending request.
+Action Memory alone keeps sharing off. Turning on **Site APIs** in Settings shows **Generate APIs** and enables public reads and contributions for this profile. The popup ranks sites locally and sends the selected hostname when you request generation. Reopen the popup within 15 minutes to resume a pending request.
 
 While Action Memory is recording and Site APIs is on, successful agent reads on supported public routes can contribute the site and a coarse usage count or read category. The registry uses these signals to prioritize public APIs. Contributions exclude full URLs, page text and typed values. Turning Site APIs off stops reads and contributions, clears pending generation keys and queues withdrawal of recent contributions. See the [privacy policy](PRIVACY.md).
 
-**Community page recipes** work on HTTPS pages without a publisher list. Use **Copy agent prompt** and paste it into your agent, even with no saved actions. For a saved site you can also choose **Copy & queue** and have your agent perform a normal `browser_observe` read on that site. The next read on a controlled tab returns a `site.design` hint while the request is pending. The agent gets a two-minute handle, existing mappings and available sources. It can publish a complete mapping with `site.publish`, for example `{"fields":[{"field":"title","source":"heading"}],"handle":"…"}`. Use `site.page` to read the active mapping on another tab or installation. Missing or ambiguous elements fail the read. Review pending mappings against the current page before confirming. A different signing key must submit the same replacement within 24 hours. Keys identify installations or profiles and do not prove independent human identity.
+### Named page operations
+
+Enable Site APIs and use **Copy agent prompt** on a supported HTTPS page. Paste the prompt into an agent with the current browser tools. No saved actions are required. If the site capability pack lacks `site.discover`, reconnect the agent's browser MCP server to the new runtime.
+
+1. Claim the existing tab once and keep its session, profile and tab ID until the task is done. A Site API run with no controlled tab or with `tab.mode="new"` stops before creating a tab. Call a known operation directly. Otherwise use `site.discover` with `{"localOnly":true}`. Saved operations return a compact list without scanning the page. For changes, pass `inspect:true` to get selectors and a fresh handle, or `within` to sample one row.
+2. Preview a definition using `site.test`. For example, use `{"operation":{"name":"listItems","mode":"list","rows":"li.item","columns":[{"name":"label","select":"b"}]}}`. Selectors support tags, classes, roles and up to three descendant levels. Use `:self` for the row's own text. Each required column must match one visible value. Use `optional:true` for a missing cell, `one` for a single record, or `count` with empty columns for a row count.
+3. Pass the discovery handle and an `operations` array to `site.save` on the same page within two minutes. A matching name replaces a stale local definition. Other names are preserved. Local drafts are scoped to the profile, site and consent grant.
+4. Call `site.call` with `{"localOnly":true,"name":"listItems","params":{"query":"blue","offset":0,"limit":5}}`. Use `field` and `equals` together for exact matches. Results cover at most 300 visible rows already loaded in the document. Check `clipped` for partial results. Reads do not navigate, submit forms or access a site's private API.
+
+Publishing or proposing an API requires approval. Only generic operation names, fields and selectors from the shared vocabulary can be published. Keep custom identifiers and tenant-specific hosts local.
+
+Batch related `site.call` steps in one `browser_run` with `returnMode:"all"` and small limits. Release the claimed tab once after the last call. If you lose access, request a new claim for that same tab.
+
+Shared operations require the matching registry upgrade. Use shared discovery and explicitly approve `site.share` only after reviewing the definitions for private information. A replacement requires the same proposal from a second signing key within 24 hours. Legacy mappings use `site.design`, `site.publish` and `site.page`.
 
 **Provider-backed reads** are separate. An eligible read can return a ranked API job hint to the current browser agent. The agent uses `site.generationJob` and `site.propose` to design and submit a public read from the supplied operations, fields and task aliases. The registry verifies the design on independent resources before serving it to other installations. Each local runtime runs the verified recipe locally against the resource on its controlled tab. Each submission has a receipt. Use `site.submission` on a controlled public tab for that site to resume it or check the result. An eligible read can also resume it automatically.
 

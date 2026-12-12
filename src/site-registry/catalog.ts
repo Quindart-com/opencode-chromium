@@ -6,6 +6,11 @@ export const catalogSite = z.string().max(120).regex(new RegExp("^(?:" + hostLab
   .refine(site => !site.split(".").some(label => label.startsWith("xn--")) &&
     !/\.(localhost|local|internal|lan|invalid)$/.test(site));
 
+// Keep tenant-specific hosts local. Never silently rewrite a hostname to its parent.
+export const communitySite = catalogSite.refine(site =>
+  /^(?:(?:www|app|mail|docs|news|shop|store|support|developer|community|forum|blog|calendar|drive|maps|search|music|video|web|dashboard|console|api)\.)?[a-z][a-z0-9-]*(?:\.(?:co|com|org|net|ac))?\.[a-z]{2,24}$/.test(site) &&
+  !/\d{5}|\.(?:home|corp|private|intranet|onion|arpa)$/.test(site));
+
 const segmentValue = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/);
 const segment = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("literal"), value: segmentValue }),
@@ -61,7 +66,7 @@ export const catalogGenerationInput = z.strictObject({
     browser: z.enum(["chromium", "firefox", "unknown"]),
     extensionVersion: z.string().regex(/^\d{1,6}(?:\.\d{1,6}){1,3}$/).nullable(),
     runtimeVersion: z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/),
-  }),
+  }).optional(),
   proposals: z.array(catalogProposal).min(1).max(16),
 }).refine(value => new TextEncoder().encode(JSON.stringify(value)).length <= 4096);
 export const catalogGenerationResult = z.strictObject({
@@ -112,11 +117,11 @@ export const catalogManifest = z.strictObject({
 export type CatalogOperation = z.infer<typeof catalogOperation>;
 export type CatalogManifest = z.infer<typeof catalogManifest>;
 
-export function publicCatalogTab(value: string) {
+export function publicCatalogTab(value: string, { pageMapping = false } = {}) {
   try {
     const url = new URL(value);
     if (url.protocol === "https:" && !url.username && !url.password && !url.port &&
-        url.search.length <= 512 && !url.hash && catalogSite.safeParse(url.hostname).success) return url;
+        url.search.length <= 512 && (pageMapping || !url.hash) && catalogSite.safeParse(url.hostname).success) return url;
   } catch { /* A non-web tab has no catalog resource. */ }
   return null;
 }

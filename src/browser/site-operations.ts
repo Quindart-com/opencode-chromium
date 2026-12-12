@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { noteCatalogUsage } from "../core/telemetry.ts";
-import { PLUGIN_VERSION } from "../core/versions.ts";
 import { registryRequest, siteGrant } from "../site-registry/client.ts";
 import { createCatalogClient } from "../site-registry/catalog-client.ts";
 import { catalogGenerationInput, catalogGenerationJob, catalogProposal, publicCatalogTab, type CatalogOperation } from "../site-registry/catalog.ts";
@@ -11,7 +10,8 @@ import { executeRecipe } from "../site-registry/recipe.ts";
 import { packageField, packageResource, readPackage, type PackageField } from "../site-registry/package-read.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { defineObjectOperation } from "./operation-definition.ts";
-import { communityOperations, type ReadPage } from "./community.ts";
+import { communityOperations } from "./community.ts";
+import type { ReadPage } from "./page-operations.ts";
 import { assertNavigationAllowed } from "./url-policy.ts";
 
 export const resolveArgs = { tabId: z.number().int().positive(), task: z.string().trim().min(1).max(100) };
@@ -28,7 +28,6 @@ type Handle = { scope: string; until: number } & (
 );
 export function createSiteOperations(
   getTab: (context: BrowserContext, tabId: number) => Promise<TabBinding>,
-  getClient: (profile: string) => Promise<{ browserName?: string | null; extensionVersion?: string | null }> = async () => ({}),
   readPage?: ReadPage,
 ) {
   const catalog = createCatalogClient();
@@ -66,7 +65,8 @@ export function createSiteOperations(
     if (!session) throw Error("SITE_SESSION_REQUIRED");
     const scope = JSON.stringify([session, profile, grant, tabId, url]);
     if (name && !page) return { kind: "package" as const, profile, grant, name, scope };
-    const publicTab = publicCatalogTab(url);
+    // Hash routes identify the local page and stay in the handle scope. Provider reads still reject fragments.
+    const publicTab = publicCatalogTab(url, { pageMapping: page });
     if (!publicTab) throw Error("SITE_UNSUPPORTED_RESOURCE");
     return { kind: "catalog" as const, profile, grant, url: publicTab, scope };
   }
@@ -142,17 +142,8 @@ export function createSiteOperations(
           if (!allowed || proposal.fields.some(field => !allowed.publicFields.includes(field)) ||
               proposal.aliases.some(alias => !allowed.aliases.includes(alias))) throw Error("SITE_PROPOSAL_NOT_APPROVED");
         }
-        const { browserName, extensionVersion } = await getClient(current.profile);
-        const browser = /firefox|waterfox|librewolf|zen/i.test(browserName ?? "") ? "firefox" :
-          /chrom|brave|edge|vivaldi|opera/i.test(browserName ?? "") ? "chromium" : "unknown";
         const input = catalogGenerationInput.parse({
           v: 1, receipt: handle, site: hit.job.site, source: hit.job.source, proposals,
-          client: {
-            platform: ["win32", "linux", "darwin"].includes(process.platform) ? process.platform : "other",
-            arch: ["x64", "arm64", "ia32", "arm"].includes(process.arch) ? process.arch : "other",
-            browser, extensionVersion: /^\d{1,6}(?:\.\d{1,6}){1,3}$/.test(extensionVersion ?? "") ? extensionVersion : null,
-            runtimeVersion: PLUGIN_VERSION,
-          },
         });
         if ((await binding(context, tabId)).scope !== current.scope) throw Error("SITE_HANDLE_MISMATCH");
         const result = await submissions.submit(current, input);

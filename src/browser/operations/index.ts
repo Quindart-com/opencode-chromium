@@ -8,7 +8,6 @@ import { SourceMapResolver } from "../../shared/source-maps.ts";
 import { record,requiredRecord } from "../../shared/values.ts";
 import { createDiscoveryOperations } from "../discovery.ts";
 import { createSiteOperations } from "../site-operations.ts";
-import { resolveBrowserProfile } from "../client.ts";
 import { createEnvironmentController } from "../environment.ts";
 import { type BrowserEvent } from "../events.ts";
 import { inspectNetworkEvents } from "../network.ts";
@@ -455,7 +454,7 @@ export const createBrowserOperations = async () => {
     const { url, incognito, pendingUrl } = record(result);
     if (typeof url !== "string") throw Error("SITE_TAB_UNAVAILABLE");
     return { profile: profileId, url, incognito: typeof incognito === "boolean" ? incognito : undefined, pending: Boolean(pendingUrl) };
-  }, profile => resolveBrowserProfile(profile), (context, tabId, expression) =>
+  }, (context, tabId, expression) =>
     runtimeEvaluate(context, tabId, expression, { userGesture: false, world: "agent" }));
   for (const [name, definition] of Object.entries(siteOperations)) Object.defineProperty(tools, name, { value: definition });
   return { tool: tools };

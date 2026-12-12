@@ -34,6 +34,24 @@ function runtimeWithTabs(tabs, create = () => ({ id: 99 }), getLiveTab = tab => 
 
 const steps = [{ action: "navigate", url: "https://console.example.test/admin/groups" }, { action: "click", target: { ref: 3 } }];
 
+test("site operations never allocate tabs, even on missing selection, mixed chains and retries", async () => {
+  const { runtime, requests, executed, close } = runtimeWithTabs([]);
+  const site = { action: "capability", capability: "site.discover", input: { localOnly: true } };
+  const run = (tab, chain = [site]) => runtime.run({ sessionId: "s", tab, steps: chain });
+  try {
+    for (const tab of [undefined, { mode: "current" }, { mode: "new" }]) {
+      assert.equal((await run(tab)).error.code, "SITE_TAB_REQUIRED");
+      assert.equal((await run(tab, [steps[0], site])).error.code, "SITE_TAB_REQUIRED");
+    }
+    assert.equal((await run({ tabId: 7 }, [site, { ...site, input: { tabId: 8 } }])).error.code, "SITE_HANDLE_MISMATCH");
+    assert.deepEqual(executed, []);
+    assert.equal((await run({ mode: "current", tabId: 7 })).tabId, 7);
+    assert.equal((await run(undefined, [site, site])).tabId, 7);
+    assert.deepEqual(executed, Array(3).fill(["capability", 7]));
+    assert.deepEqual(requests, []);
+  } finally { await close(); }
+});
+
 test("a new tab for a URL the session already shows reuses that tab without navigating", async () => {
   const { runtime, requests, executed, close } = runtimeWithTabs([
     { id: 7, url: "https://console.example.test/admin/apps" },

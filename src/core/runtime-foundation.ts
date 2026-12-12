@@ -365,8 +365,7 @@ export class RuntimeFoundation {
     }
     return tabId;
   }
-
-  async ensureTab(session: RuntimeSession, tab: NonNullable<RunInput["tab"]> = {}) {
+  async ensureTab(session: RuntimeSession, tab: NonNullable<RunInput["tab"]> = {}, allowCreate = true) {
     if (tab.mode !== "new") {
       if (tab.tabId) return this.selectExplicitTab(session, tab.tabId);
       if (!session.activeTabId) {
@@ -375,8 +374,9 @@ export class RuntimeFoundation {
       }
       if (session.activeTabId) return session.activeTabId;
     }
-    const created = await this.createTab(session);
-    return created.id ?? created.tabId;
+    if (!allowCreate) throw new BrowserRuntimeError("No controlled tab selected. Claim the existing site tab before calling its API.", { code: "SITE_TAB_REQUIRED" });
+    const { id, tabId } = await this.createTab(session);
+    return id ?? tabId;
   }
 
   async createTab(session: RuntimeSession, params: { reuseUrl?: string; includeReclaimable?: boolean } = {}) {

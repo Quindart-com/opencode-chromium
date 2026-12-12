@@ -26,8 +26,8 @@ in Settings.
 ## Shared site reads and task patterns
 
 **Site APIs** is off by default. Turning on Action Memory by itself leaves it
-off. The Site APIs switch in Settings and the confirmation in Generate APIs
-enable the same features for the current browser profile and registry.
+off. Turn on Site APIs in Settings to show Generate APIs and enable public reads
+and contributions for the current browser profile and registry.
 
 - **Generation.** The popup ranks sites locally from successful recorded
   actions. Selecting a site and confirming generation sends the chosen hostname
@@ -35,9 +35,15 @@ enable the same features for the current browser profile and registry.
   per-request signing key locally to resume progress after a restart. The key
   expires after 15 minutes and is removed on completion or opt-out.
 
-- **Community recipes.** When asked to design or reuse a page API, the agent sends
-  the hostname to Convex. Publishing shares the hostname and a mapping of predefined
-  field and source names with other installations. The current mapping is public
+- **Local operations.** Copying a prompt includes the exact extension profile ID,
+  selected hostname and matching active tab ID. Local discovery and calls with
+  `localOnly:true` and local saves do not contact the catalog. Turning off Site APIs
+  removes saved drafts. Page reads may return signed-in content to the agent.
+
+- **Community recipes.** Shared discovery and calls send the hostname to Convex.
+  Publishing shares the hostname, operation names, column names and structural
+  selectors from a fixed vocabulary, or a legacy field mapping. Review names and selectors for personal
+  information before approving publication. The current mapping is public
   until replaced or revoked. Opting out clears local requests and stops future
   sharing. It does not retract a published mapping. A pending replacement records
   a pseudonymous signing identity and can be confirmed for 24 hours. A page read
@@ -67,8 +73,7 @@ enable the same features for the current browser profile and registry.
   package directly from npm.
 
 For proposals, the registry keeps a private receipt for up to two weeks with
-the submitting browser profile's pseudonymous signing identity, browser family,
-OS family, CPU architecture, extension and runtime versions, submission time,
+the submitting browser profile's pseudonymous signing identity, submission time,
 and verification result. Shared catalogs omit this information. The local
 runtime saves a pending proposal so it can resume after a disconnect. Disabling
 sharing clears the local queue and stops new submissions. A proposal the
