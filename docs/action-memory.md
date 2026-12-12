@@ -46,7 +46,9 @@ full URLs or URL paths, and accessibility trees.
 
 ## Contributing task patterns
 
-While Action Memory is recording, successful agent reads on supported public routes can share the site and a coarse usage count or read category. The registry uses them to prioritize which verified public APIs to add. Full URLs, page text, typed values and the rest of the memory store stay on your machine. The sharing note beside the Action Memory switch explains when contributions turn on. If Action Memory was already on, contributions start off. Change the setting anytime under **Contribute task patterns**. Turning it off withdraws recent contributions and turns off shared site reads. See the [privacy policy](PRIVACY.md).
+Action Memory alone keeps sharing off. **Site APIs** in Settings and the confirmation in **Generate APIs** both enable public reads and contributions for this profile. The popup ranks sites locally and sends the selected hostname when you request generation. Reopen the popup within 15 minutes to resume a pending request.
+
+While Action Memory is recording and Site APIs is on, successful agent reads on supported public routes can contribute the site and a coarse usage count or read category. The registry uses these signals to prioritize public APIs. Contributions exclude full URLs, page text and typed values. Turning Site APIs off stops reads and contributions, clears pending generation keys and queues withdrawal of recent contributions. See the [privacy policy](PRIVACY.md).
 
 An eligible read can return a ranked API job hint to the current browser agent. The agent uses `site.generationJob` and `site.propose` to design and submit a public read from the supplied operations, fields and task aliases. The registry verifies the design on independent resources before serving it to other installations. Each submission has a receipt. Use `site.submission` on a controlled public tab for that site to resume it or check the result. An eligible read can also resume it automatically.
 

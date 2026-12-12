@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import type { SiteGenerationCandidates, SiteGenerationState } from "../../../src/shared/rpc.ts";
+import type { SiteGenerationCandidates, SiteGenerationResult, SiteGenerationState } from "../../../src/shared/rpc.ts";
 import { t } from "../../i18n";
 import { sendMessage } from "./api";
 import { setSiteApis } from "./SiteSettings";
 import usePopupQuery from "./usePopupQuery";
 
-type GenerationReply = { result?: { state: SiteGenerationState; receipt?: string } };
+type GenerationReply = { result?: SiteGenerationResult };
 
 export default function GenerateApis({ available }: { available: boolean }) {
   const [painted, setPainted] = useState(false);
@@ -55,6 +55,7 @@ function GenerationList({ candidates, scope }: { candidates: SiteGenerationCandi
   }
 
   return <>{listing.sites.length ? <ul>{listing.sites.map(site => <GenerationRow key={site} site={site} scope={scope}
+    pending={listing.pending?.find(item => item.site === site)?.receipt}
     unavailable={listing.unavailable?.includes(site) === true}
     needsConsent={listing.needsConsent === true} confirming={confirmation === site}
     onConfirm={() => setConfirmation(site)} onCancel={() => setConfirmation(null)} enable={() => enable(site)} />)}</ul>
@@ -64,15 +65,22 @@ function GenerationList({ candidates, scope }: { candidates: SiteGenerationCandi
   </>;
 }
 
-function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onConfirm, onCancel, enable }: {
+function GenerationRow({ site, scope, pending, unavailable, needsConsent, confirming, onConfirm, onCancel, enable }: {
+  pending: string | undefined;
   site: string; scope: string; unavailable: boolean; needsConsent: boolean; confirming: boolean;
   onConfirm(): void; onCancel(): void; enable(): Promise<void>;
 }) {
-  const [state, setState] = useState<SiteGenerationState | "sending" | "failed" | null>(null);
-  const [receipt, setReceipt] = useState<string>();
+  const [state, setState] = useState<SiteGenerationState | "sending" | "failed" | null>(pending ? "requested" : null);
+  const [receipt, setReceipt] = useState(pending);
+  const [retryAt, setRetryAt] = useState<number>();
   const [saveFailed, setSaveFailed] = useState(false);
   const retryable = state === "failed" || state === "index_unavailable" || state === "unavailable";
-  const disabled = unavailable || state === "sending" || state === "requested" || state === "ready";
+  const disabled = unavailable || state === "sending" || state === "requested" || state === "ready" || state === "throttled";
+  useEffect(() => {
+    if (state !== "throttled") return;
+    const timer = window.setTimeout(() => setState("failed"), Math.max(0, (retryAt ?? 0) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [state, retryAt]);
   useEffect(() => {
     // Older hosts can queue a request but do not return a status receipt.
     if (state !== "requested" || !receipt || unavailable || needsConsent) return;
@@ -84,7 +92,10 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
       }).catch(() => null);
       if (!active) return;
       const next = response?.result?.state;
-      if (next && next !== "requested") setState(next);
+      if (next && next !== "requested") {
+        setRetryAt(response?.result?.retryAt);
+        setState(next);
+      }
       else if (Date.now() >= deadline) setState("failed");
       else {
         delay = Math.min(delay * 2, 60_000);
@@ -106,10 +117,12 @@ function GenerationRow({ site, scope, unavailable, needsConsent, confirming, onC
         type: "REQUEST_SITE_GENERATION", params: { site, scope },
       });
       setReceipt(result?.receipt);
+      setRetryAt(result?.retryAt);
       setState(result?.state ?? "failed");
     } catch { setState("failed"); }
   }
-  const label = t(state === "sending" ? "generateApiSending" : state === "requested" ? "generateApiRequested" :
+  const label = state === "throttled" && retryAt ? t("generateApiRetryAt", new Date(retryAt).toLocaleTimeString()) :
+    t(state === "sending" ? "generateApiSending" : state === "requested" ? "generateApiRequested" :
     state === "ready" ? "generateApiReady" : unavailable || state === "unavailable" ? "generateApiUnavailable" : "generateApi");
   return <li>
     <div className="generate-api-row"><span>{site}</span>

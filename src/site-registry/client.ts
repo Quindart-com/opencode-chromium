@@ -171,8 +171,12 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
       const parsed = z.object({ error: z.string().regex(/^SITE_[A-Z0-9_]{1,64}$/) }).safeParse(JSON.parse(bodyText));
       if (parsed.success) code = parsed.data.error;
     } catch { /* Older deployments can return plain text for a missing route. */ }
-    throw Object.assign(new Error(code), {
+    const seconds = Number(response.headers["retry-after"]);
+    const retryAt = code === "SITE_PROVIDER_THROTTLED" && response.statusCode === 429 &&
+      Number.isInteger(seconds) && seconds > 0 && seconds <= 86400 ? Date.now() + seconds * 1000 : undefined;
+    throw Object.assign(new Error(retryAt ? `${code}. Retry after ${new Date(retryAt).toISOString()}` : code), {
       code,
+      retryAt,
       status: response.statusCode,
       retryAfter: response.headers["retry-after"],
     });

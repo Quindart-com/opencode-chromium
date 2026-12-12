@@ -17,6 +17,7 @@ const FAILURE_HINTS: Record<string, string> = {
   FRAME_TARGET_REQUIRED: "Discover frames with frames.list and pass target.frameId.",
   INVALID_REQUEST: "Check the step arguments with the selected profile and tab, then retry once.",
   STALE_TARGET: "Re-read the page and use a fresh nodeId, selector, or coordinates.",
+  SITE_PROVIDER_THROTTLED: "Wait for the provider's retry time before requesting another public read.",
   TIMEOUT: "The browser did not answer in time. Check health and dialogs; the action may have run.",
   BROWSER_OPERATION_FAILED: "Re-read the page before retrying; do not repeat the same step unchanged.",
   APPROVAL_REQUIRED: "Ask Approve / Disapprove with the harness question tool; approval resumes with only approvalToken.",
@@ -51,7 +52,7 @@ function clip(value: unknown, limit: number) {
 
 const terminalCodes = new Set(["URL_POLICY_BLOCKED", "TAB_NOT_OWNED", "TAB_ALREADY_OWNED", "TAB_CLAIM_RESTRICTED",
   "BROWSER_HOST_ACCESS_DENIED", "ACCESS_DENIED", "CHALLENGE_REQUIRED", "PAGE_PROTECTION_SUSPECTED",
-  "SITE_RESOURCE_MISMATCH", "SITE_HANDLE_MISMATCH", "THROTTLED", "PROVIDER_THROTTLED"]);
+  "SITE_RESOURCE_MISMATCH", "SITE_HANDLE_MISMATCH", "SITE_PROVIDER_THROTTLED", "THROTTLED", "PROVIDER_THROTTLED"]);
 
 export function stopsBrowserChain(error: unknown) {
   const fields = record(error);

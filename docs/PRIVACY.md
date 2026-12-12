@@ -25,31 +25,35 @@ in Settings.
 
 ## Shared site reads and task patterns
 
-The standard package includes the production shared registry. Settings has two
-switches for these features. Choices apply to the current browser profile and
-registry.
+**Site APIs** is off by default. Turning on Action Memory by itself leaves it
+off. The Site APIs switch in Settings and the confirmation in Generate APIs
+enable the same features for the current browser profile and registry.
 
-- **Contribute task patterns** turns on when you turn on Action Memory, as noted
-  beside that switch, unless you already chose a setting. If Action Memory was
-  already on, it starts off. While Action Memory is recording, it shares the site
+- **Generation.** The popup ranks sites locally from successful recorded
+  actions. Selecting a site and confirming generation sends the chosen hostname
+  to the shared registry. The host saves a request receipt and its own
+  per-request signing key locally to resume progress after a restart. The key
+  expires after 15 minutes and is removed on completion or opt-out.
+
+- **Contributions.** While Action Memory is recording, the host shares the site
   and either the read category or a coarse usage count for successful agent reads
   on supported public routes. This helps prioritize and improve shared site reads.
   Contributions exclude full URLs, resource IDs, package names, page text and
-  credentials. Contribution records expire within about two weeks. Turning it off
+  credentials. Contribution records expire within about two weeks. Turning Site APIs off
   stops sharing and shared reads immediately. If offline, the native host keeps
   a signed withdrawal pending and retries at the original registry while the
   contribution is within its retention window. Changing the registry origin
   retires its grants when the host detects the change. Updates preserve
   opt-outs. Grants from older pilot builds require a fresh choice in Settings.
-- **Shared site reads** (off by default, available while task patterns are on)
-  let agents read public fields on supported sites through the OpenCode Browser
+- **Shared reads** let agents read public fields on supported sites through the OpenCode Browser
   registry, hosted on Convex. A read sends the site, operation or requested
   fields, and public resource parameters such as a story ID. The registry
   executes verified reads against the provider's public API. Agents can also
   request a ranked generation job and send a proposal using the operation IDs,
   fields and aliases offered by the registry. The registry validates the proposal
-  against independent public resources. Supported npm packages in the original
-  pilot are read directly from npm.
+  against independent public resources. For supported npm packages, the host
+  checks the field and reader revision with the registry, then requests the
+  package directly from npm.
 
 For proposals, the registry keeps a private receipt for up to two weeks with
 the submitting browser profile's pseudonymous signing identity, browser family,

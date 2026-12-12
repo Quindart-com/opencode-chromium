@@ -51,6 +51,23 @@ afterEach(async () => {
   for (const dir of temporary.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("provider throttling retains an actionable retry time without echoing arbitrary headers", async () => {
+  let seconds = "120";
+  await serveRegistry((_req, res) => {
+    res.writeHead(429, { "Retry-After": seconds }).end(JSON.stringify({ error: "SITE_PROVIDER_THROTTLED" }));
+  });
+  configureSite("test", true, true);
+  const read = () => registryRequest("test", "lookup", { site: "npm", field: "version" });
+  const before = Date.now();
+  const error = await read().catch(reason => reason);
+  expect(error.code).toBe("SITE_PROVIDER_THROTTLED");
+  expect(error.retryAt).toBeGreaterThanOrEqual(before + 120000);
+  expect(error.retryAt).toBeLessThanOrEqual(Date.now() + 120000);
+  expect(error.message).toContain(new Date(error.retryAt).toISOString());
+  seconds = "invalid";
+  await expect(read()).rejects.toMatchObject({ message: "SITE_PROVIDER_THROTTLED", retryAt: undefined });
+});
+
 test("a generated catalog answers another resource without any site-specific runtime code", async () => {
   const requests: Array<{ path: string; body: Record<string, unknown> }> = [];
   let siteName = "private-customer.example", project = "alpha", incognito = false, incorrect = false;
