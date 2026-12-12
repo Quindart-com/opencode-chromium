@@ -1,4 +1,7 @@
-import { Data,Effect,Result,Semaphore } from "effect";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { decisionChoices,decisionImageCapable,decisionModelMatches,decisionServices,isLunaDecisionModel } from "../../../src/shared/decision-catalog.ts";

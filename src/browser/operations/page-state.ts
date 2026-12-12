@@ -5,7 +5,9 @@ export function pageStateSource() {
     const agentFrameId = globalThis.__agentBrowserFrameId || 'main';
     let agentState = globalThis.__agentBrowserPageState;
     if (!agentState || agentState.document !== document) {
-      const documentId = (globalThis.crypto?.randomUUID?.() || (performance.timeOrigin + '-' + Math.random().toString(36).slice(2)));
+      const documentId = globalThis.crypto?.getRandomValues && typeof btoa === 'function'
+        ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replaceAll('+', '-').replaceAll('/', '_').slice(0, -2)
+        : globalThis.crypto?.randomUUID?.() || (performance.timeOrigin + '-' + Math.random().toString(36).slice(2));
       agentState = { document, documentId, nodes: new Map(), ids: new WeakMap(), next: 1, revision: 0, changedAt: performance.now() };
       const relevant = node => {
         const element = node?.nodeType === 1 ? node : node?.parentElement;
@@ -140,6 +142,26 @@ export function observationElementsSource({ compactLimit, textLimit, minRectSize
     };
     const interactive = (element) => element.matches('a,button,input,textarea,select,[role="button"],[role="link"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="textbox"],[role="combobox"],[role="tab"],[tabindex],summary,label,[contenteditable],option');
   `;
+}
+
+export function observationUnitSource(name: "summary" | "unit", textLimit: string) {
+  return `const type = element.getAttribute('type');
+      const ${name} = {
+        node_id: idFor(element), frameId: agentFrameId,
+        kind: kindFor(element),
+        text: type === 'password' ? '' : textOf(element, ${textLimit}),
+        selector: selectorFor(element),
+        boundingBox: boxFor(element),
+        inViewport: inViewport(element),
+        interactive: interactive(element),
+      };
+      const role = element.getAttribute('role');
+      if (role) ${name}.role = role;
+      const name = nameFor(element);
+      if (name) ${name}.name = name;
+      if (type) ${name}.type = type;
+      const placeholder = element.getAttribute('placeholder');
+      if (placeholder) ${name}.placeholder = placeholder;`;
 }
 
 export function searchElementKindSource() {

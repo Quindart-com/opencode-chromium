@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createServer, type IncomingMessage, type RequestListener } from "node:http";
 import { createSiteOperations } from "../../src/browser/site-operations.ts";
+import { createCatalogClient } from "../../src/site-registry/catalog-client.ts";
 import { configuredRegistryOrigin, configureSite, createSiteResolver, pilotSite, registryRequest, siteGrant, storyId, validateSiteRead } from "../../src/site-registry/client.ts";
 import { catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
 import { fieldsForTask } from "../../src/site-registry/intent.ts";
@@ -50,6 +51,23 @@ afterEach(async () => {
   for (const dir of temporary.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("provider throttling retains an actionable retry time without echoing arbitrary headers", async () => {
+  let seconds = "120";
+  await serveRegistry((_req, res) => {
+    res.writeHead(429, { "Retry-After": seconds }).end(JSON.stringify({ error: "SITE_PROVIDER_THROTTLED" }));
+  });
+  configureSite("test", true, true);
+  const read = () => registryRequest("test", "lookup", { site: "npm", field: "version" });
+  const before = Date.now();
+  const error = await read().catch(reason => reason);
+  expect(error.code).toBe("SITE_PROVIDER_THROTTLED");
+  expect(error.retryAt).toBeGreaterThanOrEqual(before + 120000);
+  expect(error.retryAt).toBeLessThanOrEqual(Date.now() + 120000);
+  expect(error.message).toContain(new Date(error.retryAt).toISOString());
+  seconds = "invalid";
+  await expect(read()).rejects.toMatchObject({ message: "SITE_PROVIDER_THROTTLED", retryAt: undefined });
+});
+
 test("a generated catalog answers another resource without any site-specific runtime code", async () => {
   const requests: Array<{ path: string; body: Record<string, unknown> }> = [];
   let siteName = "private-customer.example", project = "alpha", incognito = false, incorrect = false;
@@ -87,6 +105,49 @@ test("a generated catalog answers another resource without any site-specific run
   await expect(read()).rejects.toThrow();
   incognito = true;
   await expect(read()).rejects.toThrow("SITE_TAB_UNAVAILABLE");
+});
+
+test("an already connected reader discovers a published catalog after a brief miss", async () => {
+  let now = 0, published = false, manifestRequests = 0;
+  const catalog = createCatalogClient(async (_profile, route) => {
+    if (route === "catalog-index") return { v: 1, sites: [site] };
+    manifestRequests++;
+    return { ...manifest, operations: published ? manifest.operations : [] };
+  }, () => now);
+  const target = { profile: "fixture", grant: "fixture-grant", url: new URL("https://" + site + "/projects/alpha") };
+  expect(await catalog.resolve(target, "project stars")).toEqual([]);
+  published = true;
+  now = 4999;
+  expect(await catalog.resolve(target, "project stars")).toEqual([]);
+  now = 5000;
+  expect(await catalog.resolve(target, "project stars")).toEqual(manifest.operations);
+  expect(manifestRequests).toBe(2);
+});
+
+test("hot empty manifests back off while positive results retain the regular cache", async () => {
+  let now = 0, manifestRequests = 0, published = false;
+  const catalog = createCatalogClient(async (_profile, route) => {
+    if (route === "catalog-index") return { v: 1, sites: [site] };
+    manifestRequests++;
+    return { ...manifest, operations: published ? manifest.operations : [] };
+  }, () => now);
+  const target = { profile: "fixture", grant: "fixture-grant", url: new URL("https://" + site + "/projects/alpha") };
+  const resolve = () => catalog.resolve(target, "project stars");
+  await resolve();
+  for (const [index, delay] of [5000, 10000, 20000, 40000, 60000, 60000].entries()) {
+    now += delay - 1;
+    expect(await resolve()).toEqual([]);
+    expect(manifestRequests).toBe(index + 1);
+    now++;
+    await Promise.all([resolve(), resolve()]);
+    expect(manifestRequests).toBe(index + 2);
+  }
+  published = true;
+  now += 60_000;
+  expect(await resolve()).toEqual(manifest.operations);
+  now += 59_999;
+  expect(await resolve()).toEqual(manifest.operations);
+  expect(manifestRequests).toBe(8);
 });
 
 test("demand considers only admitted routes and does not transmit the visited hostname or resource during discovery", async () => {

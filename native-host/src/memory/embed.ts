@@ -1,8 +1,7 @@
 import { record } from "../../../src/shared/values.ts";
 import { EMBED_BATCH_SIZE,MEMORY_EMBED_MAX_ATTEMPTS,WRITER_FLUSH_MS,WRITER_QUEUE_CAPACITY } from "./config.ts";
 import type { MemoryStorePort } from "./database.ts";
-import type { Embedder,EmbeddingResult } from "./embedding-service.ts";
-import { EmbeddingService } from "./embedding-service.ts";
+import type { Embedder,EmbeddingResult,EmbeddingService } from "./embedding-service.ts";
 import { dot,scoreFor } from "./rank.ts";
 import { parseRecipeJson } from "./recipe.ts";
 export interface EmbeddingRow { fingerprint: string; values: ArrayLike<number> | undefined }
@@ -19,7 +18,7 @@ type QueryOptions = { query: string; bound: number; candidates: MemoryCandidate[
   kind: string; embeddingProfile?: string | null; threshold?: number; profileId?: string | null; hostname?: string | null };
 
 export class EmbedQueue {
-  private readonly service: EmbeddingService | null;
+  private service?: EmbeddingService;
   readonly embed: ((texts: string[]) => Promise<EmbeddingResult>) | null;
   private flushing: Promise<void> | null;
   onResults: ((rows: EmbeddingRow[], model: string | null | undefined, dims: number, profile: string | null) => void) | null;
@@ -33,9 +32,11 @@ export class EmbedQueue {
   readonly capacity: number;
   private readonly retryTimers = new Set<ReturnType<typeof setTimeout>>();
   constructor({ embed = null, onResults = null, capacity = WRITER_QUEUE_CAPACITY, store = null }: { embed?: Embedder | null; onResults?: EmbedQueue["onResults"]; capacity?: number; store?: MemoryStorePort | null } = {}) {
-    this.service = embed ? new EmbeddingService(embed) : null;
-    const service = this.service;
-    this.embed = service ? texts => service.run(texts) : null;
+    this.embed = embed ? async texts => {
+      const { EmbeddingService } = await import("./embedding-service.ts");
+      if (this.closed) throw new Error("Embedding queue is closed");
+      return (this.service ??= new EmbeddingService(embed)).run(texts);
+    } : null;
     this.flushing = null;
     this.onResults = onResults;
     this.store = store;

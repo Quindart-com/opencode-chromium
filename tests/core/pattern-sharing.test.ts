@@ -65,36 +65,37 @@ describe("Action Memory pattern sharing", () => {
     } finally { sharing.close(); db.close(); }
   });
 
-  test("turning on Action Memory grants once per profile and destination, preserves opt-outs across restarts and emits only new reads", async () => {
+  test("recording alone shares nothing and explicit consent is scoped to the profile and destination", async () => {
     const { db, service, deps, state, capture, sent } = fixture();
     try {
       await capture();
       expect(service.chosen("fixture")).toBe(false);
       state.origin = "";
-      expect(service.applyDefault("fixture")).toBe(false);
+      expect(() => service.configure("fixture", true)).toThrow("Configure the registry");
       expect(service.chosen("fixture")).toBe(false);
       state.origin = "dev";
-      expect(service.applyDefault("fixture")).toBe(true);
+      expect(service.grant("fixture")).toBeNull();
+      expect(service.configure("fixture", true)).toBe(true);
       expect(service.chosen("fixture")).toBe(true);
       const first = service.grant("fixture");
       expect(first).toBeTruthy();
       await service.flush();
       expect(sent).toHaveLength(0);
-      expect(service.applyDefault("fixture")).toBe(true);
+      expect(service.configure("fixture", true)).toBe(true);
       expect(service.chosen("fixture")).toBe(true);
       expect(service.grant("fixture")).toBe(first);
       await capture();
       await service.flush();
       expect(sent).toHaveLength(1);
       state.origin = "different";
-      service.applyDefault("fixture");
+      expect(() => service.configure("fixture", true)).toThrow("Withdraw the previous");
       expect(service.grant("fixture")).toBeNull();
       state.origin = "dev";
       service.configure("fixture", false);
       const restarted = new PatternSharing(db, deps);
-      restarted.applyDefault("fixture");
       expect(restarted.grant("fixture")).toBeNull();
-      restarted.applyDefault("another-profile");
+      expect(restarted.grant("another-profile")).toBeNull();
+      restarted.configure("another-profile", true);
       expect(restarted.grant("another-profile")).toBeTruthy();
     } finally { db.close(); }
   });
@@ -178,7 +179,6 @@ describe("Action Memory pattern sharing", () => {
       expect(sent).toHaveLength(3);
       expect(sent[2]).toEqual(sent[1]!);
       state.origin = "dev";
-      restarted.applyDefault("fixture");
       expect(restarted.grant("fixture")).toBeNull();
     } finally { db.close(); }
   });
@@ -190,8 +190,7 @@ describe("Action Memory pattern sharing", () => {
       db.exec("INSERT INTO pattern_consent_v1 SELECT * FROM pattern_consent_v2; DELETE FROM pattern_consent_v2; DELETE FROM pattern_preferences_v1;");
       const migrated = new PatternSharing(db, deps);
       expect(migrated.grant("fixture")).toBeNull();
-      migrated.applyDefault("fixture");
-      expect(migrated.grant("fixture")).toBeNull();
+      expect(migrated.chosen("fixture")).toBe(true);
       await migrated.flush();
       expect(sent[1]).toMatchObject({ route: "forget-patterns", origin: "dev", key: sent[0]!.key });
       const restarted = new PatternSharing(db, deps);

@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import type { ArtifactStore } from "../core/artifacts.ts";
+import { failureHint } from "../core/failure-context.ts";
 import { isRecord,record } from "../shared/values.ts";
 export type ImageCandidate = { mimeType: string; base64?: string; artifactId?: string; uri?: string } & Record<string, unknown>;
 export function inlineImagePayload(value: unknown): (ImageCandidate & { base64: string }) | null {
@@ -53,24 +54,69 @@ export function collectImageContent<T>(result: unknown, artifacts: Pick<Artifact
   }
 }
 
-// The view header already starts with "<title> | <url>", and step results repeat the
-// response's profile and tab. Dropping exact repeats from the agent text keeps every value
-// while leaving more pages under the inline limit; structured content stays complete.
 function withoutViewRepeats(value: Record<string, unknown>) {
   const header = typeof value.view === "string" ? value.view.split("\n", 1)[0] : undefined;
   if (!header) return value;
   const copy = { ...value };
-  if (typeof copy.url === "string" && header.includes(` | ${copy.url}`)) delete copy.url;
+  const scroll = header.lastIndexOf(" | scroll ");
+  if (typeof copy.url === "string" && scroll >= 0 && header.slice(0, scroll).endsWith(` | ${copy.url}`)) delete copy.url;
   if (typeof copy.title === "string" && header.startsWith(`${copy.title} | `)) delete copy.title;
   return copy;
 }
-export function agentText(value: unknown) {
+
+function compactError(value: Record<string, unknown>) {
+  if (value.hint === failureHint("INVALID_REQUEST")) return { ...value, hint: "Check the arguments, profile and tab before retrying once." };
+  if (value.hint !== failureHint("BROWSER_OPERATION_FAILED")) return value;
+  return { ...value, hint: value.code === "CAPABILITY_PACK_NOT_FOUND"
+    ? "Check the capability pack name." : "Re-read the page and revise the step before retrying." };
+}
+
+function compactObservation(value: Record<string, unknown>) {
+  if (isRecord(value.error)) return { ...value, error: compactError(value.error) };
+  const frame = record(value.observation).frameId;
+  if (typeof frame !== "string") return withoutViewRepeats(value);
+  const withoutFrame = (node: unknown) => {
+    if (!isRecord(node) || node.frameId !== frame) return node;
+    const { frameId: _frame, ...rest } = node;
+    return rest;
+  };
+  const compact = { ...value };
+  for (const key of ["results", "elements", "ancestors", "children", "siblings", "nearbyInteractives"]) {
+    const nodes = value[key];
+    if (Array.isArray(nodes)) compact[key] = nodes.map(withoutFrame);
+  }
+  for (const key of ["target", "contextRoot"]) {
+    if (Object.hasOwn(value, key)) compact[key] = withoutFrame(value[key]);
+  }
+  return compact;
+}
+
+function compactCapabilities(value: Record<string, unknown>) {
+  if (!Array.isArray(value.capabilities)) return value;
+  return { ...value, capabilities: value.capabilities.map(item => {
+    if (!isRecord(item)) return item;
+    const compact = { ...item };
+    if (item.version === value.version) delete compact.version;
+    if (item.description === `${item.name} via the shared browser operation engine.`) delete compact.description;
+    const required = Array.isArray(item.required) ? item.required : [];
+    if (Object.entries(record(item.example)).every(([key, example]) => required.includes(key) && example === `<${key}>`)) delete compact.example;
+    return compact;
+  }) };
+}
+
+// Structured replies carry the full fields. Text can inherit a repeated frame or
+// profile and use the artifact URI in place of its component IDs.
+export function agentText(value: unknown, profile?: unknown) {
   if (!isRecord(value)) return value;
-  const copy: Record<string, unknown> = { ...value };
+  const { pluginVersion: _version, ...copy } = value;
+  if (typeof profile === "string" && copy.profileId === profile) delete copy.profileId;
+  if (isRecord(value.error)) copy.error = compactError(value.error);
   if (Array.isArray(value.results)) copy.results = value.results.map((step, position) => {
     if (!isRecord(step)) return step;
     const { index, ...rest } = step;
-    const compact: Record<string, unknown> = index === position ? rest : step;
+    const compact: Record<string, unknown> = index === position ? rest : { ...step };
+    if (isRecord(step.error)) compact.error = compactError(step.error);
+    if (isRecord(step.settle) && isRecord(step.settle.error)) compact.settle = { ...step.settle, error: compactError(step.settle.error) };
     if (isRecord(step.result)) {
       const { profileId, tabId, ...result } = step.result;
       compact.result = { ...result,
@@ -79,15 +125,25 @@ export function agentText(value: unknown) {
     }
     return compact;
   });
-  if (isRecord(value.observation)) copy.observation = withoutViewRepeats(value.observation);
-  if (isRecord(value.result)) copy.result = withoutViewRepeats(value.result);
+  if (isRecord(value.observation)) copy.observation = compactObservation(value.observation);
+  if (isRecord(value.result)) {
+    copy.result = value.status === "capabilities" ? compactCapabilities(value.result)
+      : value.status === "observed" ? compactObservation(value.result) : withoutViewRepeats(value.result);
+  }
+  if (isRecord(value.artifact)) {
+    const { artifactId, sessionId, ...artifact } = value.artifact;
+    const expected = typeof sessionId === "string" && typeof artifactId === "string"
+      ? `browser://sessions/${encodeURIComponent(sessionId)}/artifacts/${artifactId}` : undefined;
+    if (expected && artifact.uri === expected) copy.artifact = artifact;
+  }
   return copy;
 }
 
-export function artifactResultText(result: unknown, sanitized: unknown, limit: number, fallback: string, metadata?: object) {
-  const text = JSON.stringify(agentText(sanitized)) ?? "null";
+export function artifactResultText(sanitized: unknown, limit: number, fallback: string, profile?: unknown) {
+  const compact = agentText(sanitized, profile);
+  const text = JSON.stringify(compact) ?? "null";
   if (text.length <= limit) return text;
-  const { ok, status, sessionId, summary, artifact, authorization } = record(result);
+  const { ok, status, sessionId, summary, artifact, authorization } = record(compact);
   return JSON.stringify({ ok, status, sessionId, summary: summary ?? fallback, artifact,
-    ...(authorization ? { authorization } : {}), ...metadata });
+    ...(authorization ? { authorization } : {}) });
 }

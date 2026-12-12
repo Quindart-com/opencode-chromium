@@ -7,7 +7,7 @@ import { domSnapshotExpression } from '../snapshot-expressions.ts';
 
 export function createInputOperations(dependencies: Dependencies) {
   const views = new Map<string, NativeView>();
-  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
+  const { sessionKey, resolveSessionProfileId, fillFocusedEditable, executeCdpRequest, cdp, ensureAttached, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, mouseButtons, mouseStep, interpolatePath, runtimeEvaluate, finiteNumber, performClick, cursorEnabled, domNodeHoverTargetExpression, clickAtPointExpression, selectorHoverTargetExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, pressKey, scrollTab } = dependencies;
   return {
       browser_move: defineTabOperation({
         description: "Move the visible OpenCode cursor overlay in a Chromium tab.",
@@ -17,8 +17,6 @@ export function createInputOperations(dependencies: Dependencies) {
           waitForArrival: z.boolean().default(false),
         },
         async execute(args, context) {
-          finiteNumber(args.x, "x");
-          finiteNumber(args.y, "y");
           const result = await moveCursor(context, args.tabId, args.x, args.y, { waitForArrival: args.waitForArrival, action: cursorActionForTool("browser_move") ?? undefined });
           return { moved: true, visibleCursor: result !== null, tabId: args.tabId, x: args.x, y: args.y, result };
         },
@@ -44,8 +42,6 @@ export function createInputOperations(dependencies: Dependencies) {
           button: z.enum(["left", "middle", "right"]).default("left"),
         },
         async execute(args, context) {
-          finiteNumber(args.x, "x");
-          finiteNumber(args.y, "y");
           const point = await resolveCursorPoint(context, args.tabId, args);
           if (point) await pointCursor(context, args.tabId, point, "click");
           await activate(context, args.tabId);
@@ -115,10 +111,6 @@ export function createInputOperations(dependencies: Dependencies) {
         },
         async execute(args, context) {
           if (args.path.length < 2) throw new Error("browser_drag requires at least two path points");
-          for (const [index, point] of args.path.entries()) {
-            finiteNumber(point.x, `path[${index}].x`);
-            finiteNumber(point.y, `path[${index}].y`);
-          }
           await pointCursor(context, args.tabId, args.path[0], "drag");
           await activate(context, args.tabId);
           const showCursor = await cursorEnabled(context, args.tabId);
@@ -237,6 +229,7 @@ export function createInputOperations(dependencies: Dependencies) {
           const profileId = await resolveSessionProfileId(context);
           const target = { ...context, profileId };
           const key = JSON.stringify([sessionKey(context), profileId, args.tabId]);
+          await ensureAttached(target, args.tabId, profileId);
           const [snapshot, metrics] = await Promise.all([
             cdp(target, args.tabId, "DOMSnapshot.captureSnapshot", { computedStyles: VIEW_STYLES, includeDOMRects: false }),
             cdp(target, args.tabId, "Page.getLayoutMetrics", {}),

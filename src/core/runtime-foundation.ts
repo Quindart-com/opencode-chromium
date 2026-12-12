@@ -3,10 +3,9 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { browserRequest,listBrowserProfiles } from "../browser/client.ts";
 import { createFilePolicy,filePolicyFromEnv } from "../browser/file-policy.ts";
-import { assertLadybirdPolicy,LadybirdBackend } from "../browser/ladybird/backend.ts";
-import { LADYBIRD_PROFILE } from "../browser/ladybird/config.ts";
+import type { LadybirdBackend } from "../browser/ladybird/backend.ts";
+import { LADYBIRD_PROFILE,assertLadybirdPolicy } from "../browser/ladybird/config.ts";
 import type { BrowserOperation } from "../browser/operation-definition.ts";
-import { createBrowserOperations } from "../browser/operations/index.ts";
 import { nodeFrameId } from "../browser/operations/page-state.ts";
 import { assertNavigationAllowed,combineUrlPolicyConfig,createUrlPolicy,urlPolicyFromEnv } from "../browser/url-policy.ts";
 import { authorizationQuestion } from "../shared/authorization.ts";
@@ -40,7 +39,16 @@ export function completedStepCount(results: RunStepResult[]) {
   return results.filter(result => result.ok || result.error?.executionState === "completed").length;
 }
 export type StepWarning = { code: string; uncertain: boolean; message: string };
-export function summarizeStepResult(item: RunStepResult) { const { result, ...rest } = item; const value = record(result); return { ...rest, ...(value.screenshot ? { artifact: value.screenshot } : value.artifact ? { artifact: value.artifact } : {}) }; }
+export function navigationWithoutDocument(action: Step["action"], result: unknown) {
+  const navigation = record(result);
+  return action === "navigate" && navigation.documentLoaded === false && navigation.isDownload !== true;
+}
+export function summarizeStepResult(item: RunStepResult) {
+  if (navigationWithoutDocument(item.action, item.result)) return item;
+  const { result, ...rest } = item;
+  const value = record(result);
+  return { ...rest, ...(value.screenshot ? { artifact: value.screenshot } : value.artifact ? { artifact: value.artifact } : {}) };
+}
 type OutcomeExtras = { tabTransition?: TabTransition; warnings?: StepWarning[] };
 export type StepOutcome = ({ ok: true; value: unknown; settled: unknown; executionState: string } | { ok: false; error: ReturnType<typeof errorDetails>; rawError: unknown; value: unknown; settled: unknown; executionState: string }) & OutcomeExtras;
 export type ReplayOutcome = { used: true; stepsReused: number; results: RunStepResult[]; failed?: boolean } | { used?: false; fallback: true; supersedes?: number | null } | null;
@@ -134,7 +142,13 @@ export class RuntimeFoundation {
   readonly operationScope = new AsyncLocalStorage<{ frameId?: string; deadlineAt?: number; inputMode?: "auto" | "pointer" | "dom" }>();
   readonly runScope = new AsyncLocalStorage<RuntimeSession>();
   readonly artifacts: ArtifactStore;
-  readonly ladybird = new LadybirdBackend();
+  #ladybird?: Promise<LadybirdBackend>;
+  #loadLadybird() { return this.#ladybird ??= import("../browser/ladybird/backend.ts").then(({ LadybirdBackend }) => new LadybirdBackend()); }
+  readonly ladybird: Pick<LadybirdBackend, keyof LadybirdBackend> = {
+    execute: async (...args) => (await this.#loadLadybird()).execute(...args),
+    requestMemory: async (...args) => (await this.#loadLadybird()).requestMemory(...args),
+    close: async () => (await this.#ladybird)?.close(),
+  };
   readonly approvalTtlMs: number;
   readonly logger: ReturnType<typeof createLogger>;
   readonly urlPolicy: ReturnType<typeof createUrlPolicy>;
@@ -142,13 +156,18 @@ export class RuntimeFoundation {
   readonly sessions: Map<string, RuntimeSession>;
   readonly approvals: Map<string, PendingApproval>;
   profileCache: { expiresAt: number; profiles: BrowserProfile[] };
-  readonly legacyToolsPromise: Promise<Record<string, BrowserOperation>>;
+  #legacyTools?: Promise<Record<string, BrowserOperation>>;
+  get legacyToolsPromise() {
+    return this.#legacyTools ??= import("../browser/operations/index.ts")
+      .then(({ createBrowserOperations }) => createBrowserOperations()).then(hooks => hooks.tool);
+  }
+  set legacyToolsPromise(tools: Promise<Record<string, BrowserOperation>>) { this.#legacyTools = tools; }
   readonly hostRequest: NonNullable<RuntimeOptions["hostRequest"]>;
   capabilityRegistry: ReturnType<typeof createCapabilityRegistry> | null;
   readonly observationOperations: ReturnType<typeof createObservationOperations>;
   readonly searchPrefsCache: Map<string, { value: SearchPreferences; expiresAt: number }>;
   memoryChainSequence: number;
-  constructor({ artifactStore = new ArtifactStore(), approvalTtlMs = APPROVAL_TTL_MS, operationFactory = createBrowserOperations, hostRequest = browserRequest, urlPolicy, urlPolicyConfig, filePolicy, filePolicyConfig, logger }: RuntimeOptions = {}) {
+  constructor({ artifactStore = new ArtifactStore(), approvalTtlMs = APPROVAL_TTL_MS, operationFactory, hostRequest = browserRequest, urlPolicy, urlPolicyConfig, filePolicy, filePolicyConfig, logger }: RuntimeOptions = {}) {
     this.artifacts = artifactStore;
     this.approvalTtlMs = approvalTtlMs;
     this.logger = logger ?? createLogger();
@@ -164,7 +183,7 @@ export class RuntimeFoundation {
     this.sessions = new Map();
     this.approvals = new Map();
     this.profileCache = { expiresAt: 0, profiles: [] };
-    this.legacyToolsPromise = operationFactory().then((hooks) => hooks.tool);
+    if (operationFactory) this.legacyToolsPromise = operationFactory().then(hooks => hooks.tool);
     this.hostRequest = hostRequest;
     this.capabilityRegistry = null;
     this.observationOperations = createObservationOperations(this);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createPointerInput, pointerPath, selectInputRoute } from "../../src/browser/pointer-input.ts";
+import { VERIFIED_MOUSE_PRESS } from "../../src/shared/cdp.ts";
 
 function fixedRandom() { let n = 0; return () => ((n++ * 37) % 100) / 100; }
 
@@ -8,7 +9,8 @@ function harness({ facts = { active: true, hostname: "site.test" }, cursor = tru
   const gestures = [];
   const evaluated = [];
   const input = createPointerInput({
-    runtimeEvaluate: async (_context, _tab, expression, options) => { evaluated.push({ expression, options }); return point; },
+    runtimeEvaluate: async (_context, _tab, expression, options) => { evaluated.push({ expression, options }); return { nodeId: "fixture-node", ...point }; },
+    agentContextId: async () => 7,
     inputGesture: async (_context, tabId, steps) => { gestures.push({ tabId, steps }); return {}; },
     mouseStep: (commandParams, cursorPoint, delayMs = 0) => ({ method: "Input.dispatchMouseEvent", commandParams, cursor: cursorPoint, delayMs }),
     tabFacts: async () => facts,
@@ -57,7 +59,9 @@ test("a pointer click resolves the point without clicking, moves, then presses a
   assert.deepEqual(types.filter(type => type === "mouseMoved").length, types.length - 2);
   assert.deepEqual(types.slice(-2), ["mousePressed", "mouseReleased"]);
   assert.equal(types.indexOf("mousePressed"), types.length - 2, "all moves precede the press");
+  assert.equal(gestures[0].steps.at(-2).method, VERIFIED_MOUSE_PRESS);
   const [press, release] = gestures[0].steps.slice(-2).map(step => step.commandParams);
+  assert.deepEqual({ nodeId: press.targetNodeId, contextId: press.contextId }, { nodeId: "fixture-node", contextId: 7 });
   assert.deepEqual({ button: press.button, buttons: press.buttons, clickCount: press.clickCount, x: press.x, y: press.y }, { button: "left", buttons: 1, clickCount: 1, x: 300, y: 200 });
   assert.deepEqual({ buttons: release.buttons, clickCount: release.clickCount }, { buttons: 0, clickCount: 1 });
   assert.ok(gestures[0].steps.every(step => step.cursor), "the visible cursor follows the pointer");
@@ -101,45 +105,48 @@ test("a skipped target is resolved but never clicked", async () => {
   assert.equal(gestures.length, 0);
 });
 
+function hiddenTab({ revealWorks = true, emulationWorks } = {}) {
+  let hidden = true, revealed = 0, emulated = 0;
+  const gestures = [];
+  const input = createPointerInput({
+    runtimeEvaluate: async (_context, _tab, expression) => expression === "document.visibilityState" ? (hidden ? "hidden" : "visible") : { x: 10, y: 10, nodeId: "fixture-node" },
+    agentContextId: async () => 7,
+    inputGesture: async (_context, _tab, steps) => { gestures.push(steps); return {}; },
+    mouseStep: (commandParams, cursor, delayMs = 0) => ({ method: "Input.dispatchMouseEvent", commandParams, cursor, delayMs }),
+    tabFacts: async () => ({ active: false, hostname: "site.test" }),
+    cursorEnabled: async () => false,
+    key: () => "k",
+    keepRendering: emulationWorks === undefined ? undefined : async () => {
+      emulated += 1;
+      if (!emulationWorks) throw new Error("unsupported");
+      hidden = false;
+    },
+    revealTab: async () => { revealed += 1; if (revealWorks) hidden = false; },
+    sleep: async () => {},
+    random: fixedRandom(),
+  });
+  return {
+    gestures,
+    click: () => input.click({ sessionId: "s" }, 1, () => "point"),
+    counts: () => ({ revealed, emulated }),
+  };
+}
+
 test("a hidden tab is revealed before pointer input, and fails fast when it stays hidden", async () => {
   for (const revealWorks of [true, false]) {
-    let hidden = true, revealed = 0;
-    const gestures = [];
-    const input = createPointerInput({
-      runtimeEvaluate: async (_context, _tab, expression) => expression === "document.visibilityState" ? (hidden ? "hidden" : "visible") : { x: 10, y: 10 },
-      inputGesture: async (_context, _tab, steps) => { gestures.push(steps); return {}; },
-      mouseStep: (commandParams, cursor, delayMs = 0) => ({ method: "Input.dispatchMouseEvent", commandParams, cursor, delayMs }),
-      tabFacts: async () => ({ active: false, hostname: "site.test" }),
-      cursorEnabled: async () => false,
-      key: () => "k",
-      revealTab: async () => { revealed += 1; if (revealWorks) hidden = false; },
-      sleep: async () => {},
-      random: fixedRandom(),
-    });
-    const click = input.click({ sessionId: "s" }, 1, () => "point");
-    if (revealWorks) { await click; assert.equal(gestures.length, 1); }
-    else { await assert.rejects(click, { code: "TAB_NOT_VISIBLE", uncertain: false }); assert.equal(gestures.length, 0); }
-    assert.equal(revealed, 1);
+    const { click, counts, gestures } = hiddenTab({ revealWorks });
+    const pending = click();
+    if (revealWorks) { await pending; assert.equal(gestures.length, 1); }
+    else { await assert.rejects(pending, { code: "TAB_NOT_VISIBLE", uncertain: false }); assert.equal(gestures.length, 0); }
+    assert.equal(counts().revealed, 1);
   }
 });
 
 test("a background tab keeps rendering in place, so it is only brought forward when that fails", async () => {
   for (const emulationWorks of [true, false]) {
-    let hidden = true, revealed = 0, emulated = 0;
-    const gestures = [];
-    const input = createPointerInput({
-      runtimeEvaluate: async (_context, _tab, expression) => expression === "document.visibilityState" ? (hidden ? "hidden" : "visible") : { x: 10, y: 10 },
-      inputGesture: async (_context, _tab, steps) => { gestures.push(steps); return {}; },
-      mouseStep: (commandParams, cursor, delayMs = 0) => ({ method: "Input.dispatchMouseEvent", commandParams, cursor, delayMs }),
-      tabFacts: async () => ({ active: false, hostname: "site.test" }),
-      cursorEnabled: async () => false,
-      key: () => "k",
-      keepRendering: async () => { emulated += 1; if (!emulationWorks) throw new Error("unsupported"); hidden = false; },
-      revealTab: async () => { revealed += 1; hidden = false; },
-      sleep: async () => {},
-      random: fixedRandom(),
-    });
-    await input.click({ sessionId: "s" }, 1, () => "point");
+    const { click, counts, gestures } = hiddenTab({ emulationWorks });
+    await click();
+    const { revealed, emulated } = counts();
     assert.equal(gestures.length, 1);
     assert.equal(emulated, 1);
     assert.equal(revealed, emulationWorks ? 0 : 1, emulationWorks ? "the user's tab stays in front" : "reveal is the fallback");

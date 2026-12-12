@@ -9,7 +9,7 @@ export function useRuntimeSetupCopy() {
     try { await navigator.clipboard.writeText(runtimeSetupCommand); setState("copied"); }
     catch { setState("failed"); }
   }
-  return { copy, state, feedback: state === "idle" ? "" : t(state === "copied" ? "welcomeCopied" : "copyUnavailable") };
+  return { copy, state, feedback: state === "idle" ? "" : t(state === "copied" ? "welcomeCopied" : "welcomeCopyFailure") };
 }
 
 /** Older hosts cannot install the new controller through the update RPC. */
@@ -20,8 +20,8 @@ export default function RuntimeSetup() {
     setReconnecting(true);
     try {
       const response = await sendMessage<{ result?: { reconnecting?: boolean }; error?: string }>({ type: "RECONNECT_NATIVE_HOST" });
-      setFeedback(response.result?.reconnecting ? t("bridgeReconnecting") : response.error ?? t("actionUnavailable"));
-    } catch { setFeedback(t("actionUnavailable")); }
+      setFeedback(t(response.result?.reconnecting ? "bridgeReconnecting" : "bridgeReconnectHelp"));
+    } catch { setFeedback(t("bridgeReconnectHelp")); }
     finally { setReconnecting(false); }
   }
   return <div className="runtime-setup">

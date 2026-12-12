@@ -1,6 +1,5 @@
 import { browserRequest,closeBrowserClients } from "../browser/client.ts";
-import { unsupportedLadybird } from "../browser/ladybird/backend.ts";
-import { LADYBIRD_PROFILE } from "../browser/ladybird/config.ts";
+import { LADYBIRD_PROFILE,unsupportedLadybird } from "../browser/ladybird/config.ts";
 import { record } from "../shared/values.ts";
 import { prepareTabClaim,type TabClaimApproval } from "./claim-approval.ts";
 import { cleanupSessionEnvironment } from "./environment-cleanup.ts";
@@ -11,7 +10,7 @@ import { publicProfile,implicitBrowserProfile } from "./profiles.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import type { FinalizeInput,MemoryQueryInput,MemorySearchInput,MemoryStatusInput,ObserveInput,RunInput,SessionInput,Step } from "./registry.ts";
 import { requiresApproval,validateSteps } from './run-validation.ts';
-import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
+import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,navigationWithoutDocument,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
 import { RuntimeMemory } from "./runtime-memory.ts";
 import type { RuntimeOptions,RuntimeSession } from "./runtime-types.ts";
 import type { BrowserContext } from "./tool-definition.ts";
@@ -27,6 +26,7 @@ function selectResults(results: RunStepResult[], mode: RunInput["returnMode"]) {
 }
 
 const UNKNOWN_POST_ACTION_STATE = ". Post-action state is unknown. Check with browser_observe.";
+const SKIPPED_POST_OBSERVATION = ". Post-observation skipped because navigation loaded no new document.";
 const DEFAULT_SETTLE_RESULT = JSON.stringify({ condition: "dom-quiet", settled: true });
 
 // Every response is re-read by the model for the rest of the conversation, so step results
@@ -128,9 +128,12 @@ export class AgentBrowserRuntime extends RuntimeMemory {
             ? await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt)
             : undefined;
           const failed = replay.failed === true || observed?.failed === true;
-          const summary = replay.failed === true
-            ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
-            : `Replayed ${replay.stepsReused} remembered steps`;
+          const noDocument = replay.results.some(item => navigationWithoutDocument(item.action, item.result));
+          const summary = noDocument
+            ? request.postObserve ? "Stopped replay" + SKIPPED_POST_OBSERVATION : "Stopped after navigation loaded no new document"
+            : replay.failed === true
+              ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
+              : `Replayed ${replay.stepsReused} remembered steps`;
           return this.compact({
             ok: !failed,
             status: failed ? "partial" : "memory_replay",
@@ -156,7 +159,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       try {
         for (const [index, step] of request.steps.entries()) {
           const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant: memoryState?.patternGrant, reusedTab: index === 0 ? reused : undefined });
-          stopped = Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
+          stopped = navigationWithoutDocument(step.action, outcome.value) || Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
           if (!outcome.ok) {
             failed = true;
             const detail = outcome.error;
@@ -184,6 +187,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       }
       let postObservation;
       let stateUnknown = results.some(item => !item.ok && item.error?.executionState === "completed");
+      const skippedPostObservation = request.postObserve && results.some(item => navigationWithoutDocument(item.action, item.result));
+      if (skippedPostObservation) failed = true;
       if (!stopped && request.postObserve && session.activeTabId) {
         const completedMutation = !failed && results.some(item => item.ok && !READ_ACTIONS.has(item.action));
         const observed = await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt);
@@ -204,7 +209,8 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         sessionId,
         profileId: session.profileId,
         tabId: session.activeTabId,
-        summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
+        summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` +
+          (skippedPostObservation ? SKIPPED_POST_OBSERVATION : "") + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
         results: selectResults(results, request.returnMode).map(leanStepResult),
         ...(warnings.length ? { warnings: [...new Map(warnings.map(warning => [warning.code, warning])).values()] } : {}),
         ...(authorization ? { authorization } : {}),

@@ -2,14 +2,20 @@ import { test, expect } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { parse } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 import { manageSetup, formatSetupResult } from "../../src/management/setup.ts";
 import type { Harness } from "../../src/management/harnesses.ts";
+import { harnessConfigPath } from "../../src/management/harness-paths.ts";
+import { identifyHarness } from "../../src/shared/connections.ts";
+import { harnessEnv } from "../../src/shared/harnesses.ts";
+import { refreshPublishedSetup } from "../../src/control/update.ts";
 import { directoryHash,inspectHarnessSkills } from "../../src/cli/skills.ts";
 import { planSkills } from "../../src/management/skills.ts";
 import { applyTransaction } from "../../src/management/transaction.ts";
-import { managedConfiguration } from "../../src/management/configuration.ts";
+import { managedConfiguration, SERVER_ID } from "../../src/management/configuration.ts";
 
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "browser-setup-flow-"));
@@ -53,6 +59,9 @@ test("targeted setup previews all changes, registers a host, preserves unrelated
     expect(preview.browserSetup).toStartWith("Will register");
     const first = await manageSetup(["--targets", "codex", "--json"], false, f.environment);
     expect(first.targets).toEqual(["codex"]);
+    expect(formatSetupResult(first)).toContain("https://chromewebstore.google.com/");
+    expect(formatSetupResult(first)).toContain("allow extensions from other stores if prompted");
+    expect(formatSetupResult(first)).toContain("Ask your agent to open https://example.com using the browser tools.");
     expect(first.backups).toHaveLength(1);
     expect(fs.existsSync(f.registration)).toBe(true);
     const installed = parseToml(fs.readFileSync(f.rows[0]!.configPath, "utf8"));
@@ -74,6 +83,25 @@ test("targeted setup previews all changes, registers a host, preserves unrelated
   } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
 });
 
+test("setup stages only applied attempts and preserves transaction failures", async () => {
+  const f = fixture();
+  const diagnostics = path.join(f.dir, "diagnostics");
+  const { environment } = f;
+  try {
+    await manageSetup(["--all", "--dry-run"], false, environment);
+    await manageSetup(["--json"], false, environment);
+    expect(fs.existsSync(diagnostics)).toBe(false);
+    const args = ["--targets", "codex"];
+    await expect(manageSetup(args, false, { ...environment, registerHosts() { throw Error("fixture failure"); } })).rejects.toThrow("rolled back");
+    await manageSetup(args, false, environment);
+    await manageSetup(args, true, environment);
+    expect(fs.readdirSync(diagnostics).sort()).toEqual(["funnel-setup_completed.pending", "funnel-setup_failed.pending"]);
+    for (const file of fs.readdirSync(diagnostics)) {
+      expect(JSON.parse(fs.readFileSync(path.join(diagnostics, file), "utf8"))).toMatchObject({ harness_target: "codex" });
+    }
+  } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
+});
+
 test("setup refreshes a previously managed MCP command even when the client is off PATH", async () => {
   const f = fixture();
   try {
@@ -88,6 +116,100 @@ test("setup refreshes a previously managed MCP command even when the client is o
     expect(fs.readFileSync(row.configPath, "utf8")).toContain(JSON.stringify(f.interpreter));
     expect(fs.readFileSync(row.configPath, "utf8")).not.toContain("node24-npm-cache");
   } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("published update refreshes managed targets while explicit setup --all discovers new targets", async () => {
+  const f = fixture();
+  try {
+    const claude = f.rows.find(row => row.id === "claude-code")!;
+    const newConfig = path.join(f.home, "cursor.json");
+    const cursor: Harness = { ...claude, id: "cursor", configPath: newConfig, managed: false };
+    const environment = { ...f.environment, rows: [claude, cursor] };
+    await manageSetup(["--targets", "claude-code", "--json"], false, environment);
+    const launcher = path.join(f.dir, "mcp.mjs");
+    claude.installed = false;
+    claude.managed = managedConfiguration(fs.readFileSync(claude.configPath, "utf8"), claude.id, launcher);
+
+    const cli = path.join(f.root, "dist/cli/index.js"), argsFile = path.join(f.home, "args.json");
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(cli, `require("node:fs").writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)));`);
+    await refreshPublishedSetup(f.dir, f.root);
+    const [command, ...args] = JSON.parse(fs.readFileSync(argsFile, "utf8")) as string[];
+    expect(command).toBe("setup");
+    expect(args).toContain("--managed-only");
+    const refreshed = await manageSetup(args, false, environment);
+    expect(refreshed.targets).toEqual(["claude-code"]);
+    expect(fs.existsSync(newConfig)).toBe(false);
+
+    const discovered = await manageSetup(["--all", "--json"], false, environment);
+    expect(discovered.targets).toEqual(["claude-code", "cursor"]);
+    expect(managedConfiguration(fs.readFileSync(newConfig, "utf8"), cursor.id, launcher)).toBe(true);
+  } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test("new MCP targets merge and remove only their browser server in the current config files", async () => {
+  const f = fixture();
+  const roaming = path.join(f.home, "roaming"), xdg = path.join(f.home, "xdg");
+  const code = process.platform === "win32" ? roaming : process.platform === "darwin" ? path.join(f.home, "Library/Application Support") : xdg;
+  const specs = [
+    ["cursor", path.join(f.home, ".cursor/mcp.json"), "mcpServers", "Cursor"],
+    ["windsurf", path.join(process.platform === "win32" ? roaming : xdg, "devin/mcp_config.json"), "mcpServers", "Devin Desktop"],
+    ["vscode", path.join(code, "Code/User/mcp.json"), "servers", "Visual Studio Code"],
+    ["gemini-cli", path.join(f.home, ".gemini/settings.json"), "mcpServers", "Gemini CLI"],
+    ["cline", path.join(f.home, ".cline/data/settings/cline_mcp_settings.json"), "mcpServers", "Cline"],
+    ["zed", process.platform === "win32" ? path.join(roaming, "Zed/settings.json") : path.join(process.platform === "darwin" ? path.join(f.home, ".config") : xdg, "zed/settings.json"), "context_servers", "Zed"],
+  ] as const;
+  const keys = ["APPDATA", "XDG_CONFIG_HOME", "FLATPAK_XDG_CONFIG_HOME", "GEMINI_CLI_HOME", "CLINE_DIR", "CLINE_DATA_DIR", "CLINE_MCP_SETTINGS_PATH", ...specs.map(([id]) => harnessEnv(id, "CONFIG"))];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const ids = specs.map(([id]) => id).join(",");
+  const args = ["--targets", ids, "--json"];
+  try {
+    for (const key of keys) delete process.env[key];
+    process.env.APPDATA = roaming;
+    process.env.XDG_CONFIG_HOME = xdg;
+    const rows: Harness[] = specs.map(([id, expectedPath, key, label]) => {
+      const configPath = harnessConfigPath(id, f.home);
+      expect(configPath).toBe(expectedPath);
+      expect(identifyHarness(label)).toBe(id);
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      const comment = id === "vscode" || id === "zed" ? "// keep preference\n" : "";
+      const owned = id === "zed" ? `, "${SERVER_ID}": ${JSON.stringify({ command: "old", args: [path.join(f.dir, "mcp.mjs")], enabled: false })}` : "";
+      fs.writeFileSync(configPath, `{\n${comment}"preferences": {"theme": "dark"}, "${key}": {"other": {"command": "keep"}${owned}}\n}\n`);
+      return { id, label, configPath, detected: true, installed: true, supported: true, managed: false, executable: null, version: null,
+        restart: id === "vscode" ? "desktop" : "terminal" };
+    });
+    const environment = { ...f.environment, rows };
+    const first = await manageSetup([...args, "--restart"], false, environment);
+    expect(first.targets).toEqual(ids.split(","));
+    expect(formatSetupResult(first)).toContain("Restart Visual Studio Code manually");
+    for (const [id, file, key] of specs) {
+      const installed = fs.readFileSync(file, "utf8");
+      expect(parse(installed)).toEqual({ preferences: { theme: "dark" }, [key]: {
+        other: { command: "keep" }, [SERVER_ID]: {
+          ...(id === "vscode" ? { type: "stdio" } : {}), ...(id === "zed" ? { enabled: false } : {}),
+          command: f.interpreter, args: [path.join(f.dir, "mcp.mjs")],
+        },
+      } });
+      expect(managedConfiguration(installed, id, path.join(f.dir, "mcp.mjs"))).toBe(true);
+      if (id === "vscode" || id === "zed") expect(installed).toContain("// keep preference");
+    }
+    expect((await manageSetup(args, false, environment)).changedFiles).toEqual([]);
+    await manageSetup(args, true, environment);
+    for (const [id, file, key] of specs) {
+      const removed = fs.readFileSync(file, "utf8");
+      expect(parse(removed)).toEqual({ preferences: { theme: "dark" }, [key]: { other: { command: "keep" } } });
+      expect(managedConfiguration(removed, id, path.join(f.dir, "mcp.mjs"))).toBe(false);
+    }
+    process.env.GEMINI_CLI_HOME = path.join(f.home, "gemini");
+    expect(harnessConfigPath("gemini-cli", f.home)).toBe(path.join(f.home, "gemini/.gemini/settings.json"));
+    process.env.CLINE_DATA_DIR = path.join(f.home, "data");
+    expect(harnessConfigPath("cline", f.home)).toBe(path.join(f.home, "data/settings/cline_mcp_settings.json"));
+    process.env.CLINE_MCP_SETTINGS_PATH = path.join(f.home, "custom.json");
+    expect(harnessConfigPath("cline", f.home)).toBe(path.join(f.home, "custom.json"));
+  } finally {
+    for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    fs.rmSync(f.home, { recursive: true, force: true });
+  }
 });
 
 test("setup --all connects only detected supported apps and uninstall leaves browser registration in place", async () => {
@@ -184,6 +306,51 @@ test("setup help is noninteractive and never creates runtime or client files", (
     expect(fs.existsSync(f.dir)).toBe(false);
   } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
 }, 20000);
+
+test.each([
+  ["one installed app", ["codex"], ["codex"], null, false, ["codex"], false],
+  ["a leftover config only", ["codex"], [], null, false, [], false],
+  ["a manually selected config-only app", ["codex"], [], null, false, ["codex"], true],
+  ["an override for an uninstalled app", ["codex"], [], "codex", false, ["codex"], false],
+  ["an installed app and an override for a different app", ["codex"], ["codex"], "opencode", false, [], false],
+  ["two installed apps", ["codex", "opencode"], ["codex", "opencode"], null, false, [], false],
+  ["CI with a TTY", ["codex"], ["codex"], null, true, null, false],
+] as const)("interactive setup with %s", (_label, detected, installed, override, ci, expected, toggle) => {
+  const f = fixture();
+  try {
+    const rows = f.rows.map(row => ({ ...row, installed: installed.some(id => row.id === id), detected: detected.some(id => row.id === id) }));
+    const args = ["--dry-run", ...(override ? ["--config", `${override}=${path.join(f.home, "new-config")}`] : [])];
+    const setup = pathToFileURL(path.resolve("src/management/setup.ts"));
+    const child = spawnSync(process.execPath, ["-e", `
+      import { manageSetup } from ${JSON.stringify(setup.href)};
+      const input = process.stdin;
+      input.isTTY = process.stdout.isTTY = true;
+      input.resume = input.pause = () => input;
+      input.setRawMode = enabled => {
+        if (enabled) setImmediate(() => {
+          if (${toggle}) input.emit("keypress", "", { name: "space" });
+          input.emit("keypress", "", { name: "return" });
+        });
+      };
+      const result = await manageSetup(${JSON.stringify(args)}, false, {
+        ...${JSON.stringify({ rows, home: f.home, root: f.root, dir: f.dir })},
+        nodeRuntime: () => process.execPath,
+        planHosts: () => ({ changes: [], registry: [], hostPath: "", warnings: [] }),
+      });
+      console.log(JSON.stringify(result.targets ?? []));
+    `], { encoding: "utf8", windowsHide: true, timeout: 10000, env: { ...process.env, CI: ci ? "true" : undefined } });
+    expect(child.error).toBeUndefined();
+    if (ci) {
+      expect(child.status).toBe(1);
+      expect(child.stderr).toContain("setup --all");
+      expect(child.stdout).not.toContain("Space toggles an app");
+    } else {
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout.trim().split("\n").at(-1)!)).toEqual(expected);
+    }
+    expect(fs.existsSync(f.dir)).toBe(false);
+  } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
+}, 15000);
 
 test("skill upgrades retain transaction backups without reporting them as stale instructions", () => {
   const f = fixture();

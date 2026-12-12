@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.quindart-com/opencode-chromium",
+  "description": "Browser automation and inspection for Chromium and Firefox via MCP.",
+  "repository": {
+    "url": "https://github.com/Quindart-com/opencode-chromium",
+    "source": "github"
+  },
+  "version": "3.0.4",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "opencode-chromium",
+      "version": "3.0.4",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "mcp" }]
+    }
+  ]
+}

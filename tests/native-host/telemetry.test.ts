@@ -7,6 +7,7 @@ import path from "node:path";
 import { createTelemetry } from "../../native-host/src/telemetry/index.ts";
 import { setTelemetryPreference,telemetryPreference } from "../../src/telemetry/settings.ts";
 import { createTelemetryCollector } from "../../src/telemetry/collector.ts";
+import { stageSetup } from "../../src/telemetry/funnel.ts";
 import { measureTelemetryStage,measureTool,noteCatalogUsage,noteMemoryReuse,notePostObservation,noteTelemetryDispatch,noteTelemetryRetry } from "../../src/core/telemetry.ts";
 import { createLocalDiagnostics,summarizeLocalDiagnostics } from "../../src/telemetry/local.ts";
 import { telemetryBatchSchema,telemetrySampleSchema,type TelemetrySample } from "../../src/shared/telemetry-schema.ts";
@@ -62,13 +63,18 @@ test("only strict summaries are aggregated; hostile fields and browser names nev
 });
 
 test("opt-out in a different host discards old counters even after re-enabling", async () => {
-  const root = directory(); let uploads = 0;
+  const root = directory(), pending = path.join(root, "funnel-setup_completed.pending");
+  let uploads = 0;
+  await stageSetup(root, "2.0.5", ["codex"], true);
   const value = client({ directory: root, fetcher: (async () => { uploads++; return new Response(null, { status: 204 }); }) as typeof fetch });
   value.record(sample);
   setTelemetryPreference(false, root); setTelemetryPreference(true, root);
   await value.flush(); expect(uploads).toBe(0);
+  expect(fs.existsSync(pending)).toBe(false);
   value.record(sample); await value.flush(); expect(uploads).toBe(1);
   value.configure(false); value.record(sample); await value.flush(); expect(uploads).toBe(1);
+  await stageSetup(root, "2.0.5", ["codex"], true);
+  expect(fs.existsSync(pending)).toBe(false);
 });
 
 test("disabled, unconfigured and browser-denied diagnostics send nothing", async () => {
@@ -298,6 +304,125 @@ test("dead host markers report an unclean exit once; normal shutdown clears its 
   expect(payloads[0]).not.toMatch(/2147483647|generation|dead-beef/);
   expect(fs.readdirSync(markerDir)).toHaveLength(1);
   await value.close(); expect(fs.readdirSync(markerDir)).toHaveLength(0);
+});
+
+test("setup, profile connection, a successful browser call and returns are bounded install milestones", async () => {
+  const root = directory();
+  const events: ReturnType<typeof telemetryBatchSchema.parse>["events"] = [];
+  const options = { directory: root, fetcher: (async (_url, init) => {
+    events.push(...telemetryBatchSchema.parse(JSON.parse(String(init?.body))).events);
+    return new Response(null, { status: 204 });
+  }) as typeof fetch };
+  await stageSetup(root, "2.0.5", ["codex", "opencode"], false);
+  await stageSetup(root, "2.0.5", ["codex", "opencode"], true);
+  await stageSetup(root, "2.0.6", ["codex"], true);
+
+  const first = client(options), concurrent = client(options);
+  await Promise.all([first.start("2.0.5"), concurrent.start("2.0.5")]);
+  first.handle("telemetry.record", { ...sample, outcome: "failure", error_code: "TIMEOUT" });
+  first.handle("telemetry.record", { ...sample, profileId: "fixture-profile" });
+  await first.flush();
+  expect(events.filter(({ dimensions }) => dimensions.operation === "first_tool_call")).toHaveLength(0);
+  expect(events.filter(({ dimensions }) => dimensions.operation === "setup_completed").map(({ dimensions }) =>
+    [dimensions.release, dimensions.outcome, dimensions.harness_target, dimensions.browser_family]))
+    .toEqual([["2.0.5", "success", "multiple", "chromium"], ["2.0.5", "failure", "multiple", "chromium"]]);
+  for (const host of [first, concurrent]) host.handle("telemetry.record", { ...sample, deadlineAt: 100 });
+  await Promise.all([first.close(), concurrent.close()]);
+  expect(events.filter(({ dimensions }) => dimensions.operation === "extension_connected")).toHaveLength(1);
+  expect(events.filter(({ dimensions }) => dimensions.operation === "first_tool_call")).toMatchObject([
+    { count: 1, dimensions: { adapter: "mcp", outcome: "success" } },
+  ]);
+
+  for (const days of [6, 30, 31]) {
+    const time = new Date(Date.now() - days * 86400000);
+    fs.utimesSync(path.join(root, "first-run"), time, time);
+    const returning = client(options);
+    await returning.start("2.0.5");
+    await returning.close();
+    expect(events.filter(({ dimensions }) => dimensions.operation === "install_returned").map(({ dimensions }) => dimensions.install_age_bucket))
+      .toEqual(days === 6 ? [] : ["d7_plus", "d30_plus"]);
+  }
+  const serialized = JSON.stringify(events);
+  expect(serialized).not.toMatch(/first-run|deadlineAt|fixture-profile|generation|timestamp/);
+  expect(telemetrySampleSchema.safeParse({ ...sample, harness_target: "arbitrary" }).success).toBe(false);
+  expect(telemetrySampleSchema.safeParse({ ...sample, install_age_bucket: 30 }).success).toBe(false);
+});
+
+test("the counter cap and rejection by an older collector cannot mix or discard other batches", async () => {
+  const root = directory();
+  const batches: string[][] = [];
+  let supported = false;
+  const host = client({ directory: root, fetcher: (async (_url, init) => {
+    const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
+    const operations = events.map(event => event.dimensions.operation);
+    batches.push(operations);
+    return new Response(null, { status: !supported && operations.includes("first_tool_call") ? 400 : 204 });
+  }) as typeof fetch });
+  for (let i = 0; i < 251; i++) host.record({ ...sample, release: `2.0.${i}` });
+  host.handle("telemetry.record", { ...sample });
+  await host.flush();
+  expect(batches.flat().filter(operation => operation === "run")).toHaveLength(250);
+  expect(batches.filter(operations => operations.includes("first_tool_call"))).toEqual([["first_tool_call"]]);
+  expect(fs.existsSync(path.join(root, "funnel-first_tool_call"))).toBe(false);
+  supported = true;
+  host.record(sample);
+  await host.flush();
+  expect(batches.slice(-2)).toEqual([["run"], ["first_tool_call"]]);
+  expect(fs.existsSync(path.join(root, "funnel-first_tool_call"))).toBe(true);
+});
+
+test("one host at a time can deliver a pending setup and a failed request releases the claim", async () => {
+  const root = directory(), sent = path.join(root, "funnel-setup_completed");
+  const started = Promise.withResolvers<void>(), failure = Promise.withResolvers<void>();
+  await stageSetup(root, "2.0.5", ["codex"], true);
+  const first = client({ directory: root, fetcher: (async () => {
+    started.resolve();
+    await failure.promise;
+    return new Response(null, { status: 503 });
+  }) as typeof fetch });
+  let accepted = 0;
+  const second = client({ directory: root, fetcher: (async () => {
+    accepted++;
+    return new Response(null, { status: 204 });
+  }) as typeof fetch });
+  const sending = first.flush();
+  await started.promise;
+  try {
+    await second.flush();
+    expect(accepted).toBe(0);
+    expect(fs.existsSync(sent)).toBe(false);
+  } finally { failure.resolve(); await sending; }
+  expect(fs.existsSync(sent + ".pending")).toBe(true);
+  await second.flush();
+  await first.flush();
+  expect(accepted).toBe(1);
+  expect(fs.existsSync(sent)).toBe(true);
+  expect(fs.existsSync(sent + ".pending")).toBe(false);
+});
+
+test("Firefox must allow delivery before a funnel milestone is claimed", async () => {
+  const root = directory();
+  let granted = false;
+  const operations: string[] = [];
+  await stageSetup(root, "2.0.5", ["codex"], true);
+  const host = client({ directory: root, environment: () => ({ browserName: "Firefox" }),
+    allowed: () => telemetryPermission(true, async () => ({ data_collection: granted ? ["technicalAndInteraction"] : [] })),
+    fetcher: (async (_url, init) => {
+      operations.push(...telemetryBatchSchema.parse(JSON.parse(String(init?.body))).events.map(event => event.dimensions.operation));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch });
+  await host.start("2.0.5");
+  host.handle("telemetry.record", sample);
+  await host.flush();
+  expect(operations).toEqual([]);
+  expect(fs.readdirSync(root)).toEqual(["funnel-setup_completed.pending"]);
+  granted = true;
+  await host.start("2.0.5");
+  host.handle("telemetry.record", sample);
+  await host.flush();
+  expect(operations).toContain("first_tool_call");
+  expect(operations).toContain("extension_connected");
+  expect(operations).toContain("setup_completed");
 });
 
 test("Zaraz receives bounded counters with transient IDs and no browsing context or returned script execution", async () => {

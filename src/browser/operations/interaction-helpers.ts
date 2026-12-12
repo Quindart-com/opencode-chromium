@@ -76,6 +76,7 @@ export function interactionHelpersSource() {
       const value = editableValue(element, kind);
       const selection = window.getSelection();
       return {
+        nodeId: agentNodeId(element),
         kind,
         tagName: element.localName,
         type: element.getAttribute('type'),
@@ -118,6 +119,16 @@ export function interactionHelpersSource() {
       if (style.pointerEvents === 'none') throw new Error('Element is not clickable: pointer-events is none: ' + describeElement(element));
     };
 
+    const pointerHit = (x, y) => {
+      let hit = document.elementFromPoint(x, y);
+      while (hit?.shadowRoot?.elementFromPoint) {
+        const inner = hit.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === hit) break;
+        hit = inner;
+      }
+      return hit;
+    };
+
     const clickTarget = (element) => {
       assertPointerInteractable(element);
       element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -128,12 +139,7 @@ export function interactionHelpersSource() {
       for (const [fx, fy] of fractions) {
         const x = Math.floor(rect.left + Math.max(1, rect.width - 1) * fx);
         const y = Math.floor(rect.top + Math.max(1, rect.height - 1) * fy);
-        let hit = document.elementFromPoint(x, y);
-        while (hit?.shadowRoot?.elementFromPoint) {
-          const inner = hit.shadowRoot.elementFromPoint(x, y);
-          if (!inner || inner === hit) break;
-          hit = inner;
-        }
+        const hit = pointerHit(x, y);
         if (hit && composedContains(element, hit)) {
           return { x, y, tagName: element.localName, text: (element.innerText || element.value || element.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160) };
         }
@@ -210,9 +216,14 @@ export function interactionHelpersSource() {
       return { x, y, tagName: element.localName, text: (element.innerText || element.value || element.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160) };
     };
 
-    const focusedEditableElement = (includeSelect = false) => {
+    const deepActiveElement = () => {
       let active = document.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      return active;
+    };
+
+    const focusedEditableElement = (includeSelect = false) => {
+      const active = deepActiveElement();
       if (editableKind(active, includeSelect)) return active;
       const selection = window.getSelection();
       let node = selection?.anchorNode;
@@ -259,12 +270,13 @@ export function interactionHelpersSource() {
       element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       visibleRect(element);
       element.focus({ preventScroll: true });
-      if (document.activeElement !== element && !composedContains(element, document.activeElement)) {
+      const active = deepActiveElement();
+      if (!composedContains(element, active)) {
         throw new Error('Element could not be focused: ' + describeElement(element));
       }
       if (options.selectAll && kind !== 'select') selectEditableText(element, kind);
       if (options.cursorAtEnd && kind !== 'select') placeCursorAtEnd(element, kind);
-      return editableSnapshot(element, kind);
+      return editableSnapshot(active, editableKind(active, Boolean(options.includeSelect)) || kind);
     };
 
     const prepareFocus = element => {
@@ -273,9 +285,7 @@ export function interactionHelpersSource() {
       element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       try { visibleRect(element); } catch(error) { agentFail('TARGET_HIDDEN', error.message); }
       element.focus({ preventScroll: true });
-      let active = document.activeElement;
-      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-      if (active !== element) agentFail('TARGET_NOT_FOCUSABLE', 'Element could not receive keyboard focus: ' + describeElement(element));
+      if (deepActiveElement() !== element) agentFail('TARGET_NOT_FOCUSABLE', 'Element could not receive keyboard focus: ' + describeElement(element));
       return { focused: true, nodeId: agentNodeId(element), frameId: agentFrameId, tagName: element.localName, kind: editableKind(element, true), observation: agentObservation('focus') };
     };
 
@@ -291,6 +301,38 @@ export function interactionHelpersSource() {
       return editableSnapshot(element, kind);
     };
   `;
+}
+
+export function verifyClickPointExpression(point: { x: number; y: number; nodeId: string }, watch?: { token: string; button: number }) {
+  return interactionExpression(`
+    const { x, y, nodeId } = ${JSON.stringify(point)};
+    const element = nodeByIdStrict(nodeId);
+    assertPointerInteractable(element);
+    if (!composedContains(element, pointerHit(x, y)))
+      agentFail('TARGET_OBSTRUCTED', 'The target moved or became covered before the pointer press.');
+    ${watch ? `
+      const { token, button } = ${JSON.stringify(watch)};
+      globalThis.__opencodePress?.controller.abort();
+      const controller = new AbortController();
+      const press = globalThis.__opencodePress = { token, controller, observed: false, matched: false };
+      window.addEventListener('pointerdown', event => {
+        if (!event.isTrusted || event.pointerType !== 'mouse' || event.button !== button ||
+            Math.abs(event.clientX - x) >= 1 || Math.abs(event.clientY - y) >= 1) return;
+        press.matched = !press.observed && event.composedPath().includes(element);
+        press.observed = true;
+      }, { capture: true, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
+    ` : ""}
+  `);
+}
+
+export function readClickPressExpression(token: string) {
+  return `(() => {
+    const press = globalThis.__opencodePress;
+    if (press?.token !== ${JSON.stringify(token)}) return false;
+    press.controller.abort();
+    delete globalThis.__opencodePress;
+    return press.matched;
+  })()`;
 }
 
 export function interactionExpression(body: string) {

@@ -20,6 +20,15 @@ export function shortFingerprint(value: string) {
   return createHash("sha256").update(String(value)).digest("hex");
 }
 
+export function scopedChainFingerprint(fingerprint: string, profileId: string | null) {
+  const scope = profileId === null ? "unattributed" : shortFingerprint(profileId);
+  return `captured:${scope}:${fingerprint}`;
+}
+
+export function chainFingerprintScope(profileId?: string | null) {
+  return profileId === undefined ? "captured:*" : scopedChainFingerprint("*", profileId);
+}
+
 function requiresRuntimeValueFor(action: string) {
   return REQUIRES_RUNTIME_VALUE_ACTIONS.has(action);
 }

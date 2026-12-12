@@ -22,7 +22,7 @@ export const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(res
 const HOST_IDLE_PUBLISH_MS = 25;
 export const AUTOMATIC_UPDATE_QUIET_MS = 10000;
 export function processAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException | null)?.code !== "ESRCH"; }
 }
 export function participantActive(row: ParticipantState) { return !row.abandonedAt && processAlive(row.pid); }
 export function atomicJson(file: string, value: unknown) {

@@ -3,8 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BROWSERS, matchesExtensionIdentity } from "../src/cli/browsers.ts";
-import { readJsonIfPresent } from "../src/shared/node-files.ts";
+import { BROWSERS, chromiumExtensionPreferences, matchesExtensionIdentity } from "../src/cli/browsers.ts";
 
 const browser = process.argv[2] ?? "brave";
 const platform = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
@@ -24,30 +23,22 @@ if (!fs.existsSync(root)) {
 }
 
 const results = [];
-for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
-  const profile = entry.name;
-  for (const preferencesFile of ["Secure Preferences", "Preferences"]) {
-    const preferences = readJsonIfPresent(path.join(root, profile, preferencesFile));
-    const settings = preferences?.extensions?.settings;
-    if (!settings || typeof settings !== "object") continue;
+for (const { profile, preferencesFile, settings } of chromiumExtensionPreferences(root)) {
+  for (const [id, extension] of Object.entries(settings)) {
+    const name = extension?.manifest?.name ?? "";
+    const extensionPath = extension?.path ?? "";
+    if (!matchesExtensionIdentity(name, extensionPath)) continue;
 
-    for (const [id, extension] of Object.entries(settings)) {
-      const name = extension?.manifest?.name ?? "";
-      const extensionPath = extension?.path ?? "";
-      if (!matchesExtensionIdentity(name, extensionPath)) continue;
-
-      results.push({
-        browser,
-        profile,
-        preferencesFile,
-        id,
-        name,
-        path: extensionPath,
-        enabled: extension.state !== 0,
-        location: extension.location ?? null,
-      });
-    }
+    results.push({
+      browser,
+      profile,
+      preferencesFile,
+      id,
+      name,
+      path: extensionPath,
+      enabled: extension.state !== 0,
+      location: extension.location ?? null,
+    });
   }
 }
 

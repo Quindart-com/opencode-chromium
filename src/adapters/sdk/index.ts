@@ -1,4 +1,4 @@
-import { createCoreRegistry,createMemoryRegistry } from "../../core/registry.ts";
+import { createToolRegistry } from "../../core/registry.ts";
 import type { RuntimeOptions } from "../../core/runtime-types.ts";
 import { createAgentBrowserRuntime,type AgentBrowserRuntime } from "../../core/runtime.ts";
 import { dispatchBrowserTool,toolDefinitionsForDialect } from "../../core/schema-adapters.ts";
@@ -6,7 +6,7 @@ import type { BrowserContext } from "../../core/tool-definition.ts";
 
 export function createBrowserAgent(options: RuntimeOptions & { runtime?: AgentBrowserRuntime; memory?: boolean } = {}) {
   const runtime = options.runtime ?? createAgentBrowserRuntime(options);
-  const registry = { ...createCoreRegistry(runtime), ...(options.memory ? createMemoryRegistry(runtime) : {}) };
+  const registry = createToolRegistry(runtime, () => Boolean(options.memory));
   return {
     runtime,
     registry,

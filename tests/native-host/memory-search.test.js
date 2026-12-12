@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
-import { EmbedQueue, MemoryStore } from "../../native-host/src/memory/index.ts";
+import { EmbedQueue, MemoryStore, SCHEMA_VERSION } from "../../native-host/src/memory/index.ts";
+import { chainV2Fingerprint,recipeRecord,shortFingerprint } from "../../native-host/src/memory/recipe.ts";
+import { sessionMemoryCommand } from "../../native-host/src/memory/session-commands.ts";
+import { candidateRecipes } from "../../native-host/src/memory/store-query.ts";
 
 // Token-overlap embedding: shared tokens give high cosine similarity and
 // unrelated texts stay near-orthogonal, so threshold gating is meaningful.
@@ -39,8 +42,7 @@ function lexicalVectors(dims = 64) {
   } };
 }
 
-function openMemory() {
-  const root = createMemoryRoot();
+function openMemory(root = createMemoryRoot()) {
   const { embed, query } = lexicalVectors();
   const queue = new EmbedQueue({ embed, onResults: null });
   queue.setQueryEmbedder(query);
@@ -50,14 +52,119 @@ function openMemory() {
   return { root, store, queue };
 }
 
+function withMemorySearch(run) {
+  return async () => {
+    const fixture = openMemory();
+    try {
+      await run(fixture);
+    } finally {
+      fixture.store.close();
+      removeMemoryRoot(fixture.root);
+    }
+  };
+}
+
 function seedV2Actions(store) {
   store.recordStep({ position: 0, action: "click", hostname: "checkout.stripe.com", target: { label: "Pay now", role: "button" }, success: true });
   store.recordStep({ position: 1, action: "fill", hostname: "checkout.stripe.com", target: { label: "Card number", role: "textbox" }, success: true });
   store.recordStep({ position: 2, action: "click", hostname: "old-broken-site.example", target: { label: "Dead end" }, success: false, errorCode: "timeout" });
 }
 
-test("v2 search returns ranked high-level results with confidence semantics", async () => {
-  const { store, root } = openMemory();
+test("session search filters recipes and uses each profile's action history", withMemorySearch(async ({ store, queue }) => {
+  const step = { action: "click", hostname: "fixture.test", target: { query: "Open menu" } };
+  store.recordStep({ ...step, chainId: "work-run", position: 0, profileId: "work" });
+  const work = store.finalizeChain({ chainId: "work-run", profileId: "work" });
+  store.recordStep({ ...step, profileId: "personal", success: false });
+  store.record({ capability: "browser.input.gesture", hostname: step.hostname, label: "Open menu" });
+  await queue.flush();
+  const search = (profile, kind) => sessionMemoryCommand(store, profile, "memory.search", {
+    query: "fixture.test click Open menu", hostname: step.hostname, kind, includeLegacy: true,
+  });
+  assert.equal((await search("work", "chain")).results[0]?.id, work.chainId);
+  assert.deepEqual((await search("personal", "chain")).results, []);
+  assert.deepEqual((await search(null, "all")).results, []);
+  const [workAction] = (await search("work", "action")).results;
+  const [personalAction] = (await search("personal", "action")).results;
+  assert.deepEqual([workAction.confirmed_count, workAction.failed_count, workAction.negative], [1, 0, false]);
+  assert.deepEqual([personalAction.confirmed_count, personalAction.failed_count, personalAction.negative], [0, 1, true]);
+}));
+
+test("scoped metadata query returns v2 actions and honors session and id filters", withMemorySearch(async ({ store }) => {
+  const hostname = "fixture.test";
+  const step = (profileId, chainId, query, success = true) => store.recordStep({ profileId, chainId, success, hostname, action: "click", target: { query } });
+  const shared = step("work", "fixture:1", "Open menu").actionId;
+  step("work", "fixture:replay:2", "Open menu");
+  step("work", "fixture:other:3", "Open another menu");
+  step("personal", "fixture:1", "Open menu", false);
+  step("personal", "fixture:4", "Personal menu");
+  store.record({ capability: "browser.click", hostname, label: "Legacy menu" });
+  const query = (profile, params) => sessionMemoryCommand(store, profile, "memory.query", params);
+  const work = await query("work", { sessionId: "fixture", hostname, capability: "click", sinceId: shared, untilId: shared });
+  assert.equal(work.events.length, 1);
+  assert.deepEqual([work.events[0].label, work.events[0].confirmed_count, work.events[0].failed_count], ["Open menu", 2, 0]);
+  assert.deepEqual((await query("work", { sessionId: "fixture" })).events.map(row => row.label), ["Open menu"]);
+  assert.deepEqual((await query("personal", { limit: 1 })).events.map(row => row.label), ["Personal menu"]);
+  assert.equal((await query("personal", { untilId: shared })).events[0].failed_count, 1);
+  assert.deepEqual((await query(null, {})).events, []);
+}));
+
+test("pruning detaches failures before SQLite reuses an action id", withMemorySearch(async ({ store, queue }) => {
+  const profileId = "work", hostname = "fixture.test", old = "2020-01-01T00:00:00.000Z";
+  const record = (query, success) => store.recordStep({ hostname, profileId, action: "click", target: { query }, success }).actionId;
+  const expired = record("Expired button", false);
+  store.db.prepare("UPDATE memory_actions_v2 SET last_seen = ? WHERE id = ?").run(old, expired);
+  store.prune();
+  assert.equal(store.db.prepare("SELECT id FROM memory_actions_v2 WHERE id = ?").get(expired), null);
+  assert.equal(record("Open menu", true), expired);
+  const history = store.db.prepare("SELECT action_id FROM memory_usage_events WHERE event_type = 'action_recorded' AND success = 0").get();
+  assert.equal(history.action_id, null);
+  // Also ignore events already left behind by an older prune.
+  store.usageEvent({ eventType: "action_recorded", actionId: expired, profileId, success: false });
+  store.db.prepare("UPDATE memory_usage_events SET occurred_at = ? WHERE action_id = ? AND success = 0").run(old, expired);
+  await queue.flush();
+  const result = await store.search({ profileId, query: "fixture.test click Open menu", kind: "action" });
+  assert.deepEqual(result.results.map(row => [row.confirmed_count, row.failed_count, row.negative]), [[1, 0, false]]);
+  assert.equal(store.query({ profileId }).events[0].failed_count, 0);
+  assert.equal(store.status({ profileIds: [profileId] }).counts.negative_actions_v2, 0);
+}));
+
+test("v3 mixed-profile chains and v4 promoted copies are quarantined on upgrade", async () => {
+  for (const version of [3, 4]) {
+    const { store, root, queue } = openMemory();
+    let upgraded;
+    try {
+      const hostname = "fixture.test", profileId = "work", now = new Date().toISOString();
+      const steps = ["Work item", "Personal item", "Unknown item"].map(query => ({ action: "click", target: { query } }));
+      const recipe = steps.map((step, position) => recipeRecord({ ...step, hostname, position }));
+      // v3 wrote all three steps under one draft id but only attributed its finalized head.
+      steps.forEach((step, position) => store.recordStep({
+        ...step, hostname, chainId: "mixed:0", profileId: [profileId, "personal", null][position],
+      }));
+      const canonical = chainV2Fingerprint(recipe);
+      const fingerprint = version === 3 ? canonical : `profile:${shortFingerprint(profileId)}:${canonical}`;
+      const summary = "fixture.test click Work item click Personal item click Unknown item";
+      const { lastInsertRowid } = store.db.prepare(`INSERT INTO memory_chains_v2
+        (fingerprint, safe_summary, recipe_json, confirmed_count, first_seen, last_seen) VALUES (?, ?, ?, 1, ?, ?)`)
+        .run(fingerprint, summary, JSON.stringify(recipe), now, now);
+      store.profiles.attribute("chain", lastInsertRowid, profileId);
+      store.usageEvent({ eventType: "chain_recorded", chainId: Number(lastInsertRowid), profileId, success: true });
+      queue.push({ fingerprint: `v2:chain:${fingerprint}`, kind: "v2_chain", text: summary });
+      await queue.flush();
+      assert.ok(store.db.prepare("SELECT embedding FROM memory_chains_v2 WHERE fingerprint = ?").get(fingerprint).embedding);
+      store.writeMeta("schema_version", version);
+      store.close();
+      upgraded = openMemory(root).store;
+      assert.equal(upgraded.findRecipe({ profileId, hostname, steps }).match, null);
+      assert.deepEqual(candidateRecipes(upgraded, { profileId, hostname, stepCount: steps.length }), []);
+      for (const scope of [{ profileId }, {}]) {
+        assert.deepEqual((await upgraded.search({ ...scope, query: summary, kind: "chain", hostname })).results, []);
+      }
+      assert.equal(upgraded.db.prepare("SELECT COUNT(*) AS n FROM memory_chains_v2 WHERE fingerprint = ?").get(fingerprint).n, 1);
+    } finally { upgraded?.close(); store.close(); removeMemoryRoot(root); }
+  }
+});
+
+test("v2 search returns ranked high-level results with confidence semantics", withMemorySearch(async ({ store }) => {
   seedV2Actions(store);
   await store.embedQueue.flush();
   const result = await store.search({ query: "click pay now on the checkout", limit: 10 });
@@ -70,12 +177,9 @@ test("v2 search returns ranked high-level results with confidence semantics", as
   if (pay) assert.equal(pay.negative, true);
   const second = await store.search({ query: "click pay now on the checkout", limit: 10 });
   assert.deepEqual(result.results.map((item) => item.id), second.results.map((item) => item.id));
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("unrelated queries return no candidate instead of the least bad match", async () => {
-  const { store, root } = openMemory();
+test("unrelated queries return no candidate instead of the least bad match", withMemorySearch(async ({ store }) => {
   seedV2Actions(store);
   await store.embedQueue.flush();
   const result = await store.search({ query: "entirely unrelated quantum physics query about nothing here", limit: 5 });
@@ -83,12 +187,9 @@ test("unrelated queries return no candidate instead of the least bad match", asy
   for (const item of result.results) {
     assert.ok(item.similarity >= result.threshold, `result below threshold leaked: ${item.similarity} < ${result.threshold}`);
   }
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("v2 chains record one step per high-level action and stay replayable", async () => {
-  const { store, root } = openMemory();
+test("v2 chains record one step per high-level action and stay replayable", withMemorySearch(async ({ store }) => {
   store.recordStep({ chainId: "chain-a", position: 0, action: "click", hostname: "checkout.stripe.com", target: { label: "Start checkout", role: "button" }, success: true });
   store.recordStep({ chainId: "chain-a", position: 1, action: "fill", hostname: "checkout.stripe.com", target: { label: "Card number", role: "textbox" }, success: true });
   const finalized = store.finalizeChain({ chainId: "chain-a", success: true });
@@ -104,12 +205,9 @@ test("v2 chains record one step per high-level action and stay replayable", asyn
   assert.equal(chain.steps[0].action, "click");
   assert.equal(chain.steps[1].requiresRuntimeValue, true, "fill steps require a runtime value");
   assert.equal(chain.steps[1].target_label, "Card number");
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("legacy v1 data is not served as replayable memory by default", async () => {
-  const { store, root } = openMemory();
+test("legacy v1 data is not served as replayable memory by default", withMemorySearch(async ({ store }) => {
   store.record({ success: true, capability: "browser.tab.create", hostname: "checkout.stripe.com", label: "Start" });
   store.ensureChain({ chainId: "chain-legacy", intent: "legacy checkout" });
   store.record({ success: true, capability: "browser.input.gesture", hostname: "checkout.stripe.com", label: "Pay", chainId: "chain-legacy", stepIndex: 0 });
@@ -120,18 +218,13 @@ test("legacy v1 data is not served as replayable memory by default", async () =>
 
   const legacy = await store.search({ query: "checkout stripe pay gesture tab", kind: "chain", limit: 5, includeLegacy: true });
   assert.ok(legacy.results.some((item) => item.kind === "chain"), "opt-in legacy view still works");
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("memory database reports the current additive schema version", async () => {
-  const { store, root } = openMemory();
+test("memory database reports the current additive schema version", withMemorySearch(async ({ store }) => {
   const status = store.status();
-  assert.equal(status.schema_version, 3);
+  assert.equal(status.schema_version, SCHEMA_VERSION);
   assert.equal(status.legacy_v1_tagged, false);
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
 test("search without embed queue degrades with the documented code", async () => {
   const root = createMemoryRoot();
@@ -146,8 +239,7 @@ test("search without embed queue degrades with the documented code", async () =>
   removeMemoryRoot(root);
 });
 
-test("usage events replace the inflated hits counter", async () => {
-  const { store, root } = openMemory();
+test("usage events replace the inflated hits counter", withMemorySearch(async ({ store }) => {
   seedV2Actions(store);
   await store.embedQueue.flush();
   await store.search({ query: "click pay now on the checkout" });
@@ -157,12 +249,9 @@ test("usage events replace the inflated hits counter", async () => {
   assert.equal(usage.replay_attempts, 0);
   const status = store.status();
   assert.equal(typeof status.usage.replay_success_rate === "number" || status.usage.replay_success_rate === null, true);
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("typed values, full URLs, and paths never enter v2 recipes", async () => {
-  const { store, root } = openMemory();
+test("typed values, full URLs, and paths never enter v2 recipes", withMemorySearch(async ({ store }) => {
   const recorded = store.recordStep({
     chainId: "274b81aa-1234-5678-9abc-def012345678",
     position: 0,
@@ -184,12 +273,9 @@ test("typed values, full URLs, and paths never enter v2 recipes", async () => {
   assert.notEqual(recipe.target_label, "user@example.test");
   assert.equal(recipe.selector, null, "selector containing PII must be rejected");
   assert.equal(recipe.requiresRuntimeUrl, false);
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("navigate recipes bind only the live URL and stale embedding profiles are rebuilt", async () => {
-  const { store, root } = openMemory();
+test("navigate recipes bind only the live URL and stale embedding profiles are rebuilt", withMemorySearch(async ({ store }) => {
   const recorded = store.recordStep({ chainId: "navigate-chain", position: 0, action: "navigate", hostname: "example.com", success: true });
   store.finalizeChain({ chainId: "navigate-chain", success: true });
   await store.embedQueue.flush();
@@ -204,9 +290,7 @@ test("navigate recipes bind only the live URL and stale embedding profiles are r
   const result = await store.reindex({ embed: nextProfileEmbed });
   assert.ok(result.v2_embedded >= 1);
   assert.equal(store.db.prepare("SELECT embedding_profile FROM memory_actions_v2 WHERE id = ?").get(recorded.actionId).embedding_profile, "fixture-next:q8:d64:prompt-v1");
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
 test("embedding queue drops are counted once", () => {
   const root = createMemoryRoot();
@@ -219,8 +303,7 @@ test("embedding queue drops are counted once", () => {
   removeMemoryRoot(root);
 });
 
-test("canonical v2 chains reinforce duplicates and preserve correction lineage", () => {
-  const { store, root } = openMemory();
+test("canonical v2 chains reinforce duplicates and preserve correction lineage", withMemorySearch(({ store }) => {
   for (const chainId of ["first-run", "second-run"]) {
     store.recordStep({ chainId, position: 0, action: "click", hostname: "example.com", target: { label: "Start", role: "button" }, success: true });
     store.recordStep({ chainId, position: 1, action: "fill", hostname: "example.com", target: { label: "Name", role: "textbox" }, success: true });
@@ -236,12 +319,9 @@ test("canonical v2 chains reinforce duplicates and preserve correction lineage",
   const corrected = store.finalizeChain({ chainId: "corrected", success: true, supersedes: first.chainId });
   assert.equal(store.db.prepare("SELECT replaced_by FROM memory_chains_v2 WHERE id = ?").get(first.chainId).replaced_by, corrected.chainId);
   assert.equal(store.db.prepare("SELECT supersedes FROM memory_chains_v2 WHERE id = ?").get(corrected.chainId).supersedes, first.chainId);
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("replay lifecycle and v2 execution metrics exclude rejected candidates", () => {
-  const { store, root } = openMemory();
+test("replay lifecycle and v2 execution metrics exclude rejected candidates", withMemorySearch(({ store }) => {
   store.recordStep({ action: "click", hostname: "example.com", target: { label: "Go" }, success: true });
   store.recordStep({ action: "fill", hostname: "example.com", target: { label: "Name" }, success: false });
   store.usageEvent({ eventType: "replay_rejected", reason: "below_similarity" });
@@ -261,12 +341,9 @@ test("replay lifecycle and v2 execution metrics exclude rejected candidates", ()
   assert.deepEqual(status.usage.replay_rejections_by_reason, { below_similarity: 2, step_count_mismatch: 1 });
   assert.equal(status.usage.replay_success_rate, 100);
   assert.equal(status.usage.steps_reused, 2);
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("replay skip reasons keep reading after a reason vocabulary change", () => {
-  const { store, root } = openMemory();
+test("replay skip reasons keep reading after a reason vocabulary change", withMemorySearch(({ store }) => {
   // Rows written by 1.7.2 must stay visible in the breakdown.
   store.usageEvent({ eventType: "replay_rejected", reason: "below_confidence" });
   store.usageEvent({ eventType: "replay_rejected", reason: "recipe_mismatch" });
@@ -277,12 +354,9 @@ test("replay skip reasons keep reading after a reason vocabulary change", () => 
     unknown: 1,
   });
   assert.equal(store.status().usage.replay_rejections, 3);
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
-test("same-host v2 fragments merge only across a two-step exact overlap", () => {
-  const { store, root } = openMemory();
+test("same-host v2 fragments merge only across a two-step exact overlap", withMemorySearch(({ store }) => {
   const add = (chainId, labels) => {
     labels.forEach((label, position) => store.recordStep({ chainId, position, action: "click", hostname: "example.com", target: { label, role: "button" }, success: true }));
     return store.finalizeChain({ chainId, success: true });
@@ -295,9 +369,7 @@ test("same-host v2 fragments merge only across a two-step exact overlap", () => 
   const parents = JSON.parse(head.merged_of);
   assert.equal(parents.length, 2);
   assert.equal(parents[0], first.chainId);
-  store.close();
-  removeMemoryRoot(root);
-});
+}));
 
 test("embedding identity mismatch returns index_stale and reindexes before search", async () => {
   const root = createMemoryRoot();

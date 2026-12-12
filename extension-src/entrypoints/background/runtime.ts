@@ -72,7 +72,7 @@ const commandHealth = new CommandHealth();
 const tabTransitions = new TabOwnershipTransitions();
 const finalizedTabs = new Map<number, FinalizedTab>();
 const movingTabs = new Set<number>();
-const firefoxFrameRouting = new FirefoxFrameRouting((tabId, method, params, timeoutMs) => sendCdpCommand(tabId, method, params, timeoutMs));
+const firefoxFrameRouting = IS_FIREFOX ? new FirefoxFrameRouting((tabId, method, params, timeoutMs) => sendCdpCommand(tabId, method, params, timeoutMs)) : null;
 const frameRouting = new FrameRouting((tabId, method, params, timeoutMs, sessionId) => sendCdpCommand(tabId, method, params, timeoutMs, sessionId));
 const cdpEventsByTabId = new Map<number, CdpEvent[]>();
 const traceBuffers = new Map<number, TraceBuffer>();
@@ -358,7 +358,7 @@ async function detachTab(tabId: number) {
                     document.removeEventListener("click", globalThis.__opencodeFileGuard, true); delete globalThis.__opencodeFileGuard; } }).catch(() => { });
         if (epoch === commandHealth.generation(tabId)) {
             attachedTabs.delete(tabId);
-            frameRouting.forget(tabId); firefoxFrameRouting.forget(tabId);
+            frameRouting.forget(tabId); firefoxFrameRouting?.forget(tabId);
             commandHealth.recovered(tabId);
         }
         return {};
@@ -379,12 +379,16 @@ async function sendCdpCommand(tabId: number, method: string, commandParams: obje
     const expectedGroup = assertRecordedTabOwner(ownerId, tabId).session.tabGroups?.get(tabId);
     const changeEpoch = tabPlacementEpoch(tabId);
     const owner = await beforeDeadline(() => verifyControlledTab(ownerId, tabId), deadlineAt, preflight);
-    if (deadlineAt <= Date.now()) throw deadlineError(preflight);
-    const current = assertRecordedTabOwner(ownerId, tabId);
-    if (attachedTabs.get(tabId) !== ownerId || commandHealth.generation(tabId) !== epoch || tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session ||
-        current.session.tabGroups?.get(tabId) !== expectedGroup)
-        throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
-    return dispatchCdpCommand(chrome, commandHealth, tabId, method, commandParams, options, sessionId, IS_FIREFOX ? timeoutMs =>
+    const verifyCurrent = () => {
+        if (deadlineAt <= Date.now()) throw deadlineError(preflight);
+        const current = assertRecordedTabOwner(ownerId, tabId);
+        if (attachedTabs.get(tabId) !== ownerId || commandHealth.generation(tabId) !== epoch || tabPlacementEpoch(tabId) !== changeEpoch || current.session !== owner.session ||
+            current.session.tabGroups?.get(tabId) !== expectedGroup)
+            throw ownershipError("TAB_OWNERSHIP_BUSY", "The tab changed during authorization.");
+        options.verifyCurrent?.();
+    };
+    verifyCurrent();
+    return dispatchCdpCommand(chrome, commandHealth, tabId, method, commandParams, { ...options, verifyCurrent }, sessionId, IS_FIREFOX ? timeoutMs =>
         rpc.request("firefox.command", { tabId, method, commandParams, timeoutMs }, { timeoutMs: timeoutMs + 5000 }).catch(error => {
             if (/bridge required|connection closed|remote connection/i.test(errorMessage(error))) attachedTabs.delete(tabId);
             throw error;
@@ -406,7 +410,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     attachedTabs.delete(tabId);
     commandHealth.removed(tabId);
     frameRouting.forget(tabId);
-    firefoxFrameRouting.forget(tabId);
+    firefoxFrameRouting?.forget(tabId);
     clearTabState(tabId);
     noteTabChange(tabId);
     afterRestore(async () => {

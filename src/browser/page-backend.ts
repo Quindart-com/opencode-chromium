@@ -3,8 +3,9 @@ import type { Environment } from "../core/registry.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import type { CdpParams,PageCdpRequest } from "../shared/cdp.ts";
 import { record } from "../shared/values.ts";
+import { verifyClickPointExpression } from "./operations/interaction-helpers.ts";
 
-const pointSchema = z.looseObject({ x: z.number().finite(), y: z.number().finite() });
+const pointSchema = z.looseObject({ x: z.number().finite(), y: z.number().finite(), nodeId: z.string().optional() });
 interface BackendDependencies {
   request(context: BrowserContext, method: string, params?: Record<string, unknown>): Promise<unknown>;
   evaluate(context: BrowserContext, tabId: number, expression: string, options?: { userGesture?: boolean }): Promise<unknown>;
@@ -31,7 +32,7 @@ export function createPageBackend({ request, evaluate, command, ready }: Backend
     },
     async click(context: BrowserContext, tabId: number, expression: (trusted: boolean) => string, options: { button?: CdpParams<"Input.dispatchMouseEvent">["button"]; clickCount?: number } = {}) {
       const trusted = await gecko(context);
-      const point = pointSchema.parse(await evaluate(context, tabId, expression(trusted || Boolean(context.frameId && context.frameId !== "main")), { userGesture: true }));
+      const { nodeId, ...point } = pointSchema.parse(await evaluate(context, tabId, expression(trusted || Boolean(context.frameId && context.frameId !== "main")), { userGesture: true }));
       if (context.frameId && context.frameId !== "main") {
         await request(context, "framePoint", { tabId, frameId: context.frameId, ...point });
         if (!trusted) await evaluate(context, tabId, expression(false), { userGesture: true });
@@ -39,6 +40,7 @@ export function createPageBackend({ request, evaluate, command, ready }: Backend
       if (trusted) {
         await command(context, tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
         for (let i = 0; i < (options.clickCount ?? 1); i++) {
+          if (nodeId) await evaluate(context, tabId, verifyClickPointExpression({ ...point, nodeId }), { userGesture: false });
           await command(context, tabId, "Input.dispatchMouseEvent", { type: "mousePressed", button: options.button ?? "left", x: point.x, y: point.y });
           await command(context, tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", button: options.button ?? "left", x: point.x, y: point.y });
         }

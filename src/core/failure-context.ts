@@ -1,7 +1,6 @@
-import { z } from "zod";
 import { authorizationForError } from "../shared/authorization.ts";
 import { record } from "../shared/values.ts";
-import { errorMessage } from "./errors.ts";
+import { classifyError,errorFlags,errorRecoveryFields } from "./errors.ts";
 
 // A failure has to say what went wrong and what to try next, and little else:
 // the code, a bounded message, and one actionable hint. Provider messages can be
@@ -18,13 +17,15 @@ const FAILURE_HINTS: Record<string, string> = {
   FRAME_TARGET_REQUIRED: "Discover frames with frames.list and pass target.frameId.",
   INVALID_REQUEST: "Check the step arguments with the selected profile and tab, then retry once.",
   STALE_TARGET: "Re-read the page and use a fresh nodeId, selector, or coordinates.",
+  SITE_PROVIDER_THROTTLED: "Wait for the provider's retry time before requesting another public read.",
   TIMEOUT: "The browser did not answer in time. Check health and dialogs; the action may have run.",
   BROWSER_OPERATION_FAILED: "Re-read the page before retrying; do not repeat the same step unchanged.",
   APPROVAL_REQUIRED: "Ask Approve / Disapprove with the harness question tool; approval resumes with only approvalToken.",
   UPLOAD_CONFIRMATION_REQUIRED: "Ask the user Approve / Disapprove with the harness question tool, then resume the original upload approval flow.",
   UPLOAD_NOT_AUTHORIZED: "Ask the user whether to approve this upload. Resume its original authorization flow only after approval.",
   UPLOAD_USER_DECLINED: "The user declined the upload. Keep the prepared files and wait for a new user instruction.",
-  PROFILE_DISCONNECTED: "Reconnect the browser profile, then retry.",
+  NO_BROWSER_PROFILE: "Ask the user to enable OpenCode Browser in the intended profile and choose Retry in the popup if the bridge is disconnected.",
+  PROFILE_DISCONNECTED: "Ask the user to open the previously selected browser profile and choose Retry in the OpenCode Browser popup.",
   PROFILE_SELECTION_REQUIRED: "Ask which connected profile to use and pass its profileId. Qualify keep items by profileId when several profiles were used.",
   PROFILE_LABEL_AMBIGUOUS: "Use an exact profileId from the returned profiles.",
   TAB_ALREADY_OWNED: "Wait for the owning session to release the tab or for the controller to reconcile it.",
@@ -51,7 +52,7 @@ function clip(value: unknown, limit: number) {
 
 const terminalCodes = new Set(["URL_POLICY_BLOCKED", "TAB_NOT_OWNED", "TAB_ALREADY_OWNED", "TAB_CLAIM_RESTRICTED",
   "BROWSER_HOST_ACCESS_DENIED", "ACCESS_DENIED", "CHALLENGE_REQUIRED", "PAGE_PROTECTION_SUSPECTED",
-  "SITE_RESOURCE_MISMATCH", "SITE_HANDLE_MISMATCH", "THROTTLED", "PROVIDER_THROTTLED"]);
+  "SITE_RESOURCE_MISMATCH", "SITE_HANDLE_MISMATCH", "SITE_PROVIDER_THROTTLED", "THROTTLED", "PROVIDER_THROTTLED"]);
 
 export function stopsBrowserChain(error: unknown) {
   const fields = record(error);
@@ -73,21 +74,15 @@ export function shouldReobservePage({ uncertain, readOnly, hasTarget }: { uncert
 
 export function errorDetails(error: unknown) {
   const fields = record(error);
-  const message = errorMessage(error);
-  const timeout = /timed?\s*out|timeout/i.test(message);
-  const disconnected = /disconnect|closed target|(?:session|connection|socket|host).+(?:closed|ended)|websocket/i.test(message);
-  const validation = error instanceof z.ZodError || /requires |invalid |unsupported |must |missing/i.test(message);
-  const code = String(fields.code ?? (timeout ? "TIMEOUT" : validation ? "INVALID_REQUEST" : "BROWSER_OPERATION_FAILED"));
+  const { code, message, interrupted } = classifyError(error, fields,
+    /disconnect|closed target|(?:session|connection|socket|host).+(?:closed|ended)|websocket/i);
   const authorization = authorizationForError(code);
   return {
     code,
     message: clip(message, FAILURE_MESSAGE_LIMIT),
     hint: fields.recovery ? "Read recovery results from the automatic CLI doctor. If unhealthy, run opencode-chromium doctor --repair-runtime --json and repair the reported layer; inspect uncertain actions before retrying." : failureHint(code),
-    retryable: Boolean(fields.retryable ?? (timeout || disconnected)),
-    uncertain: Boolean(fields.uncertain ?? (timeout || disconnected)),
+    ...errorFlags(fields, interrupted),
     ...(authorization ? { authorization } : {}),
-    ...(typeof fields.executionState === "string" ? { executionState: fields.executionState } : {}),
-    ...(fields.details ? { details: fields.details } : {}),
-    ...(fields.recovery ? { recovery: fields.recovery } : {}),
+    ...errorRecoveryFields(fields),
   };
 }

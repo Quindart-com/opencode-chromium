@@ -211,17 +211,27 @@ try {
     await recovered.locator("#open-assistance").click();
   };
   const recoveredToggle = recovered.locator(siteApis);
+  async function checkLegacyListing() {
+    await recovered.goto(base + "/popup.html");
+    const { result } = await recovered.evaluate(() => chrome.runtime.sendMessage({ type: "GET_GENERATION_SITES" }));
+    assert.equal(result.needsConsent, true, "A single legacy grant cannot authorize generation discovery");
+  }
   memory.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, fs.readFileSync(originFile, "utf8"), "legacy-pattern-grant");
+  await checkLegacyListing();
   await openAssistance();
   await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
-  assert.equal(siteEnabled(profile), false, "A contribution-only grant never widens to shared reads");
+  assert.equal(siteEnabled(profile), false, "A contribution-only grant cannot enable reads");
   assert.equal(grants(), 0);
 
   configureSite(profile, true);
+  await checkLegacyListing();
   await openAssistance();
   await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
-  assert.equal(siteEnabled(profile), false, "A reads-only setting never widens to contribution");
-  assert.equal(grants(), 0);
+  assert.equal(grants(), 0, "A reads-only grant cannot enable contribution");
+  assert.equal(siteEnabled(profile), false);
+  await recoveredToggle.click();
+  await recoveredToggle.and(recovered.locator('[aria-checked="true"]')).waitFor();
+  assert.equal(grants(), 1, "Explicit consent enables both settings again");
   // A destination change retires the previous grant. Use another loopback origin, not the production default.
   fs.writeFileSync(originFile, "http://127.0.0.1:9");
   await openAssistance();

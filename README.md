@@ -14,7 +14,7 @@
 
 ## Highlights
 
-- **One small toolset for every agent.** `browser_run`, `browser_observe`, `browser_session` and `browser_finalize` work the same way in Codex, Claude Code, Claude Desktop, OpenCode 1.x and 2.x, DeepSeek Harness, Google Antigravity, any MCP client and the JavaScript SDK.
+- **One small toolset for every agent.** `browser_run`, `browser_observe`, `browser_session` and `browser_finalize` work the same way in Codex, Claude Code, Claude Desktop, OpenCode 1.x and 2.x, DeepSeek Harness, Google Antigravity, Cursor, Windsurf, VS Code, Gemini CLI, Cline, Zed, any MCP client and the JavaScript SDK.
 - **Pages read as compact text** *(new in 2.0.5)*. `browser_observe` mode `read` returns the page as short lines with `[ref]` targets, using far fewer tokens than a screenshot. A repeat read returns only what changed. Act on a ref directly with `target: { "ref": … }`.
 - **Background tabs and guarded sites** *(new in 2.0.5)*. Agent tabs keep rendering without being brought forward, so several agents can work in parallel. Input uses genuine pointer and keyboard events, so sites that block devtools still work.
 - **Your tabs stay yours** *(2.0.1)*. A session controls only the tabs it opened or that you let it claim. With the browser extension, finished work stays open in a blue group for your review.
@@ -117,9 +117,15 @@ import { createBrowserAgent } from "opencode-chromium/sdk";
 <a href="https://developers.openai.com/codex"><img alt="Codex" src="https://img.shields.io/badge/Codex-111827?logo=openai&logoColor=white"></a>
 <a href="https://claude.com/product/claude-code"><img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?logo=claude&logoColor=white"></a>
 <a href="https://claude.ai/download"><img alt="Claude Desktop" src="https://img.shields.io/badge/Claude_Desktop-D97757?logo=claude&logoColor=white"></a>
-<a href="https://opencode.ai"><img alt="OpenCode" src="https://img.shields.io/badge/OpenCode-211E1E"></a>
+<a href="https://opencode.ai"><img alt="OpenCode" src="https://img.shields.io/badge/OpenCode-211E1E?logo=opencode&logoColor=white"></a>
 <a href="https://antigravity.google"><img alt="Google Antigravity" src="https://img.shields.io/badge/Google_Antigravity-4285F4?logo=google&logoColor=white"></a>
-<a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek_Harness-4D6BFE"></a>
+<a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek_Harness-4D6BFE?logo=deepseek&logoColor=white"></a>
+<a href="https://cursor.com/guides/coding-agent-mcp"><img alt="Cursor" src="https://img.shields.io/badge/Cursor-171717?logo=cursor&logoColor=white"></a>
+<a href="https://docs.devin.ai/desktop/devin-local/customizations#configuration"><img alt="Windsurf / Devin Desktop" src="https://img.shields.io/badge/Windsurf%20%2F%20Devin%20Desktop-145E63?logo=windsurf&logoColor=white"></a>
+<a href="https://code.visualstudio.com/docs/agents/reference/mcp-configuration"><img alt="VS Code" src="https://img.shields.io/badge/VS_Code-007ACC"></a>
+<a href="https://geminicli.com/docs/tools/mcp-server/"><img alt="Gemini CLI" src="https://img.shields.io/badge/Gemini_CLI-4285F4?logo=googlegemini&amp;logoColor=white"></a>
+<a href="https://docs.cline.bot/mcp/mcp-overview"><img alt="Cline CLI" src="https://img.shields.io/badge/Cline_CLI-1B1B1F?logo=cline&logoColor=white"></a>
+<a href="https://zed.dev/docs/ai/mcp"><img alt="Zed" src="https://img.shields.io/badge/Zed-084CCF?logo=zedindustries&logoColor=white"></a>
 <a href="https://modelcontextprotocol.io/clients"><img alt="Any MCP client" src="https://img.shields.io/badge/Any_MCP_client-2563eb?logo=modelcontextprotocol&logoColor=white"></a>
 </p>
 
@@ -130,9 +136,21 @@ import { createBrowserAgent } from "opencode-chromium/sdk";
 | OpenCode 1.x and 2.x | `--targets opencode` |
 | Google Antigravity | `--targets antigravity` |
 | DeepSeek Harness | `--targets dsh` |
+| Cursor | `--targets cursor` |
+| Windsurf / Devin Desktop | `--targets windsurf` |
+| VS Code (editor MCP profile) | `--targets vscode` |
+| Gemini CLI | `--targets gemini-cli` |
+| Cline CLI | `--targets cline` |
+| Zed | `--targets zed` |
 | Any MCP client · JavaScript SDK | [Universal clients](docs/universal-clients.md) · [SDK](docs/direct-sdk.md) |
 
 Run `npx -y opencode-chromium@latest setup --targets <target>`, or `setup --all` for every harness found on this machine.
+
+VS Code setup writes the default profile’s `mcp.json`. Copilot can forward eligible entries from the editor profile. For another profile, open **MCP: Open User Configuration** and pass its file with `--config vscode=/absolute/path/to/mcp.json`. That flag applies to one invocation. Set `OPENCODE_BROWSER_VSCODE_CONFIG` to the absolute path in the environment used for setup and future updates to keep using that file. [VS Code MCP forwarding](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
+
+Windsurf setup prefers the current Devin config and falls back to an existing `~/.codeium/windsurf/mcp_config.json`. For a different file, use `--config windsurf=/absolute/path/to/mcp_config.json` or set `OPENCODE_BROWSER_WINDSURF_CONFIG`. [Windsurf MCP configuration](https://docs.devin.ai/windsurf/plugins/cascade/mcp#mcp-config-json)
+
+`setup --all` can miss Cline when only the IDE extension is installed. Open **Configure MCP Servers** in Cline and run `setup --targets cline --config cline=/absolute/path/to/cline_mcp_settings.json`. For older Cline installs in VS Code on Windows, pass `--config "cline=$env:APPDATA\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json"` in PowerShell. Set `OPENCODE_BROWSER_CLINE_CONFIG` to keep using the same file for later setup and updates. [Cline MCP configuration](https://docs.cline.bot/mcp/mcp-overview#manual-config), [legacy paths](https://github.com/cline/cline-community#for-cline-in-vs-codecursor)
 
 ## Choose your browser
 
@@ -292,11 +310,13 @@ Cloud assistance is off by default. Choose Jev through OpenRouter or TypeSafe, o
 
 ## Anonymous diagnostics
 
-In the standard release, diagnostics stay on your device. Remote reporting requires a configured collector and respects your diagnostics setting. On Firefox, remote reporting also requires Firefox’s optional technical-data permission. See [what is collected and how to opt out](docs/telemetry.md) and the [privacy policy](docs/PRIVACY.md).
+Anonymous diagnostics are on by default. When permitted, the native host sends reliability counters through Cloudflare Zaraz to Google Analytics. Firefox also requires its optional technical-data permission. Turn reporting off in **Settings → Anonymous diagnostics**. See [what is collected](docs/telemetry.md) and the [privacy policy](docs/PRIVACY.md).
 
-## Task patterns
+## Site APIs
 
-OpenCode Browser connects to its shared site registry without setup. To improve shared site reads, task pattern sharing reports which supported public sites and tasks your agent completes while Action Memory is on. Reports exclude full URLs, page text and credentials. Sharing turns on when you turn on Action Memory beside the sharing notice. If Action Memory was already on, sharing starts off. Change it anytime in **Settings → Contribute task patterns**. Enable **Shared site reads** separately to let your agent use the registry for reads. See the [privacy policy](docs/PRIVACY.md).
+Site APIs is off by default. **Settings → Site APIs** and the confirmation in **Generate APIs** enable public reads and contributions for the current profile. The popup ranks sites locally and sends the selected hostname to the shared registry when you request generation. Reopen the popup within 15 minutes to resume a pending request.
+
+Action Memory alone keeps sharing off. With Site APIs on and Action Memory recording, successful public reads can contribute the supported site and a read category or coarse count. Contributions exclude full URLs, page text and credentials. Turning Site APIs off stops both features and queues withdrawal of recent contributions. See the [privacy policy](docs/PRIVACY.md).
 
 ## Updates
 

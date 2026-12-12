@@ -47,6 +47,13 @@ async function runProviderCommand(argv: string[]) {
   return { ...settings, ...providerStatus() };
 }
 
+const jsonCommands = new Map<string, (args: string[]) => unknown>([
+  ["providers", runProviderCommand],
+  ["firefox", async args => (await import("./firefox.ts")).runFirefoxCommand(args)],
+  ["ladybird", async args => (await import("./ladybird.ts")).runLadybirdCommand(args)],
+  ["verify", async () => (await import("./verify.ts")).verify()],
+]);
+
 export async function dispatchCommand(argv = process.argv.slice(2)) {
   const [command = "doctor", ...rest] = argv;
   if (command === "diagnostics" && rest[0] === "summary") {
@@ -119,19 +126,18 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
     console.log(JSON.stringify(rest[0] !== undefined && ["on", "off"].includes(rest[0]) ? await updater.configure(rest[0] === "on") : updater.status(), null, 2));
     return;
   }
-  if (command === "providers") {
-    console.log(JSON.stringify(await runProviderCommand(rest), null, 2));
+  const jsonCommand = jsonCommands.get(command);
+  if (jsonCommand) {
+    console.log(JSON.stringify(await jsonCommand(rest), null, 2));
     return;
   }
-  if (command === "firefox") { const { runFirefoxCommand } = await import("./firefox.ts"); console.log(JSON.stringify(await runFirefoxCommand(rest), null, 2)); return; }
-  if (command === "ladybird") { const { runLadybirdCommand } = await import("./ladybird.ts"); console.log(JSON.stringify(await runLadybirdCommand(rest), null, 2)); return; }
   if (["setup", "manage", "update"].includes(command) || command === "uninstall" && !has(rest, "--client")) {
     if (has(rest, "--help") || has(rest, "-h")) {
-      console.log(`Connect your browser to agent apps:\n  opencode-chromium setup --all\n  opencode-chromium setup --targets codex,opencode\n  opencode-chromium setup --all --dry-run --json\n\nOptions:\n  --all           Connect all detected, supported apps\n  --targets       Choose apps: ${harnessTargets.join(",")}\n  --config        Override a file: harness-id=/absolute/path\n  --dry-run       Preview changes without writing files\n  --json          Print a machine-readable result\n  --production    Switch from a linked development runtime to this release\n  --restart       Gracefully restart selected desktop apps\n  --no-auto-update  Disable managed runtime updates\n  --auto-update     Enable managed runtime updates\n\nUpdate controls: opencode-chromium updates <status|on|off>`);
+      console.log(`Connect your browser to agent apps:\n  opencode-chromium setup --all\n  opencode-chromium setup --targets codex,opencode\n  opencode-chromium setup --all --dry-run --json\n\nOptions:\n  --all           Connect all detected, supported apps\n  --managed-only  Refresh apps already managed by setup\n  --targets       Choose apps: ${harnessTargets.join(",")}\n  --config        Override a file for this run: harness-id=/absolute/path\n  --dry-run       Preview changes without writing files\n  --json          Print a machine-readable result\n  --production    Switch from a linked development runtime to this release\n  --restart       Gracefully restart supported desktop apps\n  --no-auto-update  Disable managed runtime updates\n  --auto-update     Enable managed runtime updates\n\nUpdate controls: opencode-chromium updates <status|on|off>`);
       return;
     }
     const { formatSetupResult,manageSetup } = await import("../management/setup.ts");
-    const result = await manageSetup(rest, command === "uninstall");
+    const result = await manageSetup(rest, command === "uninstall", { recordMilestone: command !== "update" });
     console.log(has(rest, "--json") ? JSON.stringify(result, null, 2) : formatSetupResult(result));
     return;
   }
@@ -139,16 +145,13 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   if (command === "memory" || command === "history") return (await import("./memory.ts")).runMemoryCommand(rest);
 
   if (command === "doctor") {
+    const { connectionDoctor,formatDoctorResult } = await import("./connection-doctor.ts");
     const repairRuntime = has(rest, "--repair-runtime");
     const result = has(rest, "--connection-only")
-      ? await (await import("./connection-doctor.ts")).connectionDoctor({ profileId: valueAfter(rest, "--profile"), repairRuntime })
-      : await (await import("./doctor.ts")).runDoctor({ json: has(rest, "--json"), repairRuntime });
-    console.log(JSON.stringify(result, null, 2));
+      ? await connectionDoctor({ profileId: valueAfter(rest, "--profile"), repairRuntime })
+      : await (await import("./doctor.ts")).runDoctor({ repairRuntime });
+    console.log(process.stdout.isTTY && !has(rest, "--json") ? formatDoctorResult(result) : JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
-    return;
-  }
-  if (command === "verify") {
-    console.log(JSON.stringify(await (await import("./verify.ts")).verify(), null, 2));
     return;
   }
   if (command === "status") {

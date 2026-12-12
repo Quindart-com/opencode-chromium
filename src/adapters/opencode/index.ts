@@ -3,14 +3,14 @@ import { markBrowserClientUsed,startBrowserClientPresence } from "../../browser/
 import { announceBrowserClient,resetBrowserClientConnections } from "../../browser/client.ts";
 import { startHarnessControl } from "../../control/harness-control.ts";
 import { createLogger } from "../../core/logging.ts";
-import { createCoreRegistry,createMemoryRegistry } from "../../core/registry.ts";
+import { createToolRegistry } from "../../core/registry.ts";
 import type { RuntimeOptions } from "../../core/runtime-types.ts";
 import type { AgentBrowserRuntime } from "../../core/runtime.ts";
 import { createAgentBrowserRuntime } from "../../core/runtime.ts";
 import { agentInputSchema,dispatchBrowserTool,jsonSchemaFor } from "../../core/schema-adapters.ts";
 import type { BrowserContext,RuntimeTool } from "../../core/tool-definition.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
-import { memoryEnabledForServer } from "../../memory/index.ts";
+import { memoryEnabledForServer } from "../../memory/config.ts";
 import { record } from "../../shared/values.ts";
 import { artifactResultText,collectImageContent,sanitizeImages } from "../image-content.ts";
 import { trackRuntime } from "../runtime-activity.ts";
@@ -38,8 +38,8 @@ function imageAttachments(result: unknown, runtime: Pick<AgentBrowserRuntime, "a
 
 function sanitizeImagePayloads(value: unknown): unknown { return sanitizeImages(value, "attachment"); }
 
-function concise(result: unknown) {
-  return artifactResultText(result, sanitizeImagePayloads(result), 4096, "The complete result is available through the artifact URI.");
+function concise(sanitized: unknown, args: unknown) {
+  return artifactResultText(sanitized, 4096, "Read artifact.uri for the full result.", record(args).profile);
 }
 
 function executeTool(runtime: AgentBrowserRuntime, name: string, definition: RuntimeTool, args: unknown, context: BrowserContext, agent: string) {
@@ -60,11 +60,12 @@ function nativeTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
     async execute(args: unknown, context: BrowserContext = {}) {
       markBrowserClientUsed();
       const result = await executeTool(runtime, name, definition, args, context, "opencode-v2");
-      const output = concise(result);
+      const structuredContent = sanitizeImagePayloads(result);
+      const output = concise(structuredContent, args);
       return {
         output,
         content: [{ type: "text", text: output }],
-        structuredContent: sanitizeImagePayloads(result),
+        structuredContent,
         attachments: imageAttachments(result, runtime),
         ...contractMetadata(),
       };
@@ -80,7 +81,7 @@ function legacyTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
       const result = await executeTool(runtime, name, definition, args, context, "opencode");
       return {
         title: typeof record(result).summary === "string" ? String(record(result).summary) : `Completed ${name}`,
-        output: concise(result),
+        output: concise(sanitizeImagePayloads(result), args),
         attachments: imageAttachments(result, runtime),
         metadata: { ...contractMetadata(), tool: name, sessionId: record(result).sessionId ?? null },
       };
@@ -90,7 +91,7 @@ function legacyTool(name: string, definition: RuntimeTool, runtime: AgentBrowser
 
 function createLegacyOpenCodeHooks(options: OpenCodeOptions = {}) {
   const runtime = options.runtime ?? createAgentBrowserRuntime(options);
-  const registry = { ...createCoreRegistry(runtime), ...(options.memory ?? memoryEnabledForServer() ? createMemoryRegistry(runtime) : {}) };
+  const registry = createToolRegistry(runtime, () => options.memory ?? memoryEnabledForServer());
   const tools = Object.fromEntries(Object.entries(registry).map(([name, definition]) => [name, legacyTool(name, definition, runtime)]));
   let disposed = false;
   return {
@@ -129,7 +130,7 @@ async function registerWithContext(ctx: OpenCodeContext, tools: Record<string, N
 
 export async function createOpenCodeSetup(ctx: OpenCodeContext = {}, options: OpenCodeOptions = {}) {
   const runtime = options.runtime ?? ctx.runtime ?? createAgentBrowserRuntime(options);
-  const registry = { ...createCoreRegistry(runtime), ...(options.memory ?? memoryEnabledForServer() ? createMemoryRegistry(runtime) : {}) };
+  const registry = createToolRegistry(runtime, () => options.memory ?? memoryEnabledForServer());
   const tools = Object.fromEntries(Object.entries(registry).map(([name, definition]) => [name, nativeTool(name, definition, runtime)]));
   const logger = options.logger ?? ctx.logger ?? createLogger({ name: PLUGIN_NAME, sink: process.stderr });
   const registration = await registerWithContext(ctx, tools);

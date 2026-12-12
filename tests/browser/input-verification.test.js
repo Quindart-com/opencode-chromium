@@ -16,14 +16,17 @@ function editor(rewrite = value => value) {
   const runtime = createInteractionRuntime({
     cdp: async (_context, _tabId, method, params) => {
       sent.push(method);
-      if (method === "Input.insertText") textarea.value = rewrite(textarea.value + params.text);
+      if (method === "Input.insertText") {
+        assert.ok(params.text.isWellFormed(), "each wire chunk preserves Unicode characters");
+        textarea.value = rewrite(textarea.value + params.text);
+      }
     },
     runtimeEvaluate: async (_context, _tabId, expression) => vm.runInContext(expression, context),
   });
   return { runtime, textarea, sent };
 }
 
-const longText = Array.from({ length: 1500 }, (_, i) => `\tconst row${i} = { id: ${i}, label: "fixture \\"${i}\\"" };`).join("\n");
+const longText = "a".repeat(16383) + "🧪\n" + Array.from({ length: 1500 }, (_, i) => `\tconst row${i} = { id: ${i}, label: "fixture \\"${i}\\"" };`).join("\n");
 const before = { kind: "textarea", value: "", selectionStart: 0, selectionEnd: 0, selectedText: "" };
 
 test("long multiline text is sent in chunks and verified by exact readback", async () => {
