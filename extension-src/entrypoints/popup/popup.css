@@ -815,22 +815,22 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 
 /* Profile identity and connection status anchor the popup at either supported width. */
 .compact-popup { padding: 12px 16px 0; gap: 16px; color: #e4e8ec; }
-.compact-popup.popup-home { gap: 12px; padding-bottom: 0; }
+.compact-popup.popup-home { gap: 8px; padding-bottom: 0; }
 .compact-popup #app-header { height: 48px; min-height: 48px; align-items: flex-start; gap: 9px; }
 .compact-popup #app-logo { margin-top: 4px; }
 .compact-popup #app-header h1 { font-size: 15px; }
 .compact-popup #open-settings { width: 44px; height: 44px; background: var(--surface); border: 0; }
 .compact-popup .profile-trigger { width: auto; max-width: 100%; padding: 3px 0; min-height: 27px; justify-content: flex-start; gap: 4px; border: 0; background: transparent; color: var(--text-muted); font-size: 12px; }
-.compact-popup .home-stack { gap: 9px; }
+.compact-popup .home-stack { gap: 6px; }
 .compact-popup .bridge-strip, .compact-popup .permission-card { border: 1px solid var(--surface-border); border-radius: 8px; padding: 9px 11px; background: var(--surface); }
-.compact-popup .bridge-strip { display: block; margin-bottom: 12px; }
+.compact-popup .bridge-strip { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding: 5px 9px; margin-bottom: 6px; }
 .compact-popup .bridge-strip h2 { display: flex; align-items: center; gap: 8px; }
 .compact-popup .bridge-strip i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 .compact-popup .bridge-strip p, .compact-popup .permission-card p, .compact-popup .profile-list > p { color: var(--text-muted); font-size: 12px; }
-.compact-popup .bridge-strip p { margin-top: 3px; }
+.compact-popup .bridge-strip p { margin-top: 0; }
 .compact-popup .connection-panel-heading { min-height: 20px; margin-bottom: 6px; }
 .compact-popup .agent-rows { min-height: 0; padding: 0 9px; border: 0; border-radius: 9px; }
-.compact-popup .agent-row { min-height: 40px; gap: 9px; border-color: var(--surface-border); }
+.compact-popup .agent-row { min-height: 36px; gap: 9px; border-color: var(--surface-border); }
 .compact-popup .agent-identity > strong { font-size: 12px; }
 .compact-popup .agent-action { width: auto; min-width: 64px; min-height: 32px; }
 .compact-popup .connection-badge { min-width: 64px; text-align: end; padding-right: 2px; }
@@ -838,14 +838,20 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup .browser-tools h2 { font-size: 14px; line-height: 18px; color: var(--text); }
 .compact-popup .browser-tools ul { display: block; margin: 6px 0 0; padding: 0 9px; border: 1px solid var(--surface-border); border-radius: 8px; background: var(--surface); }
 .compact-popup .browser-tools li + li { border-top: 1px solid var(--surface-border); }
-.compact-popup .generate-apis { margin-top: 9px; }
+.compact-popup .generate-apis { margin-top: 6px; }
+.compact-popup .api-prompt-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 0 6px; flex-wrap: wrap; }
+.compact-popup .generate-apis .api-prompt-heading p { margin: 0; }
 .compact-popup .generate-apis p { margin: 3px 0; color: var(--text-muted); font-size: 11px; }
+.compact-popup .api-prompt { display: flex; align-items: stretch; gap: 6px; margin-top: 6px; }
+.compact-popup .api-prompt input { min-width: 0; min-height: 32px; flex: 1; padding: 6px 8px; }
+.compact-popup .api-prompt button { max-width: 55%; padding: 5px 9px; white-space: normal; }
+.compact-popup .generate-apis textarea { width: 100%; height: 76px; color: var(--text); background: var(--input-bg); font: inherit; }
 .compact-popup .generate-api-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 12px; }
 .compact-popup .generate-api-row > span { overflow-wrap: anywhere; }
 .compact-popup .generate-api-row .button-mini { flex-shrink: 0; }
 .compact-popup .generate-api-confirm { padding: 3px 0 6px; }
 .compact-popup .generate-api-confirm .button-mini { margin-inline-end: 6px; }
-.compact-popup .browser-tools .capability-button { align-items: center; gap: 8px; min-height: 33px; padding: 4px 0; font-size: 12px; }
+.compact-popup .browser-tools .capability-button { align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; font-size: 12px; }
 .compact-popup .capability-button > span { flex: 1; font-weight: 500; }
 .compact-popup .capability-button > small { text-align: end; }
 .compact-popup .capability-button .online-text { color: var(--ok); }

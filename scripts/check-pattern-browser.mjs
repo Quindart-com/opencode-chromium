@@ -217,6 +217,9 @@ try {
     route.fulfill({ contentType: "text/html", body: "<main><h1>Local title</h1></main>" }));
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
   const requestPanel = await context.newPage();
+  await requestPanel.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async text => { globalThis.fixtureCopiedText = text; } },
+  }));
   await requestPanel.goto(base + "/popup.html");
   await requestPanel.getByRole("button", { name: "Generate API for " + pageSite }).click({ timeout: 10000 });
   await requestPanel.getByText("Waiting for agent", { exact: true }).waitFor({ timeout: 8000 });

@@ -232,9 +232,21 @@ async function verifySiteApis(screenshotDir) {
     await panel.setViewportSize({ width: 380, height: 580 });
     const capture = name => panel.screenshot({ path: path.join(screenshotDir, `site-apis-${name}.png`), animations: "disabled" });
     const message = type => panel.evaluate(type => chrome.runtime.sendMessage({ type }), type);
+    await context.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async text => { globalThis.fixtureCopiedText = text; } },
+    }));
     await panel.goto(`chrome-extension://${extensionId}/popup.html`);
     const list = panel.getByRole("region", { name: fixtureMessages.generateApisTitle });
-    await list.getByText(fixtureMessages.noSavedActions, { exact: true }).waitFor();
+    const sites = list.getByRole("textbox", { name: fixtureMessages.apiPromptSites });
+    await sites.fill("https://example.org/private?q=secret#test, docs.example.org, example.org");
+    await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).click();
+    await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
+    const prompt = await panel.evaluate(() => globalThis.fixtureCopiedText);
+    assert.match(prompt, /https:\/\/example\.org\/, https:\/\/docs\.example\.org\/\./);
+    assert.doesNotMatch(prompt, /private\?q|secret|#test/);
+    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.design", "site.publish", "site.page", "browser_finalize"])
+      assert.ok(prompt.includes(tool));
+    assert.deepEqual(registryTraffic, [], "Copying requires no actions, consent or registry traffic");
 
     const memory = new MemoryStore({ root: path.join(fixture, "memory") });
     try {
@@ -260,6 +272,7 @@ async function verifySiteApis(screenshotDir) {
     await list.getByRole("button", { name: fixtureMessages.siteApisTurnOn }).click();
     await list.getByText(fixtureMessages.generateApiSending, { exact: true }).waitFor();
     await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
+    assert.ok((await panel.evaluate(() => globalThis.fixtureCopiedText)).includes(generationSite));
     await list.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", unsupportedSite) }).waitFor();
     const { enabled, sharing } = (await message("GET_SITE_SETTINGS")).result;
     assert.equal(enabled && sharing, true);
@@ -380,7 +393,16 @@ try {
     await page.waitForLoadState("networkidle");
   };
   await openReviewFixture(beforeReview);
-  assert.equal(await generateApis.count(), 0, "Agent tools hides API generation without eligible sites");
+  assert.equal(await generateApis.count(), 1, "API generation remains available without saved actions");
+  const siteInput = agentTools.getByRole("textbox", { name: fixtureMessages.apiPromptSites });
+  const copyPrompt = agentTools.getByRole("button", { name: fixtureMessages.apiPromptCopy });
+  await siteInput.fill("https://user:secret@example.org/");
+  await copyPrompt.click();
+  await agentTools.getByText(fixtureMessages.apiPromptInvalid).waitFor();
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("blocked"); }; });
+  await siteInput.fill("example.org");
+  await copyPrompt.click();
+  assert.match(await agentTools.locator("textarea").inputValue(), /site\.publish/);
   assert.equal(await reviewPrompt.count(), 0);
   assert.equal(storeReads, 0);
   failedSummaryTypes.add("GET_GENERATION_SITES");
@@ -389,7 +411,8 @@ try {
   await generationRegion.getByText(fixtureMessages.generateApisLoadFail).waitFor();
   failedSummaryTypes.delete("GET_GENERATION_SITES");
   await generationRegion.getByRole("button", { name: fixtureMessages.retry }).click();
-  await generationRegion.waitFor({ state: "hidden" });
+  await generationRegion.getByText(fixtureMessages.generateApisLoadFail).waitFor({ state: "hidden" });
+  assert.equal(await copyPrompt.isEnabled(), true);
   await openReviewFixture({ ...eligibleReview, multipleDays: false });
   assert.equal(await reviewPrompt.count(), 0);
   await openReviewFixture(eligibleReview, chromeStoreId, "development");
