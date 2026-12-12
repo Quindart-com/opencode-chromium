@@ -1,18 +1,21 @@
-import { afterEach, expect, test } from "bun:test";
+import { executeRecipe } from "../../src/site-registry/recipe.ts";
+import { afterEach, spyOn, mock, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createServer, type IncomingMessage, type RequestListener } from "node:http";
 import { createSiteOperations } from "../../src/browser/site-operations.ts";
 import { createCatalogClient } from "../../src/site-registry/catalog-client.ts";
-import { configuredRegistryOrigin, configureSite, createSiteResolver, pilotSite, registryRequest, siteGrant, storyId, validateSiteRead } from "../../src/site-registry/client.ts";
+import { configuredRegistryOrigin, configureSite, registryRequest, siteGrant } from "../../src/site-registry/client.ts";
 import { catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
 import { fieldsForTask } from "../../src/site-registry/intent.ts";
 import { createDemandPolicy } from "../../src/site-registry/demand-policy.ts";
 
+const pilotSite = "news.ycombinator.com";
 const site = "catalog.example";
 const route = [{ kind: "literal", value: "projects" }, { kind: "slug", name: "project" }];
-const manifest = catalogManifest.parse({ v: 1, site, operations: [{
+const manifest = catalogManifest.parse({ v: 2, site, operations: [{
+  request: { origin: "https://" + site, path: "/api/projects/{project}", responseIdentity: { project: "project" } },
   id: "project_stars", revision: 1, route, aliases: ["project stars"],
   fields: [{ name: "stars", type: "integer" }],
 }] });
@@ -43,6 +46,7 @@ async function serveRegistry(handler: RequestListener) {
 }
 
 afterEach(async () => {
+  mock.restore();
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))));
   for (const key of ["OPENCODE_BROWSER_RUNTIME_DIR", "OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN"]) {
     if (env[key] === undefined) delete process.env[key];
@@ -73,13 +77,16 @@ test("a generated catalog answers another resource without any site-specific run
   let siteName = "private-customer.example", project = "alpha", incognito = false, incorrect = false;
   await serveRegistry(async (request, response) => {
     const body = await requestJson(request);
-    const resource = body.resource as { project?: string } | undefined;
     requests.push({ path: request.url!, body });
     const payload = request.url === "/v1/catalog-index" ? { v: 1, sites: [site] } :
-      request.url === "/v1/catalog-site" ? manifest :
-        { ...body, ...(incorrect ? { resource: { project: "other" } } : {}), data: { stars: resource?.project === "alpha" ? 3 : 12 } };
+      request.url === "/v1/catalog-site" ? manifest : null;
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(payload));
+  });
+  const provider = spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    expect(String(url)).toBe("https://" + site + "/api/projects/" + project);
+    expect(options).toMatchObject({ credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
+    return Response.json({ project: incorrect ? "other" : project, stars: project === "alpha" ? 3 : 12, extra: "discard" });
   });
   const profile = "independent-test-profile";
   const client = createSiteOperations(async () => ({ profile, url: "https://" + siteName + "/projects/" + project, incognito }));
@@ -100,9 +107,10 @@ test("a generated catalog answers another resource without any site-specific run
   project = "beta";
   await expect(read(matches[0]!.handle)).rejects.toThrow("SITE_HANDLE_MISMATCH");
   expect((await read()).data).toEqual({ stars: 12 });
-  expect(requests.filter(request => request.path.endsWith("catalog-site"))).toHaveLength(1);
+  expect(requests.slice(1)).toEqual([{ path: "/v1/catalog-site", body: { v: 2, site } }]);
+  expect(provider).toHaveBeenCalledTimes(2);
   incorrect = true;
-  await expect(read()).rejects.toThrow();
+  await expect(read()).rejects.toThrow("SITE_SOURCE_MISMATCH");
   incognito = true;
   await expect(read()).rejects.toThrow("SITE_TAB_UNAVAILABLE");
 });
@@ -235,12 +243,13 @@ test("the generation receipt survives an accepted submission whose reply was los
   expect(uploads).toHaveLength(2);
 });
 
-test("a query-based public catalog takes precedence when advertised and preserves the older pilot", async () => {
+test("query parameters stay local even when the catalog is unavailable", async () => {
   const storyRoute = {
     path: [{ kind: "literal", value: "item" }],
     query: [{ key: "id", name: "id", kind: "integer" }],
   };
-  const story = catalogManifest.parse({ v: 1, site: pilotSite, operations: [{
+  const story = catalogManifest.parse({ v: 2, site: pilotSite, operations: [{
+    request: { origin: "https://hacker-news.firebaseio.com", path: "/v0/item/{id}.json", responseIdentity: { id: "id" } },
     id: "story_public_title", revision: 1, route: storyRoute, aliases: ["story title"],
     fields: [{ name: "title", type: "string" }],
   }] });
@@ -256,9 +265,12 @@ test("a query-based public catalog takes precedence when advertised and preserve
     }
     const result = request.url === "/v1/catalog-index" ? { v: 1, sites: [pilotSite] } :
       request.url === "/v1/catalog-site" ? { ...story, operations: published ? story.operations : [] } :
-      request.url === "/v1/catalog-read" ? { ...body, data: { title: "Generated title" } } :
-        { data: { id: 42, title: "Legacy title" } };
+        null;
     response.end(JSON.stringify(result));
+  });
+  spyOn(globalThis, "fetch").mockImplementation(async url => {
+    expect(String(url)).toBe("https://hacker-news.firebaseio.com/v0/item/42.json");
+    return Response.json({ id: 42, title: "Generated title" });
   });
   const profile = "story-fixture";
   configureSite(profile, true);
@@ -272,9 +284,7 @@ test("a query-based public catalog takes precedence when advertised and preserve
   published = true;
   client = connect();
   expect((await read()).data).toEqual({ title: "Generated title" });
-  expect(requests.at(-1)).toEqual({ path: "/v1/catalog-read", body: {
-    v: 1, site: pilotSite, operation: "story_public_title", revision: 1, resource: { id: "42" },
-  } });
+  expect(requests.at(-1)).toEqual({ path: "/v1/catalog-site", body: { v: 2, site: pilotSite } });
   const count = requests.length;
   for (query of ["?id=42&key=private", "?id=42&id=43", "?id=42&", "?id=%2F42", "?id=0042", "?other=42"]) {
     await expect(read()).rejects.toThrow("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
@@ -288,8 +298,8 @@ test("a query-based public catalog takes precedence when advertised and preserve
   expect(requests.at(-1)?.path).toBe("/v1/catalog-index");
   indexStatus = 404;
   client = connect();
-  expect((await read()).data).toEqual({ id: 42, title: "Legacy title" });
-  expect(requests.at(-1)?.path).toBe("/v1/read");
+  await expect(read()).rejects.toThrow("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
+  expect(requests.at(-1)?.path).toBe("/v1/catalog-index");
 });
 
 test("a fresh installation defaults to production and still requires a grant for shared reads", async () => {
@@ -302,7 +312,7 @@ test("a fresh installation defaults to production and still requires a grant for
   expect(fs.existsSync(path.join(root, "site-registry-origin"))).toBe(false);
 });
 
-test("saved grants and cached lookups do not follow a destination change", async () => {
+test("saved grants do not follow a destination change", async () => {
   const root = registryDirectory();
   const origin = path.join(root, "site-registry-origin");
   fs.writeFileSync(origin, "http://127.0.0.1:45678");
@@ -311,17 +321,14 @@ test("saved grants and cached lookups do not follow a destination change", async
   delete process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
   expect(configuredRegistryOrigin()).toBe("http://127.0.0.1:45678");
   configureSite("reader", true);
-  let requests = 0;
-  const resolve = createSiteResolver(async () => { requests++; return { matches: [] }; }, {persist: true});
-  await resolve("reader", "author");
-  expect((await resolve("reader", "author")).cached).toBe(true);
+  const ops = createSiteOperations(async () => ({ profile: "reader", url: "https://" + site + "/projects/test", incognito: false }));
+  const resolve = () => ops.browser_site_resolve.execute({ tabId: 1, task: "project stars" }, { sessionId: "test" });
   fs.unlinkSync(origin);
   expect(siteGrant("reader")).toBeNull();
-  await expect(resolve("reader", "author")).rejects.toThrow("SITE_REGISTRY_DISABLED");
+  await expect(resolve()).rejects.toThrow("SITE_REGISTRY_DISABLED");
   fs.writeFileSync(origin, "https://example.org");
   expect(configuredRegistryOrigin).toThrow("SITE_REGISTRY_UNCONFIGURED");
   expect(siteGrant("reader")).toBeNull();
-  expect(requests).toBe(1);
   configureSite("reader", false);
   fs.writeFileSync(origin, "http://127.0.0.1:45678");
   expect(siteGrant("reader")).toBeNull();
@@ -342,19 +349,64 @@ test("relative story selection abstains before resolving a projection", () => {
   expect(fieldsForTask("latest score of this story", 1)).toEqual(["score"]);
 });
 
-test("only the exact HTTPS story origin and one unambiguous numeric resource are accepted", () => {
-  expect(storyId("https://news.ycombinator.com/item?id=8863")).toBe(8863);
-  for (const url of ["https://example.org/item?id=1","http://news.ycombinator.com/item?id=1","https://news.ycombinator.com/item?id=1&id=2","https://news.ycombinator.com/user?id=pg"]) {
-    expect(()=>storyId(url)).toThrow("UNSUPPORTED_RESOURCE");
-  }
-});
-
-test("explicit story references are bound before lookup and responses must be exact projections", () => {
+test("explicit story references are bound before lookup", () => {
   expect(fieldsForTask("title of story #8863", 8863)).toEqual(["title"]);
   expect(() => fieldsForTask("title of story 8863", 1)).toThrow("SITE_RESOURCE_MISMATCH");
   for (const task of ["title of story 1 and article 1", "title 8863", "title of story 01", "title of story 1/2"])
     expect(fieldsForTask(task, 1)).toEqual([]);
-  expect(validateSiteRead({ data: { id: 1, score: 30 } }, 1, ["score"]).data.score).toBe(30);
-  for (const data of [{ id: 2, score: 30 }, { id: 1 }, { id: 1, score: "30" }, { id: 1, score: 30, text: "extra" }])
-    expect(() => validateSiteRead({ data }, 1, ["score"])).toThrow();
+});
+
+test("a handle cannot outlive the registry cache after revocation", async () => {
+  let now = 0;
+  const catalog = createCatalogClient(async (_profile, route) => route === "catalog-index"
+    ? { v: 1, sites: [site] } : { ...manifest, operations: now ? [] : manifest.operations }, () => now);
+  const target = { profile: "test", grant: "test", url: new URL("https://" + site + "/projects/test") };
+  const [saved] = await catalog.resolve(target, "project stars");
+  now = 60001;
+  await expect(catalog.current(target, saved!)).rejects.toThrow("SITE_REVOKED_OR_MISSING");
+});
+
+test("GitHub binds both identities and exposes only the requested field", async () => {
+  const recipe = { ...manifest.operations[0], route: [{ kind: "slug", name: "owner" }, { kind: "slug", name: "repository" }],
+    request: { origin: "https://api.github.com", path: "/repos/{owner}/{repository}", responseIdentity: { owner: ["owner", "login"], repository: "name" } } };
+  const url = new URL("https://github.com/octocat/Hello-World");
+  const provider = spyOn(globalThis, "fetch").mockImplementation(async target => {
+    expect(String(target)).toBe("https://api.github.com/repos/octocat/Hello-World");
+    return Response.json({ owner: { login: "octocat" }, name: "Hello-World", stars: 3, other: "ignored" });
+  });
+  expect(await executeRecipe(url, recipe)).toEqual({ stars: 3 });
+  for (const extra of [{ owner: { login: "other" } }, { name: "other" }, { stars: "3" }]) {
+    provider.mockResolvedValueOnce(Response.json({ owner: { login: "octocat" }, name: "Hello-World", stars: 3, ...extra }));
+    await expect(executeRecipe(url, recipe)).rejects.toThrow();
+  }
+});
+
+test("invalid recipes cannot select arbitrary origins, paths or response identities", async () => {
+  const provider = spyOn(globalThis, "fetch").mockRejectedValue(Error("unexpected fetch"));
+  const recipe = manifest.operations[0]!;
+  const url = new URL("https://" + site + "/projects/test");
+  for (const change of [{ origin: "https://unrelated.example" }, { path: "/../{project}" },
+    { path: "//other/{project}" }, { path: "/{other}" }, { responseIdentity: {} }, { headers: {} }]) {
+    await expect(executeRecipe(url, { ...recipe, request: { ...recipe.request, ...change } })).rejects.toThrow();
+  }
+  expect(provider).not.toHaveBeenCalled();
+});
+
+test("a provider limit stops repeated reads locally", async () => {
+  const provider = spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 429, headers: { "Retry-After": "120" } }));
+  const url = new URL("https://limited.example/projects/test");
+  const recipe = manifest.operations[0]!;
+  for (let n = 0; n < 2; n++)
+    await expect(executeRecipe(url, { ...recipe, request: { ...recipe.request, origin: url.origin } })).rejects.toThrow("SITE_PROVIDER_THROTTLED");
+  expect(provider).toHaveBeenCalledTimes(1);
+});
+
+test("a burst cannot exceed the local public read budget", async () => {
+  const url = new URL("https://burst.example/projects/test");
+  const recipe = manifest.operations[0]!;
+  const read = () => executeRecipe(url, { ...recipe, request: { ...recipe.request, origin: url.origin } });
+  const provider = spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ project: "test", stars: 1 }));
+  await Promise.all(Array.from({ length: 12 }, read));
+  await expect(read()).rejects.toThrow("SITE_PROVIDER_THROTTLED");
+  expect(provider).toHaveBeenCalledTimes(12);
 });

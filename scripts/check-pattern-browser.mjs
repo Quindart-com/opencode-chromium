@@ -12,7 +12,7 @@ const fixture = await chromiumExtensionFixture({ executablePath: process.argv[2]
 const traffic = [];
 const site = "catalog-fixture.example";
 const route = [{ kind: "literal", value: "books" }, { kind: "slug", name: "book" }];
-const operation = { id: "book_title", revision: 1, route, aliases: ["book title"],
+const operation = { request: { origin: "https://" + site, path: "/api/books/{book}", responseIdentity: { book: "book" } }, id: "book_title", revision: 1, route, aliases: ["book title"],
   fields: [{ name: "title", type: "string" }] };
 const demands = [];
 const siteReceipts = new Map();
@@ -24,8 +24,10 @@ const receiver = http.createServer(async (req, res) => {
   let payload = { ok: true };
   if (req.url === "/v1/demand-index") payload = { v: 1, sites: [{ site, routes: [route] }] };
   if (req.url === "/v1/catalog-index") payload = { v: 1, sites: [site] };
-  if (req.url === "/v1/catalog-site") payload = { v: 1, site, operations: [operation] };
-  if (req.url === "/v1/catalog-read") payload = { ...input, data: { title: "A public fixture title" } };
+  if (req.url === "/v1/catalog-site") {
+    assert.deepEqual(input, { v: 2, site });
+    payload = { v: 2, site, operations: [operation] };
+  }
   if (req.url === "/v1/catalog-job") payload = { site, rank: 1, source: "a".repeat(64),
     operations: [{ operationId: "getBook", aliases: ["book title"], publicFields: ["title"] }] };
   if (req.url === "/v1/catalog-propose") {
@@ -181,7 +183,16 @@ try {
   assert.deepEqual(checkedSubmission.submission, { receipt: job.handle, outcome: "registered", revision: 1 });
   assert.equal(siteReceipts.size, 1);
   assert.equal(siteReceipts.get(job.handle).client.browser, "chromium");
-  const shared = await call("browser_observe", { mode: "read", source: "public", query: "book title" });
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), "https://" + site + "/api/books/fixture");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    return Response.json({ book: "fixture", title: "A public fixture title", extra: "omitted" });
+  };
+  const shared = await call("browser_observe", { mode: "read", source: "public", query: "book title" })
+    .finally(() => { globalThis.fetch = original; });
+  assert.ok(!traffic.includes("/v1/catalog-read"));
   assert.deepEqual(shared.result.data, { title: "A public fixture title" });
   assert.deepEqual(memory.db.prepare("SELECT site,uses FROM pattern_usage_v2").all().map(row => ({ ...row })), [{ site, uses: 2 }],
     "Repeated reads queue a coarse site usage signal");

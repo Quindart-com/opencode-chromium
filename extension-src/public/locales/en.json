@@ -54,7 +54,7 @@
   "diagnosticsLoadFail": "Reconnect the browser bridge to load diagnostics settings.",
   "diagnosticsSaveFail": "Could not save diagnostics settings. Try again.",
   "siteApis": "Site APIs",
-  "siteApisDescription": "Read public data via the registry. While Action Memory records, share the site and a read category or usage count.",
+  "siteApisDescription": "Read public data directly from providers. While Action Memory records, share the site and a read category or usage count.",
   "siteSettingsSaveFail": "Could not save Site APIs. Try again.",
   "diagnosticsBrowserPermission": "Allow technical data sharing in Firefox to enable diagnostics.",
   "extensionName": "opencode-chromium",

@@ -54,7 +54,7 @@
   "diagnosticsLoadFail": "请重新连接浏览器桥接程序以加载诊断设置。",
   "diagnosticsSaveFail": "无法保存诊断设置，请重试。",
   "siteApis": "站点 API",
-  "siteApisDescription": "通过注册服务读取公开数据。操作记忆记录期间会共享站点及读取类别或使用次数。",
+  "siteApisDescription": "直接从提供方读取公开数据。操作记忆记录期间会共享站点及读取类别或使用次数。",
   "siteSettingsSaveFail": "无法保存站点 API 设置，请重试。",
   "diagnosticsBrowserPermission": "请在 Firefox 中允许分享技术数据以启用诊断。",
   "extensionName": "opencode-chromium",

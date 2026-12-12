@@ -316,6 +316,8 @@ Anonymous diagnostics are on by default. When permitted, the native host sends r
 
 Site APIs is off by default. **Settings → Site APIs** and the confirmation in **Generate APIs** enable public reads and contributions for the current profile. The popup ranks sites locally and sends the selected hostname to the shared registry when you request generation. Reopen the popup within 15 minutes to resume a pending request.
 
+For a shared read, the runtime downloads a verified recipe by hostname from Convex. The runtime fetches public data directly from the provider without cookies. Resource IDs stay out of registry requests.
+
 Action Memory alone keeps sharing off. With Site APIs on and Action Memory recording, successful public reads can contribute the supported site and a read category or coarse count. Contributions exclude full URLs, page text and credentials. Turning Site APIs off stops both features and queues withdrawal of recent contributions. See the [privacy policy](docs/PRIVACY.md).
 
 ## Updates

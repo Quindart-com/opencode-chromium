@@ -1,3 +1,4 @@
+import { publicJson } from "./public-json.ts";
 export const publicPackages = ["react", "typescript", "lodash"] as const;
 export type PublicPackage = typeof publicPackages[number];
 export type PackageField = "version" | "license";
@@ -14,24 +15,7 @@ export function packageField(label: string): PackageField | null {
 }
 export async function readPackage(name: PublicPackage, field: PackageField, revision: "latest" | "18.2.0" | "5.0.4" = "latest", request = fetch) {
   if (!publicPackages.includes(name) || !["version", "license"].includes(field) || !["latest", "18.2.0", "5.0.4"].includes(revision)) throw Error("SITE_TASK_UNSUPPORTED");
-  const response = await request("https://registry.npmjs.org/" + name + "/" + revision, {
-    credentials: "omit", redirect: "error", signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok) throw Object.assign(Error("SITE_PROVIDER_UNAVAILABLE"), { status: response.status, retryAfter: response.headers.get("retry-after") });
-  const reader = response.body?.getReader();
-  if (!reader) throw Error("SITE_SCHEMA_MISMATCH");
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0, text = "";
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.length;
-      if (bytes > 131072) throw Error("SITE_RESPONSE_TOO_LARGE");
-      text += decoder.decode(part.value, { stream: true });
-    }
-  } finally { await reader.cancel(); }
-  const manifest = JSON.parse(text + decoder.decode());
+  const manifest = await publicJson("https://registry.npmjs.org/" + name + "/" + revision, request) as Record<string, unknown> | null;
   if (manifest?.name !== name || (revision !== "latest" && manifest.version !== revision)) throw Error("SITE_RESOURCE_MISMATCH");
   const value = manifest[field];
   const form = field === "version" ? /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]+)?$/ : /^[A-Za-z0-9() .+-]+$/;

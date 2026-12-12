@@ -50,7 +50,7 @@ Action Memory alone keeps sharing off. **Site APIs** in Settings and the confirm
 
 While Action Memory is recording and Site APIs is on, successful agent reads on supported public routes can contribute the site and a coarse usage count or read category. The registry uses these signals to prioritize public APIs. Contributions exclude full URLs, page text and typed values. Turning Site APIs off stops reads and contributions, clears pending generation keys and queues withdrawal of recent contributions. See the [privacy policy](PRIVACY.md).
 
-An eligible read can return a ranked API job hint to the current browser agent. The agent uses `site.generationJob` and `site.propose` to design and submit a public read from the supplied operations, fields and task aliases. The registry verifies the design on independent resources before serving it to other installations. Each submission has a receipt. Use `site.submission` on a controlled public tab for that site to resume it or check the result. An eligible read can also resume it automatically.
+An eligible read can return a ranked API job hint to the current browser agent. The agent uses `site.generationJob` and `site.propose` to design and submit a public read from the supplied operations, fields and task aliases. The registry verifies the design on independent resources before serving it to other installations. Each local runtime runs the verified recipe locally against the resource on its controlled tab. Each submission has a receipt. Use `site.submission` on a controlled public tab for that site to resume it or check the result. An eligible read can also resume it automatically.
 
 ## Success and failure semantics
 

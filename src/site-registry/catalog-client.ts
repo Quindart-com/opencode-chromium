@@ -1,4 +1,4 @@
-import { catalogIndex, catalogManifest, matchCatalogTask, publicCatalogResource, verifiedCatalogResult, type CatalogOperation } from "./catalog.ts";
+import { catalogIndex, catalogManifest, matchCatalogTask, type CatalogOperation } from "./catalog.ts";
 import { registryRequest, type CatalogRoute } from "./client.ts";
 
 type RequestCatalog = (profile: string, route: CatalogRoute, input: unknown, signal: AbortSignal, grant: string) => Promise<unknown>;
@@ -18,7 +18,7 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
     const hit = cache.get(key);
     if (hit && hit.expiry > now()) return hit.pending;
     if (!hit && cache.size >= 128) cache.delete(cache.keys().next().value!);
-    const pending = request(target.profile, route, { v: 1, ...(site ? { site } : {}) }, AbortSignal.timeout(5000), target.grant);
+    const pending = request(target.profile, route, site ? { v: 2, site } : { v: 1 }, AbortSignal.timeout(5000), target.grant);
     const entry = { expiry: now() + cacheMs, pending, backoff: 0 };
     cache.set(key, entry);
     const retrySoon = () => {
@@ -50,7 +50,6 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
   }
 
   return {
-    admits,
     invalidate(target: Target) {
       cache.delete(JSON.stringify([target.profile, target.grant, "catalog-site", target.url.hostname]));
       cache.delete(JSON.stringify([target.profile, target.grant, "catalog-index", undefined]));
@@ -59,12 +58,11 @@ export function createCatalogClient(request: RequestCatalog = registryRequest, n
       const current = await manifest(target);
       return current ? matchCatalogTask(current, target.url, task).map(({ operation }) => operation) : [];
     },
-    async read(target: Target, operation: CatalogOperation) {
-      const resource = publicCatalogResource(target.url, operation.route);
-      if (!resource) throw Error("SITE_HANDLE_MISMATCH");
-      const input = { v: 1 as const, site: target.url.hostname, operation: operation.id, revision: operation.revision, resource };
-      const response = await request(target.profile, "catalog-read", input, AbortSignal.timeout(6000), target.grant);
-      return verifiedCatalogResult(response, input, operation);
+    async current(target: Target, operation: CatalogOperation) {
+      const value = await manifest(target);
+      const match = value?.operations.find(item => item.id === operation.id && item.revision === operation.revision);
+      if (!match) throw Error("SITE_REVOKED_OR_MISSING");
+      return match;
     },
   };
 }

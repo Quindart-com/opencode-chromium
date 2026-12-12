@@ -42,7 +42,7 @@ try {
     const site = url.hostname;
     if (only && only !== site) continue;
     await check(site, async () => {
-      const manifest = catalogManifest.parse(await registryRequest(profile, "catalog-site", { v: 1, site }));
+      const manifest = catalogManifest.parse(await registryRequest(profile, "catalog-site", { v: 2, site }));
       assert.equal(manifest.site, site);
       const operation = manifest.operations.find(entry => publicCatalogResource(url, entry.route));
       assert.ok(operation?.aliases.length, "Missing public operation");

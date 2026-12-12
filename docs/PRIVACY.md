@@ -45,11 +45,13 @@ enable the same features for the current browser profile and registry.
   contribution is within its retention window. Changing the registry origin
   retires its grants when the host detects the change. Updates preserve
   opt-outs. Grants from older pilot builds require a fresh choice in Settings.
-- **Shared reads** let agents read public fields on supported sites through the OpenCode Browser
-  registry, hosted on Convex. A read sends the site, operation or requested
-  fields, and public resource parameters such as a story ID. The registry
-  executes verified reads against the provider's public API. Agents can also
-  request a ranked generation job and send a proposal using the operation IDs,
+- **Shared reads.** The local runtime asks the Convex registry for verified
+  recipes by hostname and caches them for up to one minute. The runtime
+  uses the controlled tab to select the resource and requests public JSON
+  directly from the provider without cookies or referrer. The provider sees
+  the resource identifier and connection information such as your IP address.
+  The registry receives no resource identifier or result from this read.
+  Agents can also request a ranked generation job and send a proposal using the operation IDs,
   fields and aliases offered by the registry. The registry validates the proposal
   against independent public resources. For supported npm packages, the host
   checks the field and reader revision with the registry, then requests the

@@ -54,7 +54,7 @@
   "diagnosticsLoadFail": "Reconnectez la passerelle du navigateur pour charger les paramètres de diagnostic.",
   "diagnosticsSaveFail": "Impossible d’enregistrer les paramètres de diagnostic. Réessayez.",
   "siteApis": "API de sites",
-  "siteApisDescription": "Consultez les données publiques via le registre. Pendant l’enregistrement des actions, le site et la catégorie ou le nombre de lectures sont partagés.",
+  "siteApisDescription": "Consultez les données publiques directement auprès des fournisseurs. Pendant l’enregistrement des actions, le site et la catégorie ou le nombre de lectures sont partagés.",
   "siteSettingsSaveFail": "Impossible d’enregistrer le réglage des API de sites. Réessayez.",
   "diagnosticsBrowserPermission": "Autorisez le partage des données techniques dans Firefox pour activer les diagnostics.",
   "extensionName": "opencode-chromium",

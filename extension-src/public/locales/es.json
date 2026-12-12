@@ -54,7 +54,7 @@
   "diagnosticsLoadFail": "Vuelve a conectar el puente del navegador para cargar los ajustes de diagnóstico.",
   "diagnosticsSaveFail": "No se pudieron guardar los ajustes de diagnóstico. Inténtalo de nuevo.",
   "siteApis": "API de sitios",
-  "siteApisDescription": "Lee datos públicos mediante el registro. Al grabar acciones se comparte el sitio y la categoría o el número de lecturas.",
+  "siteApisDescription": "Lee datos públicos directamente del proveedor. Al grabar acciones se comparte el sitio y la categoría o el número de lecturas.",
   "siteSettingsSaveFail": "No se pudo guardar el ajuste de API de sitios. Inténtalo de nuevo.",
   "diagnosticsBrowserPermission": "Permite compartir datos técnicos en Firefox para activar los diagnósticos.",
   "extensionName": "opencode-chromium",

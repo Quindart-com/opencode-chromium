@@ -2,20 +2,12 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { noteCatalogUsage } from "../core/telemetry.ts";
 import { PLUGIN_VERSION } from "../core/versions.ts";
-import {
-  createSiteResolver,
-  pilotSite,
-  validateSiteRead,
-  readSiteTask,
-  registryRequest,
-  siteGrant,
-  storyId,
-} from "../site-registry/client.ts";
+import { registryRequest, siteGrant } from "../site-registry/client.ts";
 import { createCatalogClient } from "../site-registry/catalog-client.ts";
 import { catalogGenerationInput, catalogGenerationJob, catalogProposal, publicCatalogTab, type CatalogOperation } from "../site-registry/catalog.ts";
 import { createDemandPolicy } from "../site-registry/demand-policy.ts";
 import { generationOutbox } from "../site-registry/generation-outbox.ts";
-import { fieldsForTask } from "../site-registry/intent.ts";
+import { executeRecipe } from "../site-registry/recipe.ts";
 import { packageField, packageResource, readPackage, type PackageField } from "../site-registry/package-read.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { defineObjectOperation } from "./operation-definition.ts";
@@ -29,7 +21,7 @@ export const readArgs = {
 };
 type TabBinding = { profile: string; url: string; incognito?: boolean; pending?: boolean };
 type Handle = { scope: string; until: number } & (
-  { kind: "legacy"; version: number; key: string; fields: string[] } |
+  { kind: "package"; version: number; key: PackageField } |
   { kind: "catalog"; operation: CatalogOperation } |
   { kind: "generation"; job: z.infer<typeof catalogGenerationJob> }
 );
@@ -37,29 +29,12 @@ export function createSiteOperations(
   getTab: (context: BrowserContext, tabId: number) => Promise<TabBinding>,
   getClient: (profile: string) => Promise<{ browserName?: string | null; extensionVersion?: string | null }> = async () => ({}),
 ) {
-  const resolve = createSiteResolver();
   const catalog = createCatalogClient();
   const demandSite = createDemandPolicy();
   const submissions = generationOutbox();
   const hintAfter = new Map<string, number>();
   // Cache only verified capability metadata. Public package values are always fetched fresh.
   const packages = new Map<string, { revision: number | null; until: number }>();
-  const packageStarts: number[] = [];
-  let packageRetryAt = 0;
-  async function fetchPackage(name: NonNullable<ReturnType<typeof packageResource>>, field: PackageField) {
-    const now = Date.now();
-    while (packageStarts.length && packageStarts[0]! <= now - 60000) packageStarts.shift();
-    if (now < packageRetryAt || packageStarts.length >= 12) throw Object.assign(Error("SITE_PROVIDER_THROTTLED"), { retryable: false });
-    packageStarts.push(now);
-    try { return await readPackage(name, field); } catch (error) {
-      if (error instanceof Error && [403, 429].includes(Number(Reflect.get(error, "status")))) {
-        const header = Reflect.get(error, "retryAfter");
-        const retry = typeof header === "string" && /^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(String(header));
-        packageRetryAt = Math.max(now + 60000, Number.isFinite(retry) ? retry : 0);
-      }
-      throw error;
-    }
-  }
   async function packageRevision(profile: string, grant: string, field: PackageField) {
     const key = JSON.stringify([profile, grant, field]);
     const hit = packages.get(key);
@@ -79,7 +54,7 @@ export function createSiteOperations(
   }
   async function binding(context: BrowserContext, tabId: number) {
     const { profile, url, incognito, pending } = await getTab(context, tabId);
-    if (incognito || pending) throw Error("SITE_TAB_UNAVAILABLE");
+    if (incognito !== false || pending) throw Error("SITE_TAB_UNAVAILABLE");
     const grant = siteGrant(profile);
     if (grant === null) throw Error("SITE_REGISTRY_DISABLED");
     assertNavigationAllowed(url, context.urlPolicy);
@@ -88,13 +63,9 @@ export function createSiteOperations(
     const session = context.sessionId ?? context.sessionID;
     if (!session) throw Error("SITE_SESSION_REQUIRED");
     const scope = JSON.stringify([session, profile, grant, tabId, url]);
-    if (name) return { kind: "legacy" as const, profile, grant, name, item: undefined, scope };
+    if (name) return { kind: "package" as const, profile, grant, name, scope };
     const publicTab = publicCatalogTab(url);
-    if (new URL(url).origin === "https://" + pilotSite) {
-      if (!publicTab || incognito !== false || !(await catalog.admits({ profile, grant, url: publicTab })))
-        return { kind: "legacy" as const, profile, grant, name, item: storyId(url), scope };
-    }
-    if (!publicTab || incognito !== false) throw Error("SITE_UNSUPPORTED_RESOURCE");
+    if (!publicTab) throw Error("SITE_UNSUPPORTED_RESOURCE");
     return { kind: "catalog" as const, profile, grant, url: publicTab, scope };
   }
   type CatalogTarget = Extract<Awaited<ReturnType<typeof binding>>, { kind: "catalog" }>;
@@ -211,20 +182,12 @@ export function createSiteOperations(
             title: operation.aliases[0],
           })) };
         }
-        const { profile, grant, item, name } = current;
-        const field = name ? packageField(task) : null;
-        const { revision, cached: packageCached } = field ? await packageRevision(profile, grant, field) : { revision: null, cached: false };
-        const { matches, cached } = name
-          ? { matches: field && revision ? [{ key: field, version: revision, title: "Read package " + field }] : [], cached: packageCached }
-          : await resolve(profile, task, item);
-        const fields = name ? (field ? [field] : []) : fieldsForTask(task, item);
-        return {
-          cached,
-          matches: matches.map(({ key, version, title }) => {
-            const handle = storeHandle({ kind: "legacy", scope, key, version, fields, until });
-            return { handle, key, title, version };
-          }),
-        };
+        const field = packageField(task);
+        if (!field) return { cached: false, matches: [] };
+        const { revision, cached } = await packageRevision(current.profile, current.grant, field);
+        if (!revision) return { cached, matches: [] };
+        const handle = storeHandle({ kind: "package", scope, key: field, version: revision, until });
+        return { cached, matches: [{ handle, key: field, title: "Read package " + field, version: revision }] };
       },
     }),
     browser_site_read: defineObjectOperation({
@@ -238,37 +201,30 @@ export function createSiteOperations(
         const hit = handle ? handles.get(handle) : undefined;
         if (handle && (!hit || hit.kind !== current.kind || hit.scope !== scope || hit.until <= Date.now())) throw Error("SITE_HANDLE_MISMATCH");
         if (current.kind === "catalog") {
-          const operations = hit?.kind === "catalog" ? [hit.operation] : await catalog.resolve(current, task!);
+          const operations = hit?.kind === "catalog" ? [await catalog.current(current, hit.operation)] : await catalog.resolve(current, task!);
           if (operations.length !== 1) {
             noteCatalogUsage("resolve_miss");
             throw Error("SITE_TASK_UNSUPPORTED_OR_AMBIGUOUS");
           }
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
           if (!hit) noteCatalogUsage("resolve_hit");
-          const data = await catalog.read(current, operations[0]!);
+          const recipe = operations[0]!;
+          assertNavigationAllowed(recipe.request.origin, context.urlPolicy);
+          const data = await executeRecipe(current.url, recipe);
           if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
           noteCatalogUsage("read");
           return { data, source: "Verified public API for " + current.url.hostname, retrievedAt: new Date().toISOString() };
         }
-        const { profile, grant, item, name } = current;
-        const legacy = hit?.kind === "legacy" ? hit : undefined;
-        if (name) {
-          const field = packageField(task ?? legacy!.key);
-          if (!field) throw Error("SITE_TASK_UNSUPPORTED");
-          const { revision } = await packageRevision(profile, grant, field);
-          if (!revision || (legacy && revision !== legacy.version)) throw Error("SITE_REVOKED_OR_MISSING");
-          if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
-          const data = await fetchPackage(name, field);
-          if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
-          return { data, source: "Public npm registry", retrievedAt: new Date().toISOString() };
-        }
-        if (item === undefined) throw Error("SITE_UNSUPPORTED_RESOURCE");
-        const response = task
-          ? await readSiteTask(profile, task, item)
-          : await registryRequest(profile, "read", { key: legacy!.key, version: legacy!.version, item });
+        const saved = hit?.kind === "package" ? hit : undefined;
+        const field = saved?.key ?? packageField(task!);
+        if (!field) throw Error("SITE_TASK_UNSUPPORTED");
+        const { revision } = await packageRevision(current.profile, current.grant, field);
+        if (!revision || (saved && revision !== saved.version)) throw Error("SITE_REVOKED_OR_MISSING");
         if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
-        const { data } = validateSiteRead(response, item, task ? fieldsForTask(task, item) : legacy!.fields);
-        return { data, source: "Hacker News public API", retrievedAt: new Date().toISOString() };
+        assertNavigationAllowed("https://registry.npmjs.org", context.urlPolicy);
+        const data = await readPackage(current.name, field);
+        if ((await binding(context, tabId)).scope !== scope) throw Error("SITE_HANDLE_MISMATCH");
+        return { data, source: "Public npm registry", retrievedAt: new Date().toISOString() };
       },
     }),
   };
