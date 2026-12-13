@@ -30,10 +30,6 @@ const receiver = http.createServer(async (req, res) => {
   assert.equal(req.headers.authorization, undefined);
   assert.doesNotMatch(JSON.stringify(input), /fixture-session-secret|Blue|Green|Local title/);
   let payload = { ok: true };
-  if (["/v1/catalog-request", "/v1/catalog-status"].includes(req.url)) {
-    assert.deepEqual(input, { v: 2, site: pageSite, receipt: input.receipt });
-    payload = { state: published || sharedPublished ? "ready" : "requested" };
-  }
   if (req.url.startsWith("/v1/community") && input.v === 2) {
     if (req.url === "/v1/community-publish") {
       assert.deepEqual(input, { v: 2, site: pageSite, base: 0, operations: [sharedList] });
@@ -233,15 +229,6 @@ try {
     return route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private</div></form></main>' });
   });
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
-  const requestPanel = await context.newPage();
-  await requestPanel.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
-    value: { writeText: async text => { globalThis.fixtureCopiedText = text; } },
-  }));
-  await requestPanel.goto(base + "/popup.html");
-  await requestPanel.getByRole("button", { name: "Generate API for " + pageSite }).click({ timeout: 10000 });
-  await requestPanel.getByText("Waiting for agent", { exact: true }).waitFor({ timeout: 8000 });
-  const prompted = await call("browser_observe", { mode: "read" });
-  assert.equal(prompted.result.siteGeneration?.action, "site.discover");
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/mail/u/0/#inbox" }] });
   const startingPages = context.pages();
   const createdPages = [];
@@ -283,8 +270,6 @@ try {
   context.off("page", trackPage);
   assert.equal(createdPages.length, 0, "even transient tabs are forbidden during the entire site API flow");
   assert.ok(context.pages().length === startingPages.length && startingPages.every(p => !p.isClosed()));
-  await requestPanel.getByText("API ready", { exact: true }).waitFor({ timeout: 18000 });
-  await requestPanel.close();
   await panel.locator(siteApis).evaluate(button => button.click());
   assert.equal(grants(), 1);
   await panel.locator(siteApis).click();
@@ -309,20 +294,13 @@ try {
     await recovered.locator("#open-assistance").click();
   };
   const recoveredToggle = recovered.locator(siteApis);
-  async function checkLegacyListing() {
-    await recovered.goto(base + "/popup.html");
-    const { result } = await recovered.evaluate(() => chrome.runtime.sendMessage({ type: "GET_GENERATION_SITES" }));
-    assert.equal(result.needsConsent, true, "A single legacy grant cannot authorize generation discovery");
-  }
   memory.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, fs.readFileSync(originFile, "utf8"), "legacy-pattern-grant");
-  await checkLegacyListing();
   await openAssistance();
   await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
   assert.equal(siteEnabled(profile), false, "A contribution-only grant cannot enable reads");
   assert.equal(grants(), 0);
 
   configureSite(profile, true);
-  await checkLegacyListing();
   await openAssistance();
   await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
   assert.equal(grants(), 0, "A reads-only grant cannot enable contribution");

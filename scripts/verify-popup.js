@@ -44,7 +44,6 @@ let siteSettings = { consentScope: fixtureConsentScope, mergedApisSupported: tru
 let siteSettingsBarrier;
 const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
 const registryTraffic = [];
-const generationProofs = new Map();
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadDelayMs = 0;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
@@ -86,21 +85,6 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/v1/demand-index") return res.end(JSON.stringify({
         v: 1, sites: [{ site: generationSite, routes: [[{ kind: "slug", name: "item" }]] }],
       }));
-      if (req.url === "/v1/catalog-request" || req.url === "/v1/catalog-status") {
-        let body = "";
-        for await (const chunk of req) body += chunk;
-        const { receipt } = JSON.parse(body);
-        assert.match(receipt, /^[a-f0-9-]{36}$/);
-        assert.deepEqual(JSON.parse(body), { v: 2, site: generationSite, receipt });
-        assert.ok(req.headers["x-install"]);
-        if (req.url === "/v1/catalog-status") {
-          assert.equal(req.headers["x-install"], generationProofs.get(receipt));
-          return res.end('{"state":"ready"}');
-        }
-        generationProofs.set(receipt, req.headers["x-install"]);
-        await new Promise(resolve => setTimeout(resolve, 400));
-        return res.end('{"state":"requested"}');
-      }
       throw Error(`Unexpected registry request: ${req.url}`);
     }
     if (req.url === "/fixture-bootstrap.js") { res.setHeader("Content-Type", "text/javascript"); res.end(`globalThis.chrome = { i18n: { getUILanguage: () => "en", getMessage: (key, values) => { let result = (${JSON.stringify(fixtureMessages)})[key] || key; for (const [index, value] of (Array.isArray(values) ? values : values === undefined ? [] : [values]).entries()) result = result.replaceAll("$" + (index + 1), value); return result; } }, storage: { local: { get: async () => ({localModelDeprecationDismissed:${storeFixture}}), set: async () => {} } }, runtime: { id: "fixture", getURL: value => value, getManifest: () => ({version:${JSON.stringify(fixtureVersion)}}), connect: () => ({onMessage:{addListener(){}},onDisconnect:{addListener(){}},disconnect(){}}), sendMessage: message => fetch("/rpc", {method:"POST",body:JSON.stringify(message)}).then(r=>r.json()) } };`); return; }
@@ -135,7 +119,6 @@ const server = http.createServer(async (req, res) => {
         result = { result: siteSettings };
         await siteSettingsBarrier;
       }
-      else if (message.type === "GET_GENERATION_SITES") result = { result: { sites: [] } };
       else if (message.type === "SET_SITE_APIS") {
         assert.equal(siteSettings.mergedApisSupported, true);
         assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
@@ -285,19 +268,16 @@ async function verifySiteApis(screenshotDir) {
         assert.equal(memory.recordStep({ action: "navigate", hostname, profileId }).accepted, true);
     } finally { memory.close(); }
     await panel.reload();
-    const generate = list.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) });
-    await generate.waitFor();
-    await list.getByText(unsupportedSite, { exact: true }).waitFor();
-    await generate.click();
-    await list.getByText(fixtureMessages.generateApiSending, { exact: true }).waitFor();
-    await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
+    await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).waitFor();
+    assert.equal(await list.getByRole("button").count(), 1, "Saved actions add no extra generation controls");
+    await sites.fill(generationSite);
+    await list.getByRole("button").click();
+    await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
     assert.ok((await panel.evaluate(() => globalThis.fixtureCopiedText)).includes(generationSite));
-    await list.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", unsupportedSite) }).waitFor();
+    assert.deepEqual(registryTraffic, [], "Copying a saved site stays local");
     const { enabled, sharing } = (await message("GET_SITE_SETTINGS")).result;
     assert.equal(enabled && sharing, true);
-    await capture("c-requested");
-    await list.getByText(fixtureMessages.generateApiReady, { exact: true }).waitFor();
-    assert.deepEqual(registryTraffic, ["/v1/catalog-request", "/v1/catalog-status"]);
+    await capture("c-copied");
 
     await panel.locator("#open-settings").click();
     await panel.locator("#open-assistance").click();
@@ -306,19 +286,6 @@ async function verifySiteApis(screenshotDir) {
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     assert.equal(await panel.locator(".popup-assistance .compact-upload [role=switch]").count(), 1);
     await capture("d-settings");
-
-    await panel.reload();
-    await generate.click();
-    await list.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
-    await panel.close();
-    await new Promise(resolve => setTimeout(resolve, 5200));
-    assert.deepEqual(registryTraffic.slice(2), ["/v1/catalog-request"], "Closing a queued popup stops status polling");
-    const reopened = await context.newPage();
-    await reopened.goto(`chrome-extension://${extensionId}/popup.html`);
-    await reopened.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
-    await reopened.getByText(fixtureMessages.generateApiReady, { exact: true }).waitFor();
-    assert.deepEqual(registryTraffic.slice(2), ["/v1/catalog-request", "/v1/catalog-status"],
-      "Reopening the popup resumes the existing request without generating twice");
   } finally {
     await cleanup();
     if (priorRegistry === undefined) delete process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR;
@@ -414,7 +381,6 @@ try {
   const isSiteSettings = request => request.url().endsWith("/rpc") && request.postDataJSON()?.type === "GET_SITE_SETTINGS";
   await Promise.all([page.waitForResponse(response => isSiteSettings(response.request())), openReviewFixture(beforeReview)]);
   assert.equal(await generateApis.count(), 0, "Site APIs are hidden until enabled in Settings");
-  assert.equal(requests.some(request => request.type === "GET_GENERATION_SITES"), false);
   siteSettings = { ...siteSettings, enabled: true, sharing: true };
   // The bridge can connect after networkidle. Hold the separate settings reply
   // so both the loading state and the enabled render are observed in order.
@@ -423,7 +389,6 @@ try {
   try {
     await Promise.all([page.waitForRequest(isSiteSettings), page.reload()]);
     assert.equal(await generateApis.count(), 0, "API generation stays hidden while consent is loading");
-    assert.equal(requests.some(request => request.type === "GET_GENERATION_SITES"), false);
   } finally {
     siteSettingsBarrier = undefined;
     settingsReply.resolve();
@@ -444,13 +409,6 @@ try {
   assert.equal(profileReads(), 1, "an explicit copy resolves the exact profile once");
   assert.equal(await reviewPrompt.count(), 0);
   assert.equal(storeReads, 0);
-  failedSummaryTypes.add("GET_GENERATION_SITES");
-  await page.reload();
-  const generationRegion = agentTools.getByRole("region", { name: fixtureMessages.generateApisTitle });
-  await generationRegion.getByText(fixtureMessages.generateApisLoadFail).waitFor();
-  failedSummaryTypes.delete("GET_GENERATION_SITES");
-  await generationRegion.getByRole("button", { name: fixtureMessages.retry }).click();
-  await generationRegion.getByText(fixtureMessages.generateApisLoadFail).waitFor({ state: "hidden" });
   assert.equal(await copyPrompt.isEnabled(), true);
   siteSettings = { ...siteSettings, enabled: false, sharing: false };
   await openReviewFixture({ ...eligibleReview, multipleDays: false });
@@ -1016,31 +974,6 @@ try {
   await page.locator(".back-button").click();
   await page.locator("#open-settings").click();
   await page.getByRole("heading", { name: fixtureMessages.permissionsTitle, exact: true }).waitFor();
-  const legacyRequests = [];
-  let retryAt;
-  await page.route("**/rpc", async route => {
-    const message = route.request().postDataJSON();
-    if (message.type === "GET_GENERATION_SITES") return route.fulfill({ json: { result: { sites: [generationSite], scope: fixtureConsentScope } } });
-    if (message.type !== "REQUEST_SITE_GENERATION") return route.fallback();
-    if (retryAt) return route.fulfill({ json: { result: { state: "throttled", retryAt } } });
-    legacyRequests.push(message.params);
-    return route.fulfill({ json: { result: { state: "requested" } } });
-  });
-  await page.clock.install();
-  await page.goto(popupUrl);
-  await page.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) }).click();
-  await page.getByText(fixtureMessages.generateApiRequested, { exact: true }).waitFor();
-  await page.clock.fastForward(6000);
-  assert.deepEqual(legacyRequests, [{ site: generationSite, scope: fixtureConsentScope }], "Older hosts without receipts get no status RPC");
-  await page.reload();
-  const retryGeneration = page.getByRole("button", { name: fixtureMessages.generateApiFor.replace("$1", generationSite) });
-  await retryGeneration.waitFor();
-  retryAt = await page.evaluate(() => Date.now() + 60000);
-  await retryGeneration.click();
-  await page.getByText(fixtureMessages.generateApiRetryAt.split("$1")[0], { exact: false }).waitFor();
-  assert.equal(await retryGeneration.count(), 0);
-  await page.clock.fastForward(61000);
-  await retryGeneration.waitFor();
   assert.deepEqual(errors, []);
   await verifySiteApis(path.join(root, "reports/popup-review"));
   if (!process.argv.includes("--screenshots")) {

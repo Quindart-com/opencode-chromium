@@ -37,10 +37,6 @@ export class RuntimeMemory extends RuntimeInteraction {
     const pattern = typeof reply === "string" ? reply : null;
     const value = await this.observeValue(args, tabId, session, undefined, pattern !== null);
     const { matched, ...view } = record(value);
-    if (typeof view.url === "string" && decision.generationUrl === view.url) {
-      return { ...view, siteGeneration: { action: "site.discover", tabId,
-        instruction: "Use site.discover on this tab. Reuse working operations. Test changes locally with site.test validateOnly:true, fix issues, then submit safe definitions via site.share under the Site APIs opt-in. Keep cookies and page values in the browser. For private or explicitly local work use localOnly:true and site.save." } };
-    }
     const ticket = demand && typeof view.view === "string" && view.view.length ? demand :
       pattern && typeof matched === "number" && matched > 0 ? pattern : null;
     if (ticket && typeof view.url === "string")

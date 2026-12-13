@@ -46,9 +46,9 @@ full URLs or URL paths, and accessibility trees.
 
 ## Contributing task patterns
 
-Action Memory alone keeps sharing off. Turning on **Site APIs** in Settings shows **Generate APIs** and enables public reads and contributions for this profile. The popup ranks sites locally and sends the selected hostname when you request generation. Reopen the popup within 15 minutes to resume a pending request.
+Action Memory alone keeps sharing off. Turning on **Site APIs** in Settings shows **Generate APIs** and enables public reads and contributions for this profile. Copying the prompt stays local and works without Action Memory.
 
-While Action Memory is recording and Site APIs is on, successful agent reads on supported public routes can contribute the site and a coarse usage count or read category. The registry uses these signals to prioritize public APIs. Contributions exclude full URLs, page text and typed values. Turning Site APIs off stops reads and contributions, clears pending generation keys and queues withdrawal of recent contributions. See the [privacy policy](PRIVACY.md).
+While Action Memory is recording and Site APIs is on, successful agent reads on supported public routes can contribute the site and a coarse usage count or read category. The registry uses these signals to prioritize public APIs. Contributions exclude full URLs, page text and typed values. Turning Site APIs off stops reads and contributions and queues withdrawal of recent contributions. See the [privacy policy](PRIVACY.md).
 
 ### Named page operations
 

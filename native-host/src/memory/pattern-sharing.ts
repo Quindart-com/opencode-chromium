@@ -32,9 +32,7 @@ export class PatternSharing {
         profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL, PRIMARY KEY(profile, origin));
       CREATE TABLE IF NOT EXISTS pattern_consent_v2 (
         profile TEXT PRIMARY KEY, origin TEXT NOT NULL, grant_id TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS generation_pending_v1 (
-        profile TEXT NOT NULL, grant_id TEXT NOT NULL, site TEXT NOT NULL, receipt TEXT NOT NULL,
-        secret TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(profile,site));
+      DROP TABLE IF EXISTS generation_pending_v1;
       CREATE TABLE IF NOT EXISTS pattern_signers_v1 (
         id TEXT PRIMARY KEY, profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL,
         site TEXT NOT NULL, period INTEGER NOT NULL, secret TEXT NOT NULL, withdrawing INTEGER NOT NULL DEFAULT 0,
@@ -102,7 +100,6 @@ export class PatternSharing {
         // Also revoke a previously configured destination after a destination change.
         this.deps.disableReads?.(profile);
         this.db.prepare("DELETE FROM pattern_consent_v2 WHERE profile=?").run(profile);
-        this.db.prepare("DELETE FROM generation_pending_v1 WHERE profile=?").run(profile);
         this.db.prepare("DELETE FROM pattern_usage_v2 WHERE profile=? AND attempted=0").run(profile);
         this.db.prepare("UPDATE pattern_usage_v2 SET withdrawing=1,due=0,attempts=0 WHERE profile=?").run(profile);
         this.db.prepare("DELETE FROM pattern_signers_v1 WHERE profile=? AND attempted=0").run(profile);
@@ -174,7 +171,6 @@ export class PatternSharing {
   async flush() {
     if (this.sending) return;
     const profile = this.deps.activeProfile(), origin = this.origin(), now = this.deps.now();
-    this.db.prepare("DELETE FROM generation_pending_v1 WHERE expires <= ?").run(now);
     this.db.prepare("DELETE FROM pattern_signers_v1 WHERE period < ?").run(patternWindow(now) - 1);
     this.db.prepare("DELETE FROM pattern_usage_v2 WHERE period < ?").run(patternWindow(now) - 1);
     if (!profile) return;

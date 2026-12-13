@@ -25,7 +25,6 @@ import { configureNetworkFamilyFallback } from "./network-policy.ts";
 import type { RelayState } from "./rpc-relay.ts";
 import { RpcRelay } from "./rpc-relay.ts";
 import { DISABLE_MODEL_ENV,getSemanticSettings } from "./semantic-settings.ts";
-import { createSiteGeneration } from "./site-generation.ts";
 import { createUploadFiles } from "./uploads.ts";
 import { createTelemetry,runtimeSample } from "./telemetry/index.ts";
 import { decisionSample,embeddingModel } from "./telemetry/usage.ts";
@@ -159,8 +158,6 @@ function reconcileSiteApis(profile: string) {
   // the popup asks before turning the merged Site APIs setting back on.
   if (reading !== Boolean(patterns.grant(profile))) patterns.configure(profile, false);
 }
-const siteGeneration = memoryStore && createSiteGeneration(memoryStore.db, () => activeProfileId,
-  profile => siteEnabled(profile) ? patterns?.grant(profile) : null);
 const uploadFiles = createUploadFiles();
 let firefoxHost: Promise<ReturnType<typeof createFirefoxHost>> | undefined;
 const relay: RpcRelay = new RpcRelay({
@@ -180,8 +177,6 @@ const relay: RpcRelay = new RpcRelay({
       const { createRepositoryStar } = await import("./repository-star.ts");
       return createRepositoryStar().confirm();
     }
-    if (method === "siteSettings.generationSites") return siteGeneration?.list() ?? { sites: [] };
-    if (method === "siteSettings.requestGeneration") return siteGeneration?.request(params) ?? { state: "unavailable" };
     if (["siteSettings.status", "siteSettings.configureApis", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
       if (profile === null) throw Error("No active browser profile");
@@ -295,14 +290,6 @@ async function handleMemoryHostMethod(method: string, input: unknown, fromExtens
     const grant = patterns.grant(activeProfileId);
     if (!grant) return null;
     const profile = activeProfileId;
-    const queued = siteGeneration?.requested(profile, grant);
-    if (queued?.length) {
-      const tab = record(await relay.requestExtension("getTab", { sessionId: params.sessionId, tabId: params.tabId, patternContext: true }));
-      if (tab.controlled === true && tab.sessionId === params.sessionId && tab.id === params.tabId && tab.incognito === false &&
-          !tab.pendingUrl && typeof tab.url === "string" && tab.url.startsWith("https://") && queued.includes(new URL(tab.url).hostname) &&
-          activeProfileId === profile && patterns.grant(profile) === grant && siteEnabled(profile))
-        return { generationUrl: tab.url };
-    }
     return patterns.beginRead(profile, grant, params.sessionId, params.tabId, params.query);
   }
   if (method === "memory.confirmReadPattern") {

@@ -1,11 +1,7 @@
 import { browser } from "wxt/browser";
 import { useEffect, useState } from "react";
-import type { SiteGenerationCandidates, SiteGenerationResult, SiteGenerationState } from "../../../src/shared/rpc.ts";
 import { t } from "../../i18n";
 import { sendMessage, type Profile } from "./api";
-import usePopupQuery from "./usePopupQuery";
-
-type GenerationReply = { result?: SiteGenerationResult };
 
 // Never put page paths, credentials, queries or arbitrary user text in a prompt.
 function hostname(input: string) {
@@ -62,17 +58,7 @@ export default function GenerateApis() {
     try { await navigator.clipboard.writeText(prompt); setFeedback("apiPromptCopied"); }
     catch { setFeedback("apiPromptManual"); setManual(prompt); }
   }
-  const [painted, setPainted] = useState(false);
-  useEffect(() => {
-    if (painted) return;
-    let next = 0;
-    // Let the connected popup paint before starting background memory work.
-    const first = window.requestAnimationFrame(() => { next = window.requestAnimationFrame(() => setPainted(true)); });
-    return () => { window.cancelAnimationFrame(first); window.cancelAnimationFrame(next); };
-  }, [painted]);
-  const { data, state, retry } = usePopupQuery<SiteGenerationCandidates>("GET_GENERATION_SITES", "result", painted);
   const value = target ?? page?.site ?? "";
-  const issue = state === "error" ? "generateApisLoadFail" : data?.indexUnavailable ? "generateApiIndexUnavailable" : null;
   return <section className="generate-apis" aria-labelledby="generate-apis-title">
     <div className="api-prompt-heading">
       <h3 id="generate-apis-title">{t("generateApisTitle")}</h3>
@@ -85,75 +71,5 @@ export default function GenerateApis() {
     </div>
     {feedback && <p role="status">{t(feedback)}</p>}
     {manual && <textarea aria-label={t("apiPromptManual")} readOnly value={manual} onFocus={event => event.target.select()} />}
-    {issue ? <div className="split-actions"><p role="status">{t(issue)}</p>
-      <button className="button-mini" type="button" onClick={retry}>{t("retry")}</button></div>
-      : data?.scope && !data.needsConsent && data.sites.length > 0 && <ul>{data.sites.map(site =>
-        <GenerationRow key={data.scope + site} site={site} scope={data.scope!} copy={copy}
-          pending={data.pending?.find(item => item.site === site)?.receipt}
-          unavailable={data.unavailable?.includes(site) === true} />)}</ul>}
   </section>;
-}
-
-function GenerationRow({ site, scope, pending, unavailable, copy }: {
-  copy(site: string): Promise<void>;
-  pending: string | undefined;
-  site: string; scope: string; unavailable: boolean;
-}) {
-  const [state, setState] = useState<SiteGenerationState | "sending" | "failed" | null>(pending ? "requested" : null);
-  const [receipt, setReceipt] = useState(pending);
-  const [retryAt, setRetryAt] = useState<number>();
-  const retryable = state === "failed" || state === "index_unavailable" || state === "unavailable";
-  const disabled = unavailable || state === "sending" || state === "requested" || state === "ready" || state === "throttled";
-  useEffect(() => {
-    if (state !== "throttled") return;
-    const timer = window.setTimeout(() => setState("failed"), Math.max(0, (retryAt ?? 0) - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [state, retryAt]);
-  useEffect(() => {
-    // Older hosts can queue a request but do not return a status receipt.
-    if (state !== "requested" || !receipt || unavailable) return;
-    let active = true, timer = 0, delay = 5000;
-    const deadline = Date.now() + 10 * 60_000;
-    async function poll() {
-      const response = await sendMessage<GenerationReply>({
-        type: "REQUEST_SITE_GENERATION", params: { site, scope, receipt },
-      }).catch(() => null);
-      if (!active) return;
-      const next = response?.result?.state;
-      if (next && next !== "requested") {
-        setRetryAt(response?.result?.retryAt);
-        setState(next);
-      }
-      else if (Date.now() >= deadline) setState("failed");
-      else {
-        delay = Math.min(delay * 6, 180_000);
-        timer = window.setTimeout(poll, Math.min(delay, deadline - Date.now()));
-      }
-    }
-    timer = window.setTimeout(poll, delay);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [state, receipt, site, scope, unavailable]);
-  async function request() {
-    void copy(site);
-    setState("sending");
-    try {
-      const { result } = await sendMessage<GenerationReply>({
-        type: "REQUEST_SITE_GENERATION", params: { site, scope },
-      });
-      setReceipt(result?.receipt);
-      setRetryAt(result?.retryAt);
-      setState(result?.state ?? "failed");
-    } catch { setState("failed"); }
-  }
-  const label = state === "throttled" && retryAt ? t("generateApiRetryAt", new Date(retryAt).toLocaleTimeString()) :
-    t(state === "sending" ? "generateApiSending" : state === "requested" ? "generateApiRequested" :
-    state === "ready" ? "generateApiReady" : unavailable || state === "unavailable" ? "generateApiUnavailable" : "generateApi");
-  return <li>
-    <div className="generate-api-row"><span>{site}</span>
-      {state === "unavailable" && !unavailable && <span role="status">{label}</span>}
-      {disabled ? <span role="status">{label}</span> : <button className="button-mini" type="button" aria-label={t("generateApiFor", site)}
-        onClick={event => { if (event.nativeEvent.isTrusted) void request(); }}>{retryable ? t("retry") : label}</button>}
-    </div>
-    {state === "index_unavailable" && <p role="status">{t("generateApiIndexUnavailable")}</p>}
-  </li>;
 }

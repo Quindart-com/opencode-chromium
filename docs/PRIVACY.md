@@ -29,13 +29,7 @@ in Settings.
 off. Turn on Site APIs in Settings to show Generate APIs and enable public reads
 and contributions for the current browser profile and registry.
 
-- **Generation.** The popup ranks sites locally from successful recorded
-  actions. Using **Copy & queue** sends the chosen hostname to the shared
-  registry. The host saves a request receipt and its own
-  per-request signing key locally to resume progress after a restart. The key
-  expires after 15 minutes and is removed on completion or opt-out.
-
-- **Local operations.** Copying a prompt includes the exact extension profile ID,
+- **Local operations.** Copying a prompt stays local. It includes the exact extension profile ID,
   selected hostname and matching active tab ID. Local discovery and calls with
   `localOnly:true` and local saves do not contact the catalog. Turning off Site APIs
   removes saved drafts. Page reads may return signed-in content to the agent.
@@ -45,7 +39,7 @@ and contributions for the current browser profile and registry.
   Publication includes the hostname and generic names and structural selectors
   from a fixed vocabulary, or a legacy field mapping. Use local-only generation
   for a private hostname. The current mapping is public
-  until replaced or revoked. Opting out clears local requests and stops future
+  until replaced or revoked. Opting out stops future
   sharing. It does not retract a published mapping. A pending replacement records
   a pseudonymous signing identity and can be confirmed for 24 hours. A page read
   can return visible signed-in content to the connected agent. Page values, full

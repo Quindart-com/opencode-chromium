@@ -314,9 +314,9 @@ Anonymous diagnostics are on by default. When permitted, the native host sends r
 
 ## Site APIs
 
-Site APIs is off by default. Turn on **Site APIs** in Settings to show **Generate APIs** and enable public reads and contributions for the current profile. The popup ranks sites locally and sends the selected hostname to the shared registry when you request generation. Reopen the popup within 15 minutes to resume a pending request.
+Site APIs is off by default. Turn on **Site APIs** in Settings to show **Generate APIs** and enable public reads and contributions for the current profile. Copying the prompt stays local and works without Action Memory.
 
-Under **Generate APIs**, check the current hostname or enter up to ten comma-separated sites. Click **Copy agent prompt** and paste it into your connected agent. The prompt includes your browser profile and the active tab ID for the matching site. This works with Action Memory off. **Copy & queue** also requests generation for a saved hostname.
+Under **Generate APIs**, check the current hostname or enter up to ten comma-separated sites. Click **Copy agent prompt** and paste it into your connected agent. The prompt includes your browser profile and the active tab ID for the matching site.
 
 The agent tests [named operations](docs/action-memory.md#named-page-operations) on the existing tab and automatically submits verified definitions to the public catalog under your Site APIs opt-in. The page can use its normal signed-in session. Cookies, page values and account identifiers stay out of the recipe. Ask for local-only generation to keep a draft private. Existing single-record recipes remain available through `site.page`.
 

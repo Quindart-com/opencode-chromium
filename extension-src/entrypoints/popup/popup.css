@@ -846,11 +846,6 @@ body:has(.compact-popup) { container: popup / inline-size; width: 380px; overflo
 .compact-popup .api-prompt input { min-width: 0; min-height: 32px; flex: 1; padding: 6px 8px; }
 .compact-popup .api-prompt button { max-width: 55%; padding: 5px 9px; white-space: normal; }
 .compact-popup .generate-apis textarea { width: 100%; height: 76px; color: var(--text); background: var(--input-bg); font: inherit; }
-.compact-popup .generate-api-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 12px; }
-.compact-popup .generate-api-row > span { overflow-wrap: anywhere; }
-.compact-popup .generate-api-row .button-mini { flex-shrink: 0; }
-.compact-popup .generate-api-confirm { padding: 3px 0 6px; }
-.compact-popup .generate-api-confirm .button-mini { margin-inline-end: 6px; }
 .compact-popup .browser-tools .capability-button { align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; font-size: 12px; }
 .compact-popup .capability-button > span { flex: 1; font-weight: 500; }
 .compact-popup .capability-button > small { text-align: end; }

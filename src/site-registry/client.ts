@@ -121,13 +121,13 @@ export function openRegistryResponse(url: string, options: RequestOptions, body?
   });
 }
 
-export async function signedRegistryRequest(registryOrigin: string, route: ReadRoute | "patterns" | "forget-patterns" | "catalog-request" | "catalog-status", input: unknown, key: Buffer | string, signal?: AbortSignal) {
+export async function signedRegistryRequest(registryOrigin: string, route: ReadRoute | "patterns" | "forget-patterns", input: unknown, key: Buffer | string, signal?: AbortSignal) {
   // Only a category-free deletion may use the signer's original destination after opt-out.
   if (!validOrigin(registryOrigin)) throw Error("SITE_DESTINATION_CHANGED");
   if (route === "forget-patterns") {
     if (!validPatternBatch(input, Date.now(), true)) throw Error("SITE_INVALID_WITHDRAWAL");
   } else if (registryOrigin !== configuredRegistryOrigin()) throw Error("SITE_DESTINATION_CHANGED");
-  if ((route === "community" || route === "community-publish" || route === "catalog-request" || route === "catalog-status") &&
+  if ((route === "community" || route === "community-publish") &&
       !z.object({ site: communitySite }).safeParse(input).success) throw Error("SITE_PRIVATE_HOST");
   const pub = createPublicKey(key).export({ format: "jwk" });
   const owner = Buffer.concat([
