@@ -31,8 +31,9 @@ test("custom executable discovery distinguishes installations from stale configu
       installed: process.platform !== "linux", supported: process.platform !== "linux",
     });
     process.env[harnessEnv("antigravity", "EXECUTABLE")] = desktop;
-    fs.writeFileSync(harnessConfigPath("antigravity"), '{"mcpServers":{"opencode-browser-plugin":{"command":"node"}}}');
-    expect(detectHarnesses(root, { versions: false }).find(row => row.id === "antigravity")).toMatchObject({
+    const dir = path.join(root, "runtime");
+    fs.writeFileSync(harnessConfigPath("antigravity"), JSON.stringify({ mcpServers: { "opencode-browser-plugin": { command: "node", args: [path.join(dir, "mcp.mjs")] } } }));
+    expect(detectHarnesses(root, { versions: false, dir }).find(row => row.id === "antigravity")).toMatchObject({
       installed: true, detected: true, supported: true, managed: true, restart: "desktop",
     });
     expect(rows.find(row => row.id === "claude-code")?.installed).toBe(false);
@@ -47,6 +48,28 @@ test("custom executable discovery distinguishes installations from stale configu
     expect(path.dirname(root)).toBe(path.resolve(os.tmpdir()));
     expect(path.basename(root)).toStartWith("browser-discovery-");
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Windsurf prefers the Devin config and falls back to an existing Windsurf config", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "windsurf-discovery-"));
+  const override = harnessEnv("windsurf", "CONFIG");
+  const previous = Object.fromEntries([override, "APPDATA", "XDG_CONFIG_HOME"].map(key => [key, process.env[key]]));
+  try {
+    delete process.env[override];
+    process.env.APPDATA = path.join(home, "roaming");
+    process.env.XDG_CONFIG_HOME = path.join(home, "xdg");
+    const current = path.join(process.platform === "win32" ? process.env.APPDATA : process.env.XDG_CONFIG_HOME, "devin/mcp_config.json");
+    const legacy = path.join(home, ".codeium/windsurf/mcp_config.json");
+    expect(harnessConfigPath("windsurf", home)).toBe(current);
+    for (const file of [legacy, current]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "{}\n");
+      expect(harnessConfigPath("windsurf", home)).toBe(file);
+    }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 

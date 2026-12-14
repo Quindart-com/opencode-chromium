@@ -142,6 +142,8 @@ export class NativeRpc {
         if (id !== undefined) this.#post({ jsonrpc: "2.0", id, result });
       } catch (error) {
         const fields = record(error);
+        if (message.method === "inputGesture" && fields.code === "TIMEOUT" && record(fields.details).phase === "extension handler")
+          fields.details = { ...record(fields.details), inputCleanup: "pending" };
         if (id !== undefined) this.#post({ jsonrpc: "2.0", id, error: { code: -32000, message: error instanceof Error ? error.message : String(error), data: { code: fields.code, uncertain: fields.uncertain, retryable: fields.retryable, executionState: fields.executionState, details: fields.details } } });
       }
       return;

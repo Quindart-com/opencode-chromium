@@ -15,7 +15,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { runtimeDirectory as runtimeDir } from "../control/state.ts";
 import { chooseNodeRuntime } from "../shared/node-runtime.ts";
-import { browserIds,BROWSERS,browserUserDataRoot,installedBrowsers,nativeMessagingDir,windowsRegistryKey } from "./browsers.ts";
+import { browserIds,BROWSERS,browserUserDataRoot,chromiumExtensionPreferences,installedBrowsers,matchesExtensionIdentity,nativeMessagingDir,windowsRegistryKey } from "./browsers.ts";
 
 const HOST_NAME = PRODUCT.nativeHost;
 export const FIREFOX_EXTENSION_ID = PRODUCT.firefoxExtensionId;
@@ -102,21 +102,12 @@ function detectExtensionIds(browser: string): string[] {
   if (!root || !fs.existsSync(root)) return [];
 
   const ids = new Set<string>();
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    for (const preferencesFile of ["Secure Preferences", "Preferences"]) {
-      const preferences = readJsonIfPresent(path.join(root, entry.name, preferencesFile));
-      const settings = record(record(preferences?.extensions).settings);
-      if (!settings || typeof settings !== "object") continue;
-
-      for (const [id, extension] of Object.entries(settings)) {
-        const value = record(extension);
-        const name = String(record(value.manifest).name ?? "");
-        const extensionPath = String(value.path ?? "");
-        if (/opencode-browser-plugin|opencode-chromium/i.test(name) || /opencode-browser-plugin|opencode-chromium/i.test(extensionPath) || /Opencode-Plugins/i.test(extensionPath)) {
-          ids.add(id);
-        }
-      }
+  for (const { settings } of chromiumExtensionPreferences(root)) {
+    for (const [id, extension] of Object.entries(record(settings))) {
+      const value = record(extension);
+      const name = String(record(value.manifest).name ?? "");
+      const extensionPath = String(value.path ?? "");
+      if (matchesExtensionIdentity(name, extensionPath, true)) ids.add(id);
     }
   }
 
@@ -163,14 +154,14 @@ export function planNativeHosts(targetDir = runtimeDir(), node = chooseNodeRunti
   const browsers = new Set([...installedBrowsers(), ...browserIds().filter(browser => readRegistration(browser, targetDir).registered)]);
   for (const browser of browsers) {
     const ids = resolveExtensionIds({ browser, targetDir }).extensionIds;
-    if (!ids.length && BROWSERS[browser]?.engine !== "gecko") ids.push("hdljmmpfnhojebplbbgdgejoobmjcbml");
+    if (!ids.length && BROWSERS[browser]?.engine !== "gecko") ids.push(PRODUCT.chromiumExtensionId);
     const id = BROWSERS[browser]?.engine === "gecko" ? "firefox" : browser;
     const filePath = process.platform === "win32" ? path.join(targetDir, `${HOST_NAME}.${id}.json`) : path.join(nativeMessagingDir(browser) ?? targetDir, `${HOST_NAME}.json`);
     if (seen.has(filePath)) continue; seen.add(filePath);
     add(filePath, manifestSource(browser, ids, hostPath, "OpenCode Browser native messaging host") + "\n");
     if (process.platform === "win32") registry.push({ key: requiredRegistryKey(browser), before: registryManifestPath(browser), after: filePath });
   }
-  return { changes, registry, hostPath, warnings: [] as string[] };
+  return { changes, registry, hostPath, warnings: browsers.size ? [] : ["Install a supported browser, then rerun setup to register its native host."] };
 }
 export function applyRegistryChanges(changes: RegistryChange[], restore = false) {
   const completed = [];
@@ -183,7 +174,7 @@ export function applyRegistryChanges(changes: RegistryChange[], restore = false)
     }
   } catch (error) {
     if (!restore) applyRegistryChanges(completed.reverse(), true);
-    throw error;
+    throw new Error("Rerun setup in a local Windows terminal under the same account as your browser to register the native host.", { cause: error });
   }
 }
 

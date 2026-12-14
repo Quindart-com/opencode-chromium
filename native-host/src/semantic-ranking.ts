@@ -2,7 +2,6 @@ import type { Tensor } from "@huggingface/transformers";
 import { createHash } from "node:crypto";
 import { DEFAULT_MODEL_ID } from "./semantic-models.ts";
 import { pageUnitSchema,type BaseRanking,type Extractor,type NormalizedUnit,type PageUnit,type RankedItem,type RankingOptions,type RankInput,type Reranker,type SemanticModel } from "./semantic-types.ts";
-export { SEMANTIC_MODELS } from "./semantic-models.ts";
 
 import { documentEmbeddingCache,embeddingPipelines,loadEmbedding,loadReranker,loadState,lruGet,lruSet,measureEmbedding,normalizeSearchStrategy,prepareSemanticModelLocal,queryEmbeddingCache,scheduleDeepUnload } from "./semantic-runtime.ts";
 import { DEFAULT_EMBEDDING_CANDIDATES,DEFAULT_MAX_RESULTS,DEFAULT_MAX_UNITS,DEFAULT_RERANK_CANDIDATES,DISABLE_MODEL_ENV,embeddingProfileFor,getSemanticSettings,modelById,semanticModelFor,truncateAndRenormalize } from "./semantic-settings.ts";

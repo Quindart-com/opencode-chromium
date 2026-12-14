@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { z } from "zod";
 import { createOpenCodeSetup } from "../../src/adapters/opencode/index.ts";
-import { mcpImageContent, sanitizeImagePayloads } from "../../src/adapters/mcp/server.ts";
+import { mcpImageContent, registerCoreTools, sanitizeImagePayloads } from "../../src/adapters/mcp/server.ts";
+import { responseMetadata } from "../../src/core/versions.ts";
 
 process.env.OPENCODE_BROWSER_MEMORY = "0";
 
@@ -20,6 +22,8 @@ function fakeRuntime({ artifactData } = {}) {
     run: async () => ({ ok: true, status: "completed", sessionId: "s" }),
     session: async () => ({ ok: true, status: "ready", sessionId: "s" }),
     finalize: async () => ({ ok: true, status: "completed", sessionId: "s" }),
+    // Registered runtimes are shared process-wide by the activity tracker.
+    approvals: new Map(),
     close() {},
   };
 }
@@ -108,6 +112,30 @@ test("payload sanitizers strip nested inline base64", () => {
   assert.equal(sanitized.result.mimeType, "image/png");
 });
 
+test("MCP compacts validation text and hints while preserving structured errors", async () => {
+  const runtime = fakeRuntime();
+  const validation = z.object({ label: z.string() }).safeParse({ label: 1 }).error;
+  runtime.run = async () => { throw validation; };
+  const tools = new Map();
+  await registerCoreTools({
+    registerTool(name, _schema, handler) { tools.set(name, handler); },
+    registerResource() {},
+  }, runtime, "s");
+  const run = tools.get("browser_run");
+  const invalid = await run({});
+  const error = { code: "INVALID_REQUEST", message: validation.message, retryable: false, uncertain: false };
+  assert.equal(JSON.stringify(invalid.structuredContent),
+    JSON.stringify({ ...responseMetadata(), ok: false, status: "invalid_request", sessionId: "s", error }));
+  assert.match(JSON.parse(invalid.content[0].text).error.message, /^label: /);
+
+  error.hint = "Check the step arguments with the selected profile and tab, then retry once.";
+  runtime.run = async () => ({ ok: false, status: "partial", sessionId: "s", tabId: 7,
+    results: [{ index: 2, result: { tabId: 7 }, error }] });
+  const partial = await run({});
+  assert.deepEqual(partial.structuredContent.results[0], { index: 2, result: { tabId: 7 }, error });
+  assert.equal(JSON.parse(partial.content[0].text).results[0].error.hint, "Check the arguments, profile and tab before retrying once.");
+});
+
 test("agent text drops only exact repeats and keeps every distinct value", async () => {
   const { agentText } = await import("../../src/adapters/image-content.ts");
   const url = "http://127.0.0.1/page";
@@ -131,4 +159,33 @@ test("agent text drops only exact repeats and keeps every distinct value", async
   // Partial result lists keep their original indexes, and a view without the header keeps url and title.
   assert.deepEqual(agentText({ results: [{ index: 3, ok: false }] }), { results: [{ index: 3, ok: false }] });
   assert.deepEqual(agentText({ result: { url, title: "Other", view: "no header" } }), { result: { url, title: "Other", view: "no header" } });
+  assert.equal(agentText({ result: { url: url.slice(0, -1), view } }).result.url, url.slice(0, -1));
+});
+
+test("compact observation text inherits only identical context and keeps structured fields", async () => {
+  const runtime = fakeRuntime();
+  const uri = "browser://sessions/s/artifacts/abc";
+  runtime.observe = async () => ({
+    ok: true, status: "observed", sessionId: "s", pluginVersion: "3.0.4", profileId: "p",
+    artifact: { uri, artifactId: "abc", sessionId: "s" },
+    result: { observation: { frameId: "main" }, elements: [
+      { node_id: "link", frameId: "main" }, { node_id: "in-frame", frameId: "child" },
+    ] },
+  });
+  const { tools, dispose } = await registeredOpenCodeTools(runtime);
+  try {
+    const response = await tools.get("browser_observe").execute({ mode: "visual", profile: "p" }, {});
+    const text = JSON.parse(response.output);
+    assert.equal(text.pluginVersion, undefined);
+    assert.equal(text.profileId, undefined);
+    assert.deepEqual(text.artifact, { uri });
+    assert.deepEqual(text.result.elements, [{ node_id: "link" }, { node_id: "in-frame", frameId: "child" }]);
+    assert.equal(text.result.observation.frameId, "main");
+    assert.equal(response.structuredContent.pluginVersion, "3.0.4");
+    assert.equal(response.structuredContent.profileId, "p");
+    assert.equal(response.structuredContent.artifact.artifactId, "abc");
+    assert.equal(response.structuredContent.result.elements[0].frameId, "main");
+  } finally {
+    await dispose();
+  }
 });

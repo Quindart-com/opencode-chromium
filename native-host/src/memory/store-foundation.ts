@@ -19,10 +19,10 @@ import { embedBufferFromRows } from "./rank.ts";
 import type { RecipeStep } from "./recipe.ts";
 import {
   canonicalRecipeSteps,
-  chainV2Fingerprint,
+  chainFingerprintScope,chainV2Fingerprint,
   parseRecipeJson,
   recipeRecord,
-  shortFingerprint
+  scopedChainFingerprint,shortFingerprint
 } from "./recipe.ts";
 import { SCHEMA_DDL } from "./schema.ts";
 import { buildSignature,fingerprintFor } from "./signature.ts";
@@ -105,6 +105,8 @@ export abstract class MemoryStoreFoundation {
       this.db.prepare("VACUUM INTO ?").run(`${databasePath(this.root)}.backup-${stamp}`);
       if (current < 2) this.writeMeta("legacy_v1_tagged", true);
     }
+    // Legacy events cannot identify the owner of every step in a finalized
+    // recipe. Only new captures use the fingerprint namespace used for recall.
     this.writeMeta("schema_version", SCHEMA_VERSION);
     this.meta = this._readMeta();
   }
@@ -247,12 +249,12 @@ export abstract class MemoryStoreFoundation {
       this._recordUsageEvent({ eventType: "action_recorded", actionId, chainId, success, durationMs, reason: errorCode ?? null, profileId });
       this._queueEmbedV2("action", fingerprint, chainSearchText(safeHostname, [{ action: safeAction, target_role: recipe.target_role, target_label: recipe.target_label }]));
     }
-    if (chainId != null && Number.isInteger(position)) this._appendChainStepV2(String(chainId), position, recipe, now);
+    if (chainId != null && Number.isInteger(position)) this._appendChainStepV2(String(chainId), position, recipe, now, profileId);
     return { accepted: true, fingerprint, actionId };
   }
 
-  _appendChainStepV2(chainId: string, position: number | null, recipe: RecipeStep, now: string) {
-    const fingerprint = shortFingerprint(`chain:${chainId}`);
+  _appendChainStepV2(chainId: string, position: number | null, recipe: RecipeStep, now: string, profileId: string | null) {
+    const fingerprint = scopedChainFingerprint(shortFingerprint(`chain:${chainId}`), profileId);
     const existing = prepareRows(this.db, "SELECT id, recipe_json FROM memory_chains_v2 WHERE fingerprint = ?", sqlProjection("id", "recipe_json")).get(fingerprint);
     if (!existing) {
       this.db.prepare(
@@ -273,20 +275,19 @@ export abstract class MemoryStoreFoundation {
 
   _finalizeChain({ chainId = null, success = true, durationMs = null, supersedes = null, profileId = null }: FinalizeOptions = {}) {
     if (!this._v2Gate() || chainId == null) return { accepted: false };
-    const fingerprint = shortFingerprint(`chain:${chainId}`);
+    const fingerprint = scopedChainFingerprint(shortFingerprint(`chain:${chainId}`), profileId);
     const chain = prepareRows(this.db, "SELECT id, recipe_json FROM memory_chains_v2 WHERE fingerprint = ?", sqlProjection("id", "recipe_json")).get(fingerprint);
     if (!chain) return { accepted: false };
     const steps = canonicalV2Steps(parseRecipeJson(chain.recipe_json));
     const hostname = steps.find((step) => step.hostname)?.hostname ?? null;
     const summary = chainSearchText(hostname, steps).slice(0, 256);
     const now = isoNow();
-    const canonicalFingerprint = chainV2Fingerprint(steps);
+    const canonicalFingerprint = scopedChainFingerprint(chainV2Fingerprint(steps), profileId);
     const existing = prepareRows(this.db, "SELECT id FROM memory_chains_v2 WHERE fingerprint = ?", sqlProjection("id")).get(canonicalFingerprint);
     let finalizedId = chain.id;
     if (existing && existing.id !== chain.id) {
       this.db.prepare("UPDATE memory_chains_v2 SET confirmed_count = confirmed_count + ?, failed_count = failed_count + ?, last_seen = ? WHERE id = ?")
         .run(success ? 1 : 0, success ? 0 : 1, now, existing.id);
-      this.profiles.inheritChain(existing.id, [chain.id]);
       this.db.prepare("DELETE FROM memory_chains_v2 WHERE id = ?").run(chain.id);
       finalizedId = existing.id;
     } else {
@@ -294,11 +295,12 @@ export abstract class MemoryStoreFoundation {
         .run(canonicalFingerprint, summary, JSON.stringify(steps), success ? 1 : 0, success ? 0 : 1, now, chain.id);
     }
     if (success && Number.isInteger(supersedes) && supersedes !== finalizedId) {
-      this.db.prepare("UPDATE memory_chains_v2 SET replaced_by = ? WHERE id = ? AND replaced_by IS NULL").run(finalizedId, supersedes);
-      this.db.prepare("UPDATE memory_chains_v2 SET supersedes = COALESCE(supersedes, ?) WHERE id = ?").run(supersedes, finalizedId);
+      const replaced = this.db.prepare("UPDATE memory_chains_v2 SET replaced_by = ? WHERE id = ? AND replaced_by IS NULL AND fingerprint GLOB ?")
+        .run(finalizedId, supersedes, chainFingerprintScope(profileId));
+      if (replaced.changes) this.db.prepare("UPDATE memory_chains_v2 SET supersedes = COALESCE(supersedes, ?) WHERE id = ?").run(supersedes, finalizedId);
     }
     this.profiles.attribute("chain", finalizedId, profileId);
-    if (success) finalizedId = this._mergeCompatibleV2Head(finalizedId, now);
+    if (success) finalizedId = this._mergeCompatibleV2Head(finalizedId, now, profileId);
     const finalized = prepareRows(this.db, "SELECT fingerprint, safe_summary, recipe_json FROM memory_chains_v2 WHERE id = ?", sqlProjection("fingerprint", "safe_summary", "recipe_json")).get(finalizedId);
     this._queueEmbedV2("chain", finalized?.fingerprint ?? canonicalFingerprint, finalized?.safe_summary ?? summary);
     this.profiles.attribute("chain", finalizedId, profileId);
@@ -306,19 +308,20 @@ export abstract class MemoryStoreFoundation {
     return { accepted: true, chainId: finalizedId, steps: steps.length, summary: finalized?.safe_summary ?? summary };
   }
 
-  _mergeCompatibleV2Head(chainId: number, now: string) {
-    const current = prepareRows(this.db, "SELECT id, recipe_json FROM memory_chains_v2 WHERE id = ? AND replaced_by IS NULL", sqlProjection("id", "recipe_json")).get(chainId);
+  _mergeCompatibleV2Head(chainId: number, now: string, profileId: string | null) {
+    const eligible = "replaced_by IS NULL AND safe_summary != '' AND confirmed_count > 0 AND failed_count = 0";
+    const current = prepareRows(this.db, `SELECT id, recipe_json FROM memory_chains_v2 WHERE id = ? AND ${eligible}`, sqlProjection("id", "recipe_json")).get(chainId);
     if (!current) return chainId;
     const currentSteps = canonicalV2Steps(parseRecipeJson(current.recipe_json));
     const hostname = currentSteps[0]?.hostname ?? null;
     if (!hostname) return chainId;
-    const candidates = prepareRows(this.db, "SELECT id, recipe_json FROM memory_chains_v2 WHERE id != ? AND replaced_by IS NULL", sqlProjection("id", "recipe_json")).all(chainId);
+    const candidates = prepareRows(this.db, `SELECT id, recipe_json FROM memory_chains_v2 WHERE id != ? AND ${eligible} AND fingerprint GLOB ?`, sqlProjection("id", "recipe_json")).all(chainId, chainFingerprintScope(profileId));
     for (const candidate of candidates) {
       const candidateSteps = canonicalV2Steps(parseRecipeJson(candidate.recipe_json));
       if (candidateSteps[0]?.hostname !== hostname) continue;
       const merged = mergeV2Overlap(candidateSteps, currentSteps);
       if (!merged || merged.length > MAX_CHAIN_STEPS || merged.length <= Math.max(candidateSteps.length, currentSteps.length)) continue;
-      const mergedFingerprint = chainV2Fingerprint(merged);
+      const mergedFingerprint = scopedChainFingerprint(chainV2Fingerprint(merged), profileId);
       const summary = chainSearchText(hostname, merged).slice(0, 256);
       let mergedRow = prepareRows(this.db, "SELECT id, replaced_by FROM memory_chains_v2 WHERE fingerprint = ?", sqlProjection("id", "replaced_by")).get(mergedFingerprint);
       if (mergedRow?.replaced_by != null) continue;
@@ -326,11 +329,14 @@ export abstract class MemoryStoreFoundation {
         this.db.prepare("INSERT INTO memory_chains_v2 (fingerprint, safe_summary, recipe_json, confirmed_count, merged_of, first_seen, last_seen) VALUES (?, ?, ?, 1, ?, ?, ?)")
           .run(mergedFingerprint, summary, JSON.stringify(merged), JSON.stringify([candidate.id, current.id]), now, now);
         mergedRow = prepareRows(this.db, "SELECT id, replaced_by FROM memory_chains_v2 WHERE fingerprint = ?", sqlProjection("id", "replaced_by")).requiredGet(mergedFingerprint);
+      } else {
+        this.db.prepare(`UPDATE memory_chains_v2 SET merged_of = (
+          SELECT json_group_array(DISTINCT value) FROM json_each(json_insert(COALESCE(merged_of, '[]'), '$[#]', ?, '$[#]', ?))
+        ) WHERE id = ?`).run(candidate.id, current.id, mergedRow.id);
       }
       if (!mergedRow) throw new Error("Merged chain was not persisted");
       this.db.prepare("UPDATE memory_chains_v2 SET replaced_by = ? WHERE id IN (?, ?) AND id != ?").run(mergedRow.id, candidate.id, current.id, mergedRow.id);
       this.db.prepare("UPDATE memory_chains_v2 SET supersedes = COALESCE(supersedes, ?) WHERE id = ?").run(current.id, mergedRow.id);
-      this.profiles.inheritChain(mergedRow.id, [candidate.id, current.id]);
       return mergedRow.id;
     }
     return chainId;
@@ -340,7 +346,7 @@ export abstract class MemoryStoreFoundation {
     if (!this.embedQueue?.embed) return;
     const actions = prepareRows(this.db, "SELECT fingerprint, action, hostname, target_label, target_role FROM memory_actions_v2 WHERE embedding IS NULL LIMIT ?", sqlProjection("fingerprint", "action", "hostname", "target_label", "target_role")).all(this.embedQueue.capacity);
     for (const row of actions) this._queueEmbedV2("action", row.fingerprint, chainSearchText(row.hostname, [row]));
-    const chains = prepareRows(this.db, "SELECT fingerprint, safe_summary FROM memory_chains_v2 WHERE embedding IS NULL AND replaced_by IS NULL AND safe_summary != '' LIMIT ?", sqlProjection("fingerprint", "safe_summary")).all(Math.max(0, this.embedQueue.capacity - actions.length));
+    const chains = prepareRows(this.db, "SELECT fingerprint, safe_summary FROM memory_chains_v2 WHERE embedding IS NULL AND replaced_by IS NULL AND safe_summary != '' AND fingerprint GLOB ? LIMIT ?", sqlProjection("fingerprint", "safe_summary")).all(chainFingerprintScope(), Math.max(0, this.embedQueue.capacity - actions.length));
     for (const row of chains) this._queueEmbedV2("chain", row.fingerprint, row.safe_summary);
   }
 
@@ -382,9 +388,10 @@ export abstract class MemoryStoreFoundation {
     const actions = activeProfile
       ? prepareRows(this.db, "SELECT COUNT(*) AS n FROM memory_actions_v2 WHERE embedding IS NULL OR embedding_profile IS NOT ?", sqlProjection("n")).requiredGet(activeProfile).n
       : prepareRows(this.db, "SELECT COUNT(*) AS n FROM memory_actions_v2 WHERE embedding IS NULL", sqlProjection("n")).requiredGet().n;
-    const chains = activeProfile
-      ? prepareRows(this.db, "SELECT COUNT(*) AS n FROM memory_chains_v2 WHERE replaced_by IS NULL AND safe_summary != '' AND (embedding IS NULL OR embedding_profile IS NOT ?)", sqlProjection("n")).requiredGet(activeProfile).n
-      : prepareRows(this.db, "SELECT COUNT(*) AS n FROM memory_chains_v2 WHERE replaced_by IS NULL AND safe_summary != '' AND embedding IS NULL", sqlProjection("n")).requiredGet().n;
+    const chains = prepareRows(this.db, `SELECT COUNT(*) AS n FROM memory_chains_v2
+      WHERE replaced_by IS NULL AND safe_summary != '' AND fingerprint GLOB ?
+        AND (embedding IS NULL OR (? IS NOT NULL AND embedding_profile IS NOT ?))`, sqlProjection("n"))
+      .requiredGet(chainFingerprintScope(), activeProfile, activeProfile).n;
     return { unindexed_actions: actions, unindexed_chains: chains };
   }
 

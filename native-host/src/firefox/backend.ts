@@ -235,6 +235,7 @@ export class FirefoxBackend {
     }
     if (method === "DOM.setFileInputFiles") { reference(); const r = this.objects.get(text(p.objectId, "objectId")); if (!r?.sharedId) throw new Error("Upload requires a live Firefox node"); return run("input.setFiles", { context, element: { sharedId: r.sharedId }, files: Array.isArray(p.files) ? p.files.map(file => text(file, "upload file")) : [] }); }
     if (method === "Page.navigate") return run("browsingContext.navigate", { context, url: text(p.url, "url"), wait: "interactive" });
+    if (method === "Page.createIsolatedWorld" && p.frameId === "main" && p.worldName === "opencode-agent") return { executionContextId: context };
     if (method === "Page.getFrameTree" || method === "Page.createIsolatedWorld") {
       const { frameTree, contexts } = await bridgedFrameTree({ send: run, root: context, maxDepth: number(p.maxDepth, "maxDepth", 8), maxFrames: number(p.maxFrames, "maxFrames", 50) });
       for (const child of contexts.values()) this.frameTabs.set(child, tabId);
@@ -319,7 +320,7 @@ export class FirefoxBackend {
   }
 }
 export function createFirefoxHost({ getProfile, onEvent }: { getProfile(): Pick<ProfileRegistration, "profileId" | "browserName"> & { extensionId?: string | null } | null; onEvent: EventSink }) {
-  let backend: FirefoxBackend | undefined, endpoint: string | undefined;
+  let backend: Promise<FirefoxBackend> | undefined, endpoint: string | undefined;
   const handle = async (method: string, input: unknown) => {
     if (!method.startsWith("firefox.")) return undefined;
     const params = record(input);
@@ -328,13 +329,22 @@ export function createFirefoxHost({ getProfile, onEvent }: { getProfile(): Pick<
     const file = firefoxConfigPath(profile.profileId);
     if (!fs.existsSync(file)) throw new Error(`Firefox setup required: run opencode-chromium firefox configure --profile ${profile.profileId} --port PORT; launch that profile with --remote-debugging-port PORT`);
     const configured = validateEndpoint(record((JSON.parse(fs.readFileSync(file, "utf8")) as unknown)).endpoint);
-    if (!backend || endpoint !== configured) { await backend?.close(); endpoint = configured; backend = new FirefoxBackend({ endpoint, onEvent }); }
-    if (method === "firefox.attach") return backend.attach(number(params.tabId, "tabId"), text(params.marker, "marker"), number(params.deadlineAt, "deadlineAt", Date.now() + 10000));
-    if (method === "firefox.detach") return backend.detach(number(params.tabId, "tabId"));
-    if (method === "firefox.command") return backend.command(number(params.tabId, "tabId"), text(params.method, "method"), params.commandParams, Math.max(1, Math.min(number(params.timeoutMs, "timeoutMs", 10000), 120000)));
-    if (method === "firefox.downloadCapabilities") { await backend.connect(); return { ...backend.downloadCapabilities }; }
+    if (!backend || endpoint !== configured) {
+      endpoint = configured;
+      const next = Promise.resolve(backend).then(async previous => {
+        await previous?.close();
+        return new FirefoxBackend({ endpoint: configured, onEvent });
+      });
+      backend = next;
+      void next.catch(() => { if (backend === next) backend = undefined; });
+    }
+    const active = await backend;
+    if (method === "firefox.attach") return active.attach(number(params.tabId, "tabId"), text(params.marker, "marker"), number(params.deadlineAt, "deadlineAt", Date.now() + 10000));
+    if (method === "firefox.detach") return active.detach(number(params.tabId, "tabId"));
+    if (method === "firefox.command") return active.command(number(params.tabId, "tabId"), text(params.method, "method"), params.commandParams, Math.max(1, Math.min(number(params.timeoutMs, "timeoutMs", 10000), 120000)));
+    if (method === "firefox.downloadCapabilities") { await active.connect(); return { ...active.downloadCapabilities }; }
     throw new Error("Unsupported Firefox host method");
   };
-  handle.close = () => backend?.close();
+  handle.close = async () => (await backend?.catch(() => undefined))?.close();
   return handle;
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BrowserRuntimeError } from "../../../core/errors.ts";
 import type { BrowserContext } from "../../../core/tool-definition.ts";
 import type { CdpParams } from "../../../shared/cdp.ts";
 import { record } from "../../../shared/values.ts";
@@ -144,10 +145,25 @@ async execute(args, context) {
             const readiness = await waitForPageReady(context, tab.id, args.waitUntil, args.timeoutMs);
             return { ...result, profileId, readiness };
           }
-          await enableCdpDomains(context, tab.id, ["Page"], { optional: true });
-          await cdp(context, tab.id, "Page.navigate", { url: args.url }, args.timeoutMs);
+          await enableCdpDomains(context, tab.id, ["Page", "Network"], { optional: true });
+          const navigation = await cdp(context, tab.id, "Page.navigate", { url: args.url }, args.timeoutMs);
+          const destination = { profileId, tabId: tab.id, url: args.url };
+          const noDocument = { ...destination, documentLoaded: false, readiness: { waitUntil: args.waitUntil, readyState: null } };
+          if (navigation.isDownload)
+            return { ...noDocument, isDownload: true };
+          if (navigation.errorText === "net::ERR_ABORTED" && navigation.loaderId) {
+            const { events } = await extensionRequest(context, "getCdpEvents", {
+              tabId: tab.id, methods: ["Network.responseReceived"], documentLoaderId: navigation.loaderId,
+            });
+            const response = (events as { params: Record<string, unknown> }[]).find(({ params }) =>
+              params.type === "Document" && params.frameId === navigation.frameId && params.loaderId === navigation.loaderId);
+            const statusCode = record(response?.params.response).status;
+            if (statusCode === 204 || statusCode === 205) return { ...noDocument, statusCode };
+          }
+          if (navigation.errorText)
+            throw new BrowserRuntimeError(`Navigation failed: ${navigation.errorText}`, { code: "NAVIGATION_FAILED" });
           const readiness = await waitForPageReady(context, tab.id, args.waitUntil, args.timeoutMs);
-          return { profileId, tabId: tab.id, url: args.url, readiness };
+          return { ...destination, readiness };
         },
       }),
       browser_reload: defineTabOperation({

@@ -18,6 +18,7 @@ jobs:
   release-metadata:
     name: Detect version bump
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       should_release: ${{ steps.version.outputs.should_release || steps.validation.outputs.should_release }}
       version: ${{ steps.version.outputs.version }}
@@ -46,6 +47,7 @@ jobs:
     if: needs.release-metadata.outputs.should_release == 'true'
     needs: release-metadata
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       chrome_sha256: ${{ steps.archives.outputs.chrome_sha256 }}
       firefox_sha256: ${{ steps.archives.outputs.firefox_sha256 }}
@@ -169,6 +171,7 @@ jobs:
     if: needs.release-metadata.outputs.should_release == 'true'
     needs: [release-metadata, publish]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:

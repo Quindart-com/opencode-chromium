@@ -1,4 +1,6 @@
-import { Data,Effect,Semaphore } from "effect";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import { z } from "zod";
 
 export const embeddingResultSchema = z.object({

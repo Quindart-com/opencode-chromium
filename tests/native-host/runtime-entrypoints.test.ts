@@ -2,7 +2,8 @@ import { test,expect } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 function linkedInstall() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-entrypoints-"));
@@ -14,10 +15,10 @@ function linkedInstall() {
   } };
 }
 
-test("packaged MCP help starts through a linked installation directory", () => {
+test("packaged MCP help starts through a linked installation directory", async () => {
   const fixture = linkedInstall();
   try {
-    const output = execFileSync("node", [path.join(fixture.alias, "dist/adapters/mcp/server.js"), "--help"], { encoding: "utf8", timeout: 15000, windowsHide: true });
-    expect(output).toContain("Usage: opencode-chromium-mcp");
+    const { stdout } = await promisify(execFile)("node", [path.join(fixture.alias, "dist/adapters/mcp/server.js"), "--help"], { encoding: "utf8", timeout: 15000, windowsHide: true });
+    expect(stdout).toContain("Usage: opencode-chromium-mcp");
   } finally { fixture.close(); }
-});
+}, 16000);

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import readline from "node:readline/promises";
 
-const desktopTargets = { Codex: "codex", Claude: "claude-desktop", Antigravity: "antigravity" } as const;
+const desktopTargets = { Codex: "codex", Claude: "claude-desktop", Antigravity: "antigravity", Cursor: "cursor", Zed: "zed" } as const;
 type DesktopApp = keyof typeof desktopTargets;
 const desktopApps = Object.keys(desktopTargets) as DesktopApp[];
 function command(command: string, args: string[]) {
@@ -35,13 +35,15 @@ export function restartDesktop(app: DesktopApp) {
   return { app, restarted: false, reason: "Automatic desktop restart unsupported on this platform" };
 }
 export async function offerRestart(targets: string[], explicit = false, interactive = true) {
+  if (!desktopApps.some(app => targets.includes(desktopTargets[app])) || !explicit && (!interactive || !process.stdin.isTTY || !process.stdout.isTTY)) return [];
   const running = runningDesktopApps().filter(app => targets.includes(desktopTargets[app]));
   if (!running.length) return [];
   let approved = explicit;
-  if (!approved && interactive && process.stdin.isTTY && process.stdout.isTTY) {
+  if (!approved) {
     const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
     try { approved = /^(y|yes)$/i.test((await prompt.question(`Configuration saved. Restart ${running.join(", ")} gracefully now? [y/N] `)).trim()); }
     finally { prompt.close(); }
   }
-  return running.map(app => approved ? restartDesktop(app) : { app, restarted: false, reason: "Pending user restart" });
+  return running.map(app => ({ id: desktopTargets[app],
+    ...(approved ? restartDesktop(app) : { app, restarted: false, reason: "Pending user restart" }) }));
 }

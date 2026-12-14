@@ -5,6 +5,24 @@ import { NativeRpc } from "../../extension-src/entrypoints/background/native-rpc
 import { deadlineError } from "../../src/shared/deadline.ts";
 import { FrameDecoder } from "../../src/shared/node-framing.ts";
 
+test("local handlers distinguish the extension from clients without trusting request parameters", async () => {
+  const extension = [], client = [];
+  const decoder = new FrameDecoder({ onMessage: reply => client.push(reply) });
+  const socket = { write(frame, done) { decoder.push(frame); done(); } };
+  const relay = new RpcRelay({
+    state: { startedAt: "fixture", profile: null },
+    extensionWriter: message => extension.push(message),
+    localHandler: (_method, _params, fromExtension) => ({ fromExtension }),
+  });
+  const request = { jsonrpc: "2.0", id: 1, method: "memory.stats", params: { fromExtension: true } };
+  try {
+    await relay.handleClientMessage(socket, request);
+    await relay.handleExtensionMessage(request);
+    assert.deepEqual(client[0].result, { fromExtension: false });
+    assert.deepEqual(extension.find(reply => reply.id === request.id)?.result, { fromExtension: true });
+  } finally { relay.shutdown(); }
+});
+
 test("native Firefox timeout details survive both relay boundaries", async () => {
   let receive;
   const port = { onMessage: { addListener: callback => { receive = callback; } }, onDisconnect: { addListener() {} }, postMessage: message => relay.handleExtensionMessage(message) };

@@ -20,13 +20,15 @@ try {
   fs.writeFileSync(path.join(temp, "package.json"), JSON.stringify({ name: "release-consumer", private: true, type: "module" }));
   const npm = (args, stdio) => execFileSync(npmNode(), [npmCliFile(), ...args], { cwd: temp, encoding: "utf8", windowsHide: true, stdio });
   const entries = execFileSync("tar", ["-tzf", path.basename(tarball)], { cwd: path.dirname(tarball), encoding: "utf8" }).split(/\r?\n/);
-  for (const dir of ["src", "native-host/src", "scripts", "reports", "node_modules"]) {
+  for (const dir of ["src", "native-host/src", "scripts", "reports", "node_modules", "docs/images/extension"]) {
     if (entries.some(entry => entry === `package/${dir}` || entry.startsWith(`package/${dir}/`))) throw new Error(`Tarball contains excluded directory: ${dir}`);
   }
+  if (entries.some(entry => /^(package\/(?:native-host\/)?dist\/).*\.js\.map$/.test(entry))) throw new Error("Tarball contains backend source maps");
   npm(["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=true", tarball], "inherit");
   const packageRoot = path.join(temp, "node_modules", packageJson.name);
   validateRelease(packageRoot, packageJson.version);
   const lock = JSON.parse(fs.readFileSync(path.join(temp, "package-lock.json"), "utf8"));
+  if (lock.packages["node_modules/webdriver-bidi-protocol"]) throw new Error("The Firefox build-time protocol types were installed in production");
   const integrity = "sha512-" + createHash("sha512").update(fs.readFileSync(tarball)).digest("base64");
   if (lock.packages[`node_modules/${packageJson.name}`]?.integrity !== integrity) throw new Error("Installed package integrity mismatch");
   npm(["ls", "zod", "--all", "--omit=dev"], "inherit");
@@ -51,6 +53,10 @@ try {
   if (JSON.parse(version).version !== packageJson.version) throw new Error("Installed CLI version mismatch");
   const codexHome = path.join(temp, "codex"), config = path.join(codexHome, "config.toml"), runtime = path.join(temp, "runtime");
   const registryEnv = { ...process.env, OPENCODE_BROWSER_RUNTIME_DIR: runtime };
+  const firefox = JSON.parse(execFileSync("node", ["dist/cli/index.js", "firefox", "status", "--profile", "tarball-fixture"], {
+    cwd: packageRoot, env: registryEnv, encoding: "utf8", timeout: 15000, windowsHide: true,
+  }));
+  if (firefox.profileId !== "tarball-fixture" || firefox.configured !== false) throw new Error("Installed Firefox command could not load its backend");
   delete registryEnv.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
   execFileSync("node", ["--input-type=module", "-e", `
     import { configuredRegistryOrigin, siteEnabled } from "./dist/site-registry/client.js";

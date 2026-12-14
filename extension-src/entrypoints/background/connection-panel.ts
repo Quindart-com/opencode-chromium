@@ -17,12 +17,6 @@ export async function connectionPanelMessage(message: { type: string; params?: R
     if (result?.state === "added" || result?.state === "already_starred") await dependencies.rememberRepositoryStar?.().catch(() => {});
     return result;
   }
-  if (["GET_GENERATION_SITES", "REQUEST_SITE_GENERATION"].includes(message.type)) {
-    if (!fromPanel) throw Error("Open site generation from the extension panel");
-    return message.type === "GET_GENERATION_SITES"
-      ? dependencies.rpc.request("siteSettings.generationSites", {}, { timeoutMs: 6000 })
-      : dependencies.rpc.request("siteSettings.requestGeneration", message.params ?? {}, { timeoutMs: 14000 });
-  }
   if (["SET_SITE_APIS", "SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) && !fromPanel)
     throw Error("Manage task sharing from the extension panel");
   if(message.type==="GET_SITE_SETTINGS") return dependencies.rpc.request("siteSettings.status",{}, {timeoutMs:2500});

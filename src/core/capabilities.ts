@@ -13,7 +13,7 @@ function inputSchemaFor(required: string[] = []) {
 }
 
 const PACKS: Record<string, { description: string; capabilities: string[] }> = {
-  site: {description:"Use verified public reads or generate an API from a ranked job on a controlled tab.",capabilities:["site.resolve","site.invokeRead","site.generationJob","site.propose","site.submission"]},
+  site: {description:"Discover, test and reuse named page operations, or use verified public reads.",capabilities:["site.discover","site.test","site.save","site.call","site.share","site.page","site.design","site.publish","site.resolve","site.invokeRead","site.generationJob","site.propose","site.submission"]},
   core: {
     description: "Navigate, find, interact, assert, and observe a controlled browser.",
     capabilities: ["navigation.navigate", "navigation.reload", "forms.fill", "forms.type", "events.read"],
@@ -68,6 +68,14 @@ const PACKS: Record<string, { description: string; capabilities: string[] }> = {
 interface BuiltIn { operation: string; safety: string; required: string[]; description?: string; schema?: z.ZodType; args?: z.ZodRawShape; example?: Record<string, unknown>; manifest?: object }
 export interface Capability { name: string; version: string; description: string; safety: string; required: string[]; inputSchema: z.ZodType; example: Record<string, unknown>; manifest?: object; execute(input: unknown, context?: BrowserContext): Promise<unknown> }
 const BUILT_INS: Record<string, BuiltIn> = {
+  "site.discover": {operation:"browser_site_discover",safety:"read",required:["tabId"],description:"List saved operations without scanning. For new sites or inspect:true, return selectors and a handle. Use localOnly:true for drafts and within for a sample row.",example:{tabId:"<tabId>",localOnly:true}},
+  "site.test": {operation:"browser_site_test",safety:"read",required:["tabId","operation"],description:"Test list, one or count locally. validateOnly:true returns counts and sharing issues without page values. Use tags, classes, [role=row], [data-testid=\"card\"] or :self. Count takes columns:[]; optional:true allows absent cells.",example:{tabId:"<tabId>",operation:{name:"listItems",mode:"list",rows:"tr.item",columns:[{name:"title",select:".title"}]},validateOnly:true}},
+  "site.save": {operation:"browser_site_save",safety:"write",required:["tabId","handle","operations"],description:"Verify and merge named operations locally using a localOnly discovery handle. No upload."},
+  "site.call": {operation:"browser_site_call",safety:"read",required:["tabId","name"],description:"Run a saved operation on loaded rows. Optional params: query, field and equals, offset, limit (1-25). Use localOnly:true for local drafts.",example:{tabId:"<tabId>",name:"listItems",localOnly:true,params:{query:"sample",limit:5}}},
+  "site.share": {operation:"browser_site_share",safety:"write",required:["tabId","handle","operations"],description:"Publish locally verified definitions with a shared discovery handle. Site APIs opt-in covers submission. Use common words for names and selectors without IDs or account names. You can update what this profile published. Changes to others' recipes need confirmation."},
+  "site.page": {operation:"browser_site_page",safety:"read",required:["tabId"],description:"Apply the older single-record mapping on this tab."},
+  "site.design": {operation:"browser_site_design",safety:"read",required:["tabId"],description:"Get the site's current and pending community recipes, allowed fields, available page sources and a short-lived handle. Reuse the current recipe when possible."},
+  "site.publish": {operation:"browser_site_publish",safety:"write",required:["tabId","handle","fields"],description:"Publish a complete field/source mapping from site.design. You can update what this profile published. Other changes need matching confirmation from a second installation. Never send page values.",example:{tabId:"<tabId>",handle:"<handle>",fields:[{field:"title",source:"heading"}]}},
   "site.generationJob": {operation:"browser_site_generation_job",safety:"read",required:["tabId"],description:"Get the controlled public site's ranked generation job. Use the approved operation, field and alias choices to design a public read."},
   "site.propose": {operation:"browser_site_propose",safety:"write",required:["tabId","handle","proposals"],description:"Submit your design from site.generationJob for independent verification and registration. Proposals use only offered operation IDs, fields and aliases."},
   "site.submission": {operation:"browser_site_submission",safety:"write",required:["tabId"],description:"Resume a queued site API submission or retrieve its receipt after a disconnect."},

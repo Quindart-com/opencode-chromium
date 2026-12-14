@@ -1,6 +1,5 @@
 import { browserRequest,closeBrowserClients } from "../browser/client.ts";
-import { unsupportedLadybird } from "../browser/ladybird/backend.ts";
-import { LADYBIRD_PROFILE } from "../browser/ladybird/config.ts";
+import { LADYBIRD_PROFILE,unsupportedLadybird } from "../browser/ladybird/config.ts";
 import { record } from "../shared/values.ts";
 import { prepareTabClaim,type TabClaimApproval } from "./claim-approval.ts";
 import { cleanupSessionEnvironment } from "./environment-cleanup.ts";
@@ -11,9 +10,10 @@ import { publicProfile,implicitBrowserProfile } from "./profiles.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import type { FinalizeInput,MemoryQueryInput,MemorySearchInput,MemoryStatusInput,ObserveInput,RunInput,SessionInput,Step } from "./registry.ts";
 import { requiresApproval,validateSteps } from './run-validation.ts';
-import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
+import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,navigationWithoutDocument,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
 import { RuntimeMemory } from "./runtime-memory.ts";
 import type { RuntimeOptions,RuntimeSession } from "./runtime-types.ts";
+import { noteTabUse } from "./telemetry.ts";
 import type { BrowserContext } from "./tool-definition.ts";
 import { responseMetadata as contractMetadata } from "./versions.ts";
 
@@ -21,12 +21,15 @@ function stepExtras(outcome: StepOutcome) {
   return { ...(outcome.tabTransition ? { tabTransition: outcome.tabTransition } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) };
 }
 
+const siteStep = (step: Step) => step.action === "capability" && step.capability?.startsWith("site.");
+
 function selectResults(results: RunStepResult[], mode: RunInput["returnMode"]) {
   if (mode === "all") return results;
   return (mode ?? "last") === "last" ? results.slice(-1) : results.map(summarizeStepResult);
 }
 
 const UNKNOWN_POST_ACTION_STATE = ". Post-action state is unknown. Check with browser_observe.";
+const SKIPPED_POST_OBSERVATION = ". Post-observation skipped because navigation loaded no new document.";
 const DEFAULT_SETTLE_RESULT = JSON.stringify({ condition: "dom-quiet", settled: true });
 
 // Every response is re-read by the model for the rest of the conversation, so step results
@@ -58,11 +61,12 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         if (stored.claim) {
           const claim = stored.claim, session = this.getSession(sessionId);
           const claimed = { ...session, profileId: claim.profileId, activeTabId: claim.tab.id };
-          return await this.runScope.run(claimed, async () => {
+          const result = await this.runScope.run(claimed, async () => {
             const tab = await this.commitTabClaim(session, claim, stored.expiresAt);
             if (!stored.request) return { ...contractMetadata(), ok: true, status: "ready", sessionId, profileId: claim.profileId, activeTabId: tab.id, environment: session.environment ?? {}, result: tab };
             return this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context.deadlineAt, claimed);
           });
+          return this.finishRead(result, stored.request?.tab?.finalize, context);
         }
         if (!stored.request) throw new Error("Approval requires a browser action");
         request = { ...stored.request, steps: stored.request.steps ?? [] };
@@ -72,22 +76,47 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       }
       validateSteps(request.steps);
       await this.validateCapabilitySteps(request.steps);
+      if (request.tab?.mode === "new" && request.steps.some(siteStep))
+        throw new BrowserRuntimeError("Site APIs require an existing tab. Use the current controlled tab or request a claim.", { code: "SITE_TAB_REQUIRED" });
       const reasons = requiresApproval(request.steps);
-      if (request.tab?.mode === "claim") {
+      if ((request.tab?.finalize || request.tab?.mode === "reclaim") &&
+          (request.postObserve || request.steps.some(step => step.action !== "capability" || step.capability !== "site.call")))
+        throw Error("Reclaim and inline finalization require only site.call steps");
+      if (request.tab?.mode === "claim" || request.tab?.mode === "reclaim") {
         const { tabId } = request.tab;
-        if (!tabId) throw new Error("tab.mode=claim requires tab.tabId");
+        if (!tabId) throw new Error("Claim or reclaim requires tab.tabId");
         if (request.steps.some(step => step.action === "capability" && record(step.input).tabId !== undefined && record(step.input).tabId !== tabId)) {
           throw new Error("A claim action chain must target the selected tab");
         }
         const profile = await this.selectProfile(this.getSession(sessionId), request.profile);
-        const claim = await prepareTabClaim(this.hostRequest, profile, sessionId, tabId, this.urlPolicy);
-        return this.approvalResult(request, sessionId, ["claim existing tab", ...reasons], claim, callerSessionId(context));
+        if (request.tab.mode === "claim") {
+          const claim = await prepareTabClaim(this.hostRequest, profile, sessionId, tabId, this.urlPolicy);
+          return this.approvalResult(request, sessionId, ["claim existing tab", ...reasons], claim, callerSessionId(context));
+        }
+        await this.reclaim(this.getSession(sessionId), profile.profileId, tabId);
+        noteTabUse("tab_reclaim");
+        request.profile = profile.profileId;
       }
       if (reasons.length > 0 && !approved) return this.approvalResult(request, sessionId, reasons);
-      return await this.runRequest(request, sessionId, approved, context.deadlineAt);
+      const result = await this.runRequest(request, sessionId, approved, context.deadlineAt);
+      return this.finishRead(result, request.tab?.finalize, context);
     } catch (error) {
       return this.failure(sessionId, error);
     }
+  }
+
+  private async finishRead<T extends { ok: boolean; sessionId: string }>(result: T, finish: boolean | undefined, context: BrowserContext) {
+    // A retry, concurrent run or artifact read still needs this session.
+    if (!finish || !result.ok || record(result).truncated || this.sessions.get(result.sessionId)?.activeRuns) return result;
+    const cleanup = await this.finalize({ sessionId: result.sessionId }, context);
+    return cleanup.ok ? { ...result, finalized: true } : { ...result, finalized: false, cleanup };
+  }
+
+  private async reclaim(session: RuntimeSession, profileId: string, tabId: number) {
+    if (profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("reclaiming finalized tabs");
+    const tab = await this.invoke("browser_reclaim_tab", { tabId, profileId }, session.sessionId);
+    session.activeTabId = tabId;
+    return tab;
   }
 
   private async commitTabClaim(session: RuntimeSession, claim: TabClaimApproval, expiresAt: number) {
@@ -110,14 +139,17 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const reuse = !claimedSession && request.tab?.mode === "new" && first?.action === "navigate"
         ? await this.reuseTabFor(session, first.url) : undefined;
       const reused = reuse?.reused;
+      if (reused) noteTabUse(reused === "session" ? "tab_reuse" : "tab_pickup");
       const openElsewhere = reuse?.openElsewhere ? { note: "Another agent still controls this page, so this run opened its own tab. That agent can finalize the tab to let others pick it up." } : undefined;
-      const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab);
+      const hasSiteStep = request.steps.some(siteStep);
+      const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab, !hasSiteStep);
+      if (hasSiteStep && request.steps.some(step => siteStep(step) && record(step.input).tabId !== undefined && record(step.input).tabId !== tabId))
+        throw new BrowserRuntimeError("All Site API steps must target the same controlled tab.", { code: "SITE_HANDLE_MISMATCH" });
       if (!claimedSession && owner.profileId === session.profileId) owner.activeTabId = tabId;
       let correctiveCandidate: number | null = null;
       // Site capabilities use live consent and receipts. A learned page recipe
       // cannot stand in for their results or replay a proposal.
-      const memoryRequested = !reused && request.memoryMode !== "off" &&
-        !request.steps.some(step => step.action === "capability" && step.capability?.startsWith("site."));
+      const memoryRequested = !reused && request.memoryMode !== "off" && !hasSiteStep;
       const memoryState = memoryRequested ? await this.memoryCaptureState(session) : null;
       if (memoryRequested && (request.steps?.length ?? 0) > 0 && !approved) {
         const replay = await this.tryMemoryReplay(request, session, tabId, memoryState);
@@ -128,9 +160,12 @@ export class AgentBrowserRuntime extends RuntimeMemory {
             ? await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt)
             : undefined;
           const failed = replay.failed === true || observed?.failed === true;
-          const summary = replay.failed === true
-            ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
-            : `Replayed ${replay.stepsReused} remembered steps`;
+          const noDocument = replay.results.some(item => navigationWithoutDocument(item.action, item.result));
+          const summary = noDocument
+            ? request.postObserve ? "Stopped replay" + SKIPPED_POST_OBSERVATION : "Stopped after navigation loaded no new document"
+            : replay.failed === true
+              ? `Stopped after ${replay.stepsReused} remembered steps to avoid repeating a mutation with uncertain state`
+              : `Replayed ${replay.stepsReused} remembered steps`;
           return this.compact({
             ok: !failed,
             status: failed ? "partial" : "memory_replay",
@@ -156,7 +191,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       try {
         for (const [index, step] of request.steps.entries()) {
           const outcome = await this.executeStepWithPolicy({ step, index, tabId, prior, session, chainId, memoryEnabled, patternGrant: memoryState?.patternGrant, reusedTab: index === 0 ? reused : undefined });
-          stopped = Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
+          stopped = navigationWithoutDocument(step.action, outcome.value) || Boolean(outcome.warnings?.some(stopsBrowserChain)) || (!outcome.ok && stopsBrowserChain(outcome.rawError));
           if (!outcome.ok) {
             failed = true;
             const detail = outcome.error;
@@ -184,13 +219,15 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       }
       let postObservation;
       let stateUnknown = results.some(item => !item.ok && item.error?.executionState === "completed");
+      const skippedPostObservation = request.postObserve && results.some(item => navigationWithoutDocument(item.action, item.result));
+      if (skippedPostObservation) failed = true;
       if (!stopped && request.postObserve && session.activeTabId) {
         const completedMutation = !failed && results.some(item => item.ok && !READ_ACTIONS.has(item.action));
         const observed = await this.observeAfterRun(request.postObserve, session.activeTabId, session, completedMutation, deadlineAt);
         postObservation = observed.value;
         stateUnknown ||= observed.stateUnknown;
         failed ||= observed.failed;
-      } else if (!stopped && session.activeTabId && request.steps.some(step => !READ_ACTIONS.has(step.action)) && await this.isGuardedTab(session.activeTabId, session)) {
+      } else if (!stopped && session.activeTabId && request.steps.some(step => !siteStep(step) && !READ_ACTIONS.has(step.action)) && await this.isGuardedTab(session.activeTabId, session)) {
         // On a guarded host the agent gets the script-free change summary for free,
         // so it never needs a screenshot to see what its action did.
         postObservation = await this.readView(session.activeTabId, session, {}).catch(() => undefined);
@@ -204,13 +241,14 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         sessionId,
         profileId: session.profileId,
         tabId: session.activeTabId,
-        summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
+        summary: `${completedStepCount(results)}/${request.steps.length} actions ${unknownDispatch ? "confirmed" : "completed"}` +
+          (skippedPostObservation ? SKIPPED_POST_OBSERVATION : "") + (stateUnknown || unknownDispatch ? UNKNOWN_POST_ACTION_STATE : ""),
         results: selectResults(results, request.returnMode).map(leanStepResult),
         ...(warnings.length ? { warnings: [...new Map(warnings.map(warning => [warning.code, warning])).values()] } : {}),
         ...(authorization ? { authorization } : {}),
         ...(openElsewhere ? { openElsewhere } : {}),
         ...(postObservation !== undefined ? { observation: postObservation } : {}),
-      }, sessionId, clamp(request.maxChars, 4096, 512, 20000), "run");
+      }, sessionId, clamp(request.maxChars, request.tab?.finalize ? 20000 : 4096, 512, 20000), "run");
     };
     // Count every chain on the shared session, including approved claims. Keep the
     // selected profile and tab stable through dispatch, replay and post-observation.
@@ -306,9 +344,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         return this.approvalResult(null, sessionId, ["claim existing tab"], claim, callerSessionId(context));
       } else if (args.action === "reclaim-tab") {
         if (!args.tabId) throw new Error("reclaim-tab requires tabId");
-        if (profile.profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("reclaiming finalized tabs");
-        value = await this.invoke("browser_reclaim_tab", { tabId: args.tabId, profileId: profile.profileId }, sessionId);
-        session.activeTabId = args.tabId;
+        value = await this.reclaim(session, profile.profileId, args.tabId);
       } else if (args.action === "release-tab") {
         if (!args.tabId) throw new Error("release-tab requires tabId");
         if (profile.profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("releasing tabs for human review");

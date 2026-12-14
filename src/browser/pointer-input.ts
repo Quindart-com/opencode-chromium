@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { BrowserRuntimeError } from "../core/errors.ts";
 import { isMainFrame } from "./agent-world.ts";
+import { VERIFIED_MOUSE_PRESS } from "../shared/cdp.ts";
 
 // Genuine pointer input for Chromium main frames. Instead of calling
 // element.click() inside the page (isTrusted=false, no preceding pointer
@@ -13,12 +14,13 @@ type Point = { x: number; y: number };
 type Button = "left" | "middle" | "right";
 type GestureStep = { method: string; commandParams: object; cursor?: unknown; delayMs?: number };
 
-const pointSchema = z.looseObject({ x: z.number().finite(), y: z.number().finite() });
+const pointSchema = z.looseObject({ x: z.number().finite(), y: z.number().finite(), nodeId: z.string().optional() });
 const BUTTON_MASK: Record<Button, number> = { left: 1, right: 2, middle: 4 };
 const ENGINE_TTL_MS = 30000;
 
 export interface PointerDependencies {
   runtimeEvaluate(context: BrowserContext, tabId: number, expression: string, options?: { userGesture?: boolean }): Promise<unknown>;
+  agentContextId?(context: BrowserContext, tabId: number): Promise<number | null>;
   inputGesture(context: BrowserContext, tabId: number, steps: GestureStep[], timeoutMs: number): Promise<unknown>;
   mouseStep(commandParams: object, cursor: unknown, delayMs?: number): GestureStep;
   tabFacts(context: BrowserContext, tabId: number): Promise<{ active: boolean; hostname: string | null } | null>;
@@ -141,8 +143,13 @@ export function createPointerInput(dependencies: PointerDependencies) {
     isGecko,
     /** Resolves the point with a read-only expression, then moves, presses and releases through the debugger. */
     async click(context: BrowserContext, tabId: number, expression: (trusted: boolean) => string, options: { button?: Button; clickCount?: number; skip?(point: Record<string, unknown>): boolean } = {}) {
-      const point = pointSchema.parse(await runtimeEvaluate(context, tabId, expression(true), { userGesture: true }));
+      const { nodeId, ...point } = pointSchema.parse(await runtimeEvaluate(context, tabId, expression(true), { userGesture: true }));
       if (options.skip?.(point)) return point;
+      const contextId = nodeId ? await dependencies.agentContextId?.(context, tabId) : null;
+      if (!nodeId || contextId == null) throw Object.assign(
+        new BrowserRuntimeError("The browser could not establish an isolated click target.", { code: "CLICK_VERIFICATION_UNAVAILABLE" }),
+        { executionState: "not_started" },
+      );
       const button = options.button ?? "left";
       const mask = BUTTON_MASK[button];
       // A background Chromium tab can acknowledge each move on a throttled
@@ -152,7 +159,8 @@ export function createPointerInput(dependencies: PointerDependencies) {
       const { cursorFor, steps } = await moveSteps(context, tabId, point, animated);
       const at = { x: point.x, y: point.y };
       for (let count = 1; count <= Math.max(1, options.clickCount ?? 1); count += 1) {
-        steps.push(mouseStep({ type: "mousePressed", x: at.x, y: at.y, button, buttons: mask, clickCount: count, pointerType: "mouse" }, cursorFor(at), 25 + Math.round(random() * 40)));
+        const press = mouseStep({ type: "mousePressed", ...at, button, buttons: mask, clickCount: count, pointerType: "mouse" }, cursorFor(at), 25 + Math.round(random() * 40));
+        steps.push({ ...press, method: VERIFIED_MOUSE_PRESS, commandParams: { ...press.commandParams, targetNodeId: nodeId, contextId } });
         steps.push(mouseStep({ type: "mouseReleased", x: at.x, y: at.y, button, buttons: 0, clickCount: count, pointerType: "mouse" }, cursorFor(at), count < (options.clickCount ?? 1) ? 40 + Math.round(random() * 50) : 0));
       }
       await dispatch(context, tabId, steps);

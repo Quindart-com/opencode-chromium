@@ -20,9 +20,11 @@ export function runRecoveryDoctor(profileId?: string | null): Promise<Report> {
       env: { ...process.env, OPENCODE_BROWSER_SKIP_RECOVERY: "1" } }, (_error, stdout) => {
       let report: Record<string, unknown> = {};
       try { report = record(JSON.parse(stdout)); } catch { /* Failed diagnostics retain the original operation error. */ }
+      const next = Array.isArray(report.checks) ? report.checks.map(record).find(check => check.ok === false && typeof check.next === "string" && check.next)?.next : undefined;
+      const repair = typeof next === "string" ? next : "Run the doctor command in a permitted local terminal, inspect its checks, repair the identified layer, then verify once.";
       resolve({ attempted: true, command: RECOVERY_COMMAND, healthy: report.ok === true,
         repaired: typeof report.removed === "number" ? report.removed : 0,
-        next: report.ok === true ? "Connection responds. Inspect the original session before retrying an uncertain action." : "Run the doctor command in a permitted local terminal, inspect its checks, repair the identified layer, then verify once. Do not repeat the failed mutation unchanged." });
+        next: report.ok === true ? "Connection responds. Inspect the original session before retrying an uncertain action." : `${repair} Do not repeat the failed mutation unchanged.` });
     });
   });
   if (checks.size >= 32) checks.delete(checks.keys().next().value!);

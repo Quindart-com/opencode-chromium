@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { spyOn, test } from "bun:test";
 import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
+import { measureTool } from "../../src/core/telemetry.ts";
+import { telemetrySampleSchema } from "../../src/shared/telemetry-schema.ts";
 import { ArtifactStore } from "../../src/core/artifacts.ts";
 import { parseOperationResult } from "../../src/core/operation-results.ts";
 import { BrowserHostClient, BrowserHostRpcError, browserRequest } from "../../src/browser/client.ts";
@@ -34,6 +36,41 @@ function runtimeWithTabs(tabs, create = () => ({ id: 99 }), getLiveTab = tab => 
 
 const steps = [{ action: "navigate", url: "https://console.example.test/admin/groups" }, { action: "click", target: { ref: 3 } }];
 
+test("site operations never allocate tabs, even on missing selection, mixed chains and retries", async () => {
+  const { runtime, requests, executed, close } = runtimeWithTabs([]);
+  const site = { action: "capability", capability: "site.discover", input: { localOnly: true } };
+  const run = (tab, chain = [site]) => runtime.run({ sessionId: "s", tab, steps: chain });
+  try {
+    for (const tab of [undefined, { mode: "current" }, { mode: "new" }]) {
+      assert.equal((await run(tab)).error.code, "SITE_TAB_REQUIRED");
+      assert.equal((await run(tab, [steps[0], site])).error.code, "SITE_TAB_REQUIRED");
+    }
+    assert.equal((await run({ tabId: 7 }, [site, { ...site, input: { tabId: 8 } }])).error.code, "SITE_HANDLE_MISMATCH");
+    assert.deepEqual(executed, []);
+    assert.equal((await run({ mode: "current", tabId: 7 })).tabId, 7);
+    assert.equal((await run(undefined, [site, site])).tabId, 7);
+    assert.deepEqual(executed, Array(3).fill(["capability", 7]));
+    assert.deepEqual(requests, []);
+  } finally { await close(); }
+});
+
+test("saved reads reject mixed or mismatched reclaim requests before taking control", async () => {
+  const { runtime, executed, close } = runtimeWithTabs([]);
+  const read = { action: "capability", capability: "site.call", input: { name: "listItems" } };
+  const tab = { mode: "reclaim", tabId: 7, finalize: true };
+  const invoked = [];
+  runtime.invoke = async name => { invoked.push(name); throw Error("TAB_RECLAIM_APPROVAL_REQUIRED"); };
+  try {
+    for (const chain of [[read, steps[0]], [{ ...read, input: { ...read.input, tabId: 8 } }]]) {
+      assert.equal((await runtime.run({ tab, steps: chain })).ok, false);
+    }
+    assert.deepEqual(invoked, []);
+    assert.equal((await runtime.run({ tab, steps: [read] })).ok, false);
+    assert.deepEqual(invoked, ["browser_reclaim_tab"]);
+    assert.deepEqual(executed, []);
+  } finally { await close(); }
+});
+
 test("a new tab for a URL the session already shows reuses that tab without navigating", async () => {
   const { runtime, requests, executed, close } = runtimeWithTabs([
     { id: 7, url: "https://console.example.test/admin/apps" },
@@ -47,6 +84,25 @@ test("a new tab for a URL the session already shows reuses that tab without navi
     assert.deepEqual(executed, [["click", 8]]);
     assert.equal(result.results[0].result.reusedTab, "session");
   } finally { await close(); }
+});
+
+test("tab reuse, pickup and one-call reclaim are counted without tab details", async () => {
+  const counted = async ({ runtime, close }, request) => {
+    const samples = [];
+    try {
+      const result = await measureTool({ telemetry: value => { samples.push(value); } }, "browser_run", request, {}, () => runtime.run(request));
+      assert.equal(result.ok, true, JSON.stringify(result));
+    } finally { await close(); }
+    for (const value of samples) telemetrySampleSchema.parse(value);
+    assert.doesNotMatch(JSON.stringify(samples), /console|example|tabId/);
+    return samples.slice(1).map(value => value.operation);
+  };
+  const open = { sessionId: "s", tab: { mode: "new" }, steps };
+  const read = { action: "capability", capability: "site.call", input: { name: "listItems" } };
+  assert.deepEqual(await counted(runtimeWithTabs([{ id: 8, url: steps[0].url }]), open), ["tab_reuse"]);
+  assert.deepEqual(await counted(runtimeWithTabs([], () => ({ id: 6, reusedTab: "settled" })), open), ["tab_pickup"]);
+  assert.deepEqual(await counted(runtimeWithTabs([]), open), []);
+  assert.deepEqual(await counted(runtimeWithTabs([]), { sessionId: "s", tab: { mode: "reclaim", tabId: 7 }, steps: [read] }), ["tab_reclaim"]);
 });
 
 test("a new tab for a URL no session tab shows still opens a tab and navigates", async () => {

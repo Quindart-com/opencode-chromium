@@ -12,8 +12,13 @@ const fixture = await chromiumExtensionFixture({ executablePath: process.argv[2]
 const traffic = [];
 const site = "catalog-fixture.example";
 const route = [{ kind: "literal", value: "books" }, { kind: "slug", name: "book" }];
-const operation = { id: "book_title", revision: 1, route, aliases: ["book title"],
+const operation = { request: { origin: "https://" + site, path: "/api/books/{book}", responseIdentity: { book: "book" } }, id: "book_title", revision: 1, route, aliases: ["book title"],
   fields: [{ name: "title", type: "string" }] };
+const pageSite = "unlisted.example";
+const pageFields = [{ field: "title", source: "heading" }];
+const sharedList = { name: "listItems", mode: "list", rows: "li.item", columns: [{ name: "color", select: "b" }] };
+let sharedPublished = false;
+let published = false;
 const demands = [];
 const siteReceipts = new Map();
 const receiver = http.createServer(async (req, res) => {
@@ -21,11 +26,30 @@ const receiver = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+  assert.equal(req.headers.cookie, undefined);
+  assert.equal(req.headers.authorization, undefined);
+  assert.doesNotMatch(JSON.stringify(input), /fixture-session-secret|Blue|Green|Local title/);
   let payload = { ok: true };
+  if (req.url.startsWith("/v1/community") && input.v === 2) {
+    if (req.url === "/v1/community-publish") {
+      assert.deepEqual(input, { v: 2, site: pageSite, base: 0, operations: [sharedList] });
+      sharedPublished = true;
+    } else assert.deepEqual(input, { v: 2, site: pageSite });
+    payload = { v: 2, site: pageSite, revision: sharedPublished ? 1 : 0, operations: sharedPublished ? [sharedList] : null, pending: null };
+  } else if (req.url.startsWith("/v1/community")) {
+    if (req.url === "/v1/community-publish") {
+      assert.deepEqual(input, { v: 1, site: pageSite, base: 0, fields: pageFields });
+      published = true;
+    }
+    if (req.url === "/v1/community") assert.deepEqual(input, { v: 1, site: pageSite });
+    payload = { v: 1, site: pageSite, revision: published ? 1 : 0, fields: published ? pageFields : null, pending: null };
+  }
   if (req.url === "/v1/demand-index") payload = { v: 1, sites: [{ site, routes: [route] }] };
   if (req.url === "/v1/catalog-index") payload = { v: 1, sites: [site] };
-  if (req.url === "/v1/catalog-site") payload = { v: 1, site, operations: [operation] };
-  if (req.url === "/v1/catalog-read") payload = { ...input, data: { title: "A public fixture title" } };
+  if (req.url === "/v1/catalog-site") {
+    assert.deepEqual(input, { v: 2, site });
+    payload = { v: 2, site, operations: [operation] };
+  }
   if (req.url === "/v1/catalog-job") payload = { site, rank: 1, source: "a".repeat(64),
     operations: [{ operationId: "getBook", aliases: ["book title"], publicFields: ["title"] }] };
   if (req.url === "/v1/catalog-propose") {
@@ -131,8 +155,9 @@ try {
 
   const panel = await context.newPage();
   await panel.goto(base + "/popup.html");
-  await panel.getByRole("button", { name: "Generate API for www.npmjs.com" }).waitFor();
-  assert.deepEqual(traffic, [], "Listing Action Memory sites before consent makes no registry requests");
+  await panel.waitForLoadState("networkidle");
+  assert.equal(await panel.locator(".generate-apis").count(), 0);
+  assert.deepEqual(traffic, []);
   await panel.locator("#open-settings").click();
   await panel.locator("#open-assistance").click();
   const waitChecked = (selector, value) => panel.waitForFunction(([selector, value]) =>
@@ -180,13 +205,109 @@ try {
   const checkedSubmission = await capability("site.submission");
   assert.deepEqual(checkedSubmission.submission, { receipt: job.handle, outcome: "registered", revision: 1 });
   assert.equal(siteReceipts.size, 1);
-  assert.equal(siteReceipts.get(job.handle).client.browser, "chromium");
-  const shared = await call("browser_observe", { mode: "read", source: "public", query: "book title" });
+  assert.equal(siteReceipts.get(job.handle).client, undefined);
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), "https://" + site + "/api/books/fixture");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    return Response.json({ book: "fixture", title: "A public fixture title", extra: "omitted" });
+  };
+  const shared = await call("browser_observe", { mode: "read", source: "public", query: "book title" })
+    .finally(() => { globalThis.fetch = original; });
+  assert.ok(!traffic.includes("/v1/catalog-read"));
   assert.deepEqual(shared.result.data, { title: "A public fixture title" });
   assert.deepEqual(memory.db.prepare("SELECT site,uses FROM pattern_usage_v2").all().map(row => ({ ...row })), [{ site, uses: 2 }],
     "Repeated reads queue a coarse site usage signal");
   assert.ok(demands.length <= 1);
   for (const demand of demands) assert.deepEqual(demand, { v: 2, site, window: Math.floor(Date.now() / (7 * 86400000)), weight: 2 });
+  // The fixture requires a first-party session. The registry must never receive it.
+  await context.addCookies([{ name: "session", value: "fixture-session-secret", url: "https://" + pageSite, httpOnly: true, secure: true }]);
+  await context.route("https://" + pageSite + "/**", async route => {
+    if (await route.request().headerValue("cookie") !== "session=fixture-session-secret")
+      return route.fulfill({ status: 401, body: "Sign in" });
+    return route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private</div></form></main>' });
+  });
+  await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
+  const { tabId } = await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/mail/u/0/#inbox" }] });
+  const startingPages = context.pages();
+  const createdPages = [];
+  const trackPage = page => createdPages.push(page);
+  context.on("page", trackPage);
+  const mappingTraffic = () => traffic.filter(path => path.startsWith("/v1/community")).length;
+  const before = mappingTraffic();
+  const localOnly = true;
+  const operation = { name: "listColors", mode: "list", rows: "li.item", columns: [{ name: "color", select: "b" }] };
+  const draft = await capability("site.discover", { localOnly });
+  const checks = await call("browser_run", { returnMode: "all", steps: ["i", "b"].map(select => ({
+    action: "capability", capability: "site.test", input: { validateOnly: true,
+      operation: { ...operation, columns: [{ name: "color", select }] } },
+  })) });
+  assert.match(checks.results[0].result.issues[0], /columns\[0\].select missing/);
+  assert.equal(checks.results[1].result.matched, 2);
+  assert.ok(draft.candidates.some(([selector, count]) => selector === "li.item" && count === 2));
+  assert.equal((await capability("site.test", { operation: { name: "countAll", mode: "count", rows: ".item", columns: [] } })).matched, 2);
+  assert.deepEqual((await capability("site.test", { operation: { name: "getHeader", mode: "one", rows: "main h1", columns: [{ name: "label", select: ":self" }] } })).items, [{ label: "Local title" }]);
+  assert.deepEqual((await capability("site.test", { operation, params: { query: "green" } })).items, [{ color: "Green" }]);
+  const saved = await capability("site.save", { handle: draft.handle, operations: [operation, { name: "countColors", mode: "count", rows: "li.item", columns: [] }] });
+  assert.equal(saved.state, "local");
+  const known = await capability("site.discover", { localOnly });
+  assert.equal(known.candidates, undefined);
+  assert.equal(known.handle, undefined);
+  assert.ok(known.operations.some(item => item.name === operation.name));
+  const batch = await call("browser_run", { returnMode: "all", steps: Array.from({ length: 10 }, () =>
+    ({ action: "capability", capability: "site.call", input: { localOnly, name: "countColors" } })) });
+  assert.equal(batch.results.length, 10);
+  assert.ok(batch.results.every(step => step.result.matched === 2));
+  assert.equal((await capability("site.call", { localOnly, name: "countColors" })).matched, 2);
+  assert.deepEqual((await capability("site.call", { localOnly, name: operation.name, params: { offset: 1, limit: 1 } })).items, [{ color: "Green" }]);
+  assert.equal(mappingTraffic(), before, "local operations must not contact the shared catalog");
+  const discovery = await capability("site.discover", { inspect: true });
+  assert.deepEqual(await capability("site.test", { operation: sharedList, validateOnly: true }),
+    { matched: 2, scanned: 2, clipped: false, shareable: true, issues: [] });
+  assert.equal(mappingTraffic(), before + 1, "testing a shared recipe is local");
+  assert.equal((await capability("site.share", { handle: discovery.handle, operations: [sharedList] })).state, "ready");
+  assert.equal(mappingTraffic(), before + 2, "one lookup and one submission");
+  const listPage = context.pages().find(p => p.url().startsWith("https://" + pageSite + "/"));
+  await listPage.evaluate(() => document.querySelector("ul").insertAdjacentHTML("beforeend",
+    '<li class="item extra">Sponsored</li><li class="janedoe" data-testid="rowCard"><a href="/janedoe/notes">Notes</a></li>'));
+  const check = rows => capability("site.test", { validateOnly: true, operation: { ...sharedList, rows, columns: [{ name: "label", select: ":self" }] } });
+  assert.deepEqual(await capability("site.test", { operation: sharedList, validateOnly: true }),
+    { matched: 2, scanned: 3, clipped: false, skipped: 1, shareable: true, issues: [] }, "one row without the field does not lose the list");
+  assert.deepEqual((await check("li.janedoe")).issues, ["rows"], "a class named after a linked account stays local");
+  assert.equal((await check('[data-testid="rowCard"]')).shareable, true);
+  await listPage.evaluate(() => document.querySelectorAll(".extra, .janedoe").forEach(node => node.remove()));
+  assert.equal(mappingTraffic(), before + 2, "sharing checks stay on this device");
+  assert.equal(sharedPublished, true);
+  const design = await capability("site.design");
+  assert.ok(design.availableSources.includes("heading"));
+  assert.equal((await capability("site.publish", { handle: design.handle, fields: pageFields })).state, "ready");
+  assert.deepEqual((await capability("site.page")).data, { title: "Local title" });
+  const page = context.pages().find(p => p.url().startsWith("https://" + pageSite + "/"));
+  const steps = [{ action: "capability", capability: "site.call", input: { localOnly, name: operation.name, params: { limit: 30 } } }];
+  const missing = await agent.call("browser_run", { sessionId, profile, tab: { tabId, finalize: true },
+    steps: [{ ...steps[0], input: { localOnly, name: "listMissing" } }] });
+  assert.equal(missing.ok, false);
+  assert.ok(!missing.finalized, "A failed read can be corrected in place");
+  await page.evaluate(() => {
+    const list = document.querySelector("ul");
+    const item = list.firstElementChild;
+    setTimeout(() => { for (let i = 0; i < 28; i++) list.append(item.cloneNode(true)); }, 50);
+  });
+  const first = await call("browser_run", { tab: { tabId, finalize: true }, steps });
+  assert.equal(first.finalized, true);
+  assert.equal(first.results[0].result.items.length, 25);
+  const repeat = await call("browser_run", { tab: { mode: "reclaim", tabId, finalize: true }, steps });
+  assert.equal(repeat.results[0].result.matched, 30);
+  assert.equal(repeat.finalized, true);
+  const claim = await agent.call("browser_run", { sessionId, profile, tab: { mode: "claim", tabId, finalize: true }, steps });
+  assert.equal(claim.status, "approval_required");
+  const approved = await agent.call("browser_run", { approvalToken: claim.approvalToken });
+  assert.equal(approved.finalized, true, JSON.stringify(approved));
+  assert.equal(approved.results[0].result.matched, 30);
+  context.off("page", trackPage);
+  assert.equal(createdPages.length, 0, "even transient tabs are forbidden during the entire site API flow");
+  assert.ok(context.pages().length === startingPages.length && startingPages.every(p => !p.isClosed()));
   await panel.locator(siteApis).evaluate(button => button.click());
   assert.equal(grants(), 1);
   await panel.locator(siteApis).click();
@@ -214,14 +335,17 @@ try {
   memory.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, fs.readFileSync(originFile, "utf8"), "legacy-pattern-grant");
   await openAssistance();
   await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
-  assert.equal(siteEnabled(profile), false, "A contribution-only grant never widens to shared reads");
+  assert.equal(siteEnabled(profile), false, "A contribution-only grant cannot enable reads");
   assert.equal(grants(), 0);
 
   configureSite(profile, true);
   await openAssistance();
   await recoveredToggle.and(recovered.locator('[aria-checked="false"]')).waitFor();
-  assert.equal(siteEnabled(profile), false, "A reads-only setting never widens to contribution");
-  assert.equal(grants(), 0);
+  assert.equal(grants(), 0, "A reads-only grant cannot enable contribution");
+  assert.equal(siteEnabled(profile), false);
+  await recoveredToggle.click();
+  await recoveredToggle.and(recovered.locator('[aria-checked="true"]')).waitFor();
+  assert.equal(grants(), 1, "Explicit consent enables both settings again");
   // A destination change retires the previous grant. Use another loopback origin, not the production default.
   fs.writeFileSync(originFile, "http://127.0.0.1:9");
   await openAssistance();

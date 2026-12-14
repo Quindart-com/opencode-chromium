@@ -1,4 +1,4 @@
-import { observationElementsSource,observationScopeSource,observationSelectorSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
+import { observationUnitSource,observationElementsSource,observationScopeSource,observationSelectorSource,scopedCandidatesSource,searchElementKindSource,pageStateSource } from "./page-state.ts";
 export function domSnapshotExpression() {
   return `(() => {
     ${pageStateSource()}
@@ -85,23 +85,7 @@ return first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING 
       });
     const units = candidates.slice(0, maxUnits).map((element) => {
       const rect = element.getBoundingClientRect();
-      const type = element.getAttribute('type');
-      const unit = {
-        node_id: idFor(element), frameId: agentFrameId,
-        kind: kindFor(element),
-        text: type === 'password' ? '' : textOf(element, interactive(element) ? 240 : 500),
-        selector: selectorFor(element),
-        boundingBox: boxFor(element),
-        inViewport: inViewport(element),
-        interactive: interactive(element),
-      };
-      const role = element.getAttribute('role');
-      if (role) unit.role = role;
-      const name = nameFor(element);
-      if (name) unit.name = name;
-      if (type) unit.type = type;
-      const placeholder = element.getAttribute('placeholder');
-      if (placeholder) unit.placeholder = placeholder;
+      ${observationUnitSource("unit", "interactive(element) ? 240 : 500")}
       const headingPath = headingPathFor(element);
       if (Array.isArray(headingPath) && headingPath.length > 0) unit.headingPath = headingPath;
       const landmark = landmarkFor(element);

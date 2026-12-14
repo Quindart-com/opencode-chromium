@@ -1,5 +1,7 @@
 import type { Browser } from "wxt/browser";
+import { VERIFIED_MOUSE_PRESS } from "../../../src/shared/cdp.ts";
 import { beforeDeadline, deadlineError } from "../../../src/shared/deadline.ts";
+import { frameCommandError } from "../../../src/shared/execution-state.ts";
 import { frameGeometryFunction } from "../../../src/shared/frame-geometry.ts";
 import { record } from "../../../src/shared/values.ts";
 
@@ -8,10 +10,11 @@ export type CdpDispatch = {
   deadlineAt: number;
   ownerId?: string;
   onDispatch?: (params: Record<string, unknown>, task: Promise<unknown>) => void;
+  verifyCurrent?: () => void;
 };
 export type SendCdp = (tabId: number, method: string, params: object, timing?: number | CdpDispatch, sessionId?: string) => Promise<unknown>;
 const AGENT_WORLD = "opencode-agent";
-function fail(code: string, message: string): never { throw Object.assign(new Error(message), { code, uncertain: false, executionState: "not_started" }); }
+function fail(code: string, message: string): never { throw frameCommandError(code, message); }
 
 /** Only child iframe sessions rooted in an already-owned tab enter this router. */
 export class FrameRouting {
@@ -31,7 +34,7 @@ export class FrameRouting {
     }
     await this.request(tabId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe", exclude: false }] }, deadlineAt, sessionId);
   }
-  private readonly agentWorlds = new Map<number, Set<number>>();
+  private readonly agentWorlds = new Map<number, { generation: number; contexts: Map<number, number> }>();
   forget(tabId: number) { this.frames.delete(tabId); this.sessions.delete(tabId); this.objects.delete(tabId); this.agentWorlds.delete(tabId); }
   event(source: Browser.debugger.Debuggee, method: string, input: object | undefined) {
     const tabId = source.tabId;
@@ -50,7 +53,8 @@ export class FrameRouting {
     }
     if (method === "Page.frameNavigated" || method === "Runtime.executionContextsCleared" || method === "Runtime.executionContextDestroyed") {
       for (const route of this.frames.get(tabId)?.values() ?? []) route.contextId = undefined;
-      if (method !== "Page.frameNavigated" || !record(params.frame).parentId) this.agentWorlds.delete(tabId);
+      const worlds = this.agentWorlds.get(tabId);
+      if (worlds && (method !== "Page.frameNavigated" || !record(params.frame).parentId)) worlds.generation++;
     }
   }
   async tree(tabId: number, deadlineAt = Date.now() + 10000) {
@@ -115,19 +119,27 @@ export class FrameRouting {
     // The runtime's own isolated helper world for the top-level document. Only
     // contexts this router created for that world may be addressed directly.
     if (mainFrame && method === "Page.createIsolatedWorld" && params.worldName === AGENT_WORLD && typeof params.frameId === "string") {
-      const root = String(record(record(record(await this.request(tabId, "Page.getFrameTree", {}, deadlineAt)).frameTree).frame).id ?? "");
-      if (root && root === params.frameId) {
-        const result = record(await this.request(tabId, method, { frameId: root, worldName: AGENT_WORLD, grantUniveralAccess: false }, deadlineAt));
-        if (typeof result.executionContextId === "number") {
-          const worlds = this.agentWorlds.get(tabId) ?? new Set<number>();
-          worlds.add(result.executionContextId); this.agentWorlds.set(tabId, worlds);
-        }
+      const setup = { deadlineAt, ownerId: options.ownerId };
+      const root = String(record(record(record(await this.request(tabId, "Page.getFrameTree", {}, deadlineAt, undefined, setup)).frameTree).frame).id ?? "");
+      if (root && (params.frameId === "main" || root === params.frameId)) {
+        const worlds = this.agentWorlds.get(tabId) ?? { generation: 0, contexts: new Map<number, number>() };
+        this.agentWorlds.set(tabId, worlds);
+        const { generation } = worlds;
+        const result = record(await this.request(tabId, method, { frameId: root, worldName: AGENT_WORLD, grantUniveralAccess: false }, deadlineAt, undefined, setup));
+        if (typeof result.executionContextId === "number") worlds.contexts.set(result.executionContextId, generation);
         return result;
       }
     }
-    const agentContext = mainFrame && typeof params.contextId === "number" && this.agentWorlds.get(tabId)?.has(params.contextId) === true &&
-      params.uniqueContextId === undefined && params.executionContextId === undefined;
-    if (!agentContext && (params.contextId !== undefined && !qualified || params.uniqueContextId !== undefined || params.executionContextId !== undefined) && (!frameId || frameId === "main")) fail("UNSUPPORTED_FRAME", "Use a discovered frameId to select an owned execution context.");
+    const worlds = this.agentWorlds.get(tabId);
+    const generation = mainFrame && typeof params.contextId === "number" && params.uniqueContextId === undefined && params.executionContextId === undefined
+      ? worlds?.contexts.get(params.contextId) : undefined;
+    const verifyWorld = () => {
+      if (generation !== undefined && (this.agentWorlds.get(tabId) !== worlds || generation !== worlds?.generation))
+        fail("STALE_CONTEXT", "The helper world expired before dispatch.");
+    };
+    verifyWorld();
+    if (method === VERIFIED_MOUSE_PRESS && generation === undefined) fail("STALE_TARGET", "The isolated click target expired. Observe the tab again.");
+    if (mainFrame && generation === undefined && (params.contextId !== undefined && !qualified || params.uniqueContextId !== undefined || params.executionContextId !== undefined)) fail("UNSUPPORTED_FRAME", "Use a discovered frameId to select an owned execution context.");
     const selected = frameId ?? (method === "Page.createIsolatedWorld" && typeof params.frameId === "string" ? params.frameId : qualified ? decodeURIComponent(qualified[1] ?? "") : typeof params.objectId === "string" ? this.objects.get(tabId)?.get(params.objectId) : undefined);
     if (method === "Page.getFrameTree") return this.tree(tabId, deadlineAt);
     const remember = (result: unknown) => {
@@ -136,8 +148,9 @@ export class FrameRouting {
       if (method === "Runtime.releaseObject" && typeof params.objectId === "string") this.objects.get(tabId)?.delete(params.objectId);
       return result;
     };
+    const dispatchOptions = method === VERIFIED_MOUSE_PRESS ? { ...options, verifyCurrent: verifyWorld } : options;
     const dispatch = (routed: Record<string, unknown>, sessionId?: string) =>
-      this.request(tabId, method, routed, deadlineAt, sessionId, options);
+      this.request(tabId, method, routed, deadlineAt, sessionId, dispatchOptions);
     if (!selected || selected === "main") return remember(await dispatch(params));
     const route = await this.route(tabId, selected, deadlineAt);
     for (let ancestor: Route | undefined = route; ancestor; ancestor = ancestor.parentId ? this.frames.get(tabId)?.get(ancestor.parentId) : undefined) if (ancestor.url !== "about:srcdoc") checkUrl(ancestor.url);

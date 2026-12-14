@@ -19,7 +19,7 @@ The native host batches counters in memory, normally once every five minutes and
 | `retry_count` | Actual automatic read-operation retries, capped at 20 per tool call |
 | `recovery`, `replay` | Bounded recovery / action-memory outcome categories |
 | `release` | The plugin or host version. Install and update events use the extension version. |
-| `browser_family`, `browser_major`, `browser_version`, `os_family` | Browser family, major version and version exposed by the browser, plus OS family. Some browsers expose only a reduced version. |
+| `browser_family`, `browser_major`, `os_family` | Browser family and major version, plus OS family |
 | `observation_mode`, `post_observation_mode` | Allowlisted modes of explicit observations and post-run observations |
 | `decision_provider`, `decision_route` | Provider family (`jev`, `luna`, `none`) and route (`jev`, `luna_openai`, `luna_openrouter`, `none`) |
 | `decision_result`, `decision_input` | Selected, abstained, timeout, failed, cancelled, unavailable, cache or skipped. Provider requests are labeled text or image and timed in the standard latency buckets. |
@@ -27,8 +27,11 @@ The native host batches counters in memory, normally once every five minutes and
 | `embedding_enabled`, `embedding_source`, `embedding_model` | Effective embedding enablement for page search or memory, with a fixed model list and `other` for custom models |
 | `embedding_size_bucket`, `embedding_error` | Embedding inputs per inference batch in coarse size ranges, with `load_failed` and `inference_failed` as the only reported error codes. Inference and load failures use the standard latency buckets. |
 | `memory_enabled`, `memory_steps_bucket` | Action Memory enablement and the range of reused steps in a replay attempt |
+| `operation` values for tabs | `tab_reuse` in the same session, `tab_pickup` of another agent's finished tab, and `tab_reclaim` for a one-call saved read |
 | `registry_consent` | Effective state of shared reads and task-pattern contribution at profile registration, diagnostics re-enable or preference changes |
-| `catalog_usage` | A catalog resolution hit, resolution miss or successful verified read. A tool may perform more than one catalog operation. |
+| `catalog_usage` | A catalog resolution hit, resolution miss or successful verified read. For saved page operations: `page_hit` or `page_miss` on discovery, `page_read`, `page_save` for a local draft, and `page_share` or `page_share_pending` for a submission. A tool may perform more than one catalog operation. |
+| `harness_target` | The selected setup harness, `multiple` for a group, or `browser_only` |
+| `install_age_bucket` | `d7_plus` or `d30_plus` for a return at least 7 or 30 days after the first observed run |
 
 The embedding allowlist is `snowflake-arctic-embed-xs`, `snowflake-arctic-embed-m`, `embeddinggemma-300m`, and `qwen3-0.6b-retrieval`. Size buckets are `zero`, `one`, `2_5`, `6_16`, and `gte_17`. Memory replay steps and embedding input sizes use the same ranges. Cached vectors do not count as inference. Enablement snapshots count observations of settings, which can occur multiple times for one installation.
 
@@ -48,7 +51,7 @@ Custom builds can use the standalone collector transport at `/v1/diagnostics`. I
 
 ### Location and device reporting
 
-Zaraz's built-in GA4 tool can report its Worker location when **Hide Originating IP Address** is enabled. The HTTP Events API accepts an optional device IP but has no input to override geographic properties. Keep IP hiding enabled and use the receiver's **Country code** and **Region code** properties as event parameters if staying on Zaraz. In **Zaraz → Tag setup → Tools Configuration → Third-party tools → Google Analytics 4 → Edit**, select each diagnostics action, choose **Add Field → Add custom field**, and set `edge_country` to **Country code** and `edge_region` to **Region code**. Map `release`, `browser_family`, `browser_version`, `os_family` and any new diagnostics parameters from track properties of the same name where the action uses explicit mappings. Save and publish the Zaraz configuration. In GA4, create event-scoped custom dimensions for the mapped parameters you want to report under **Admin → Data display → Custom definitions**. Read `edge_country` and `edge_region` for Zaraz diagnostics because the Realtime map uses GA4's built-in geography. [Zaraz HTTP Events API](https://developers.cloudflare.com/zaraz/http-events-api/) · [Zaraz IP settings](https://developers.cloudflare.com/zaraz/faq/#google-analytics) · [Zaraz properties](https://developers.cloudflare.com/zaraz/reference/properties-reference/) · [Additional fields](https://developers.cloudflare.com/zaraz/custom-actions/additional-fields/)
+Zaraz's built-in GA4 tool can report its Worker location when **Hide Originating IP Address** is enabled. The HTTP Events API accepts an optional device IP but has no input to override geographic properties. Keep IP hiding enabled and use the receiver's **Country code** and **Region code** properties as event parameters if staying on Zaraz. In **Zaraz → Tag setup → Tools Configuration → Third-party tools → Google Analytics 4 → Edit**, select each diagnostics action, choose **Add Field → Add custom field**, and set `edge_country` to **Country code** and `edge_region` to **Region code**. Map `release`, `browser_family`, `browser_major`, `os_family` and any new diagnostics parameters from track properties of the same name where the action uses explicit mappings. Save and publish the Zaraz configuration. In GA4, create event-scoped custom dimensions for the mapped parameters you want to report under **Admin → Data display → Custom definitions**. Read `edge_country` and `edge_region` for Zaraz diagnostics because the Realtime map uses GA4's built-in geography. [Zaraz HTTP Events API](https://developers.cloudflare.com/zaraz/http-events-api/) · [Zaraz IP settings](https://developers.cloudflare.com/zaraz/faq/#google-analytics) · [Zaraz properties](https://developers.cloudflare.com/zaraz/reference/properties-reference/) · [Additional fields](https://developers.cloudflare.com/zaraz/custom-actions/additional-fields/)
 
 For GA4's built-in country, region and device fields, deploy [the collector](../src/telemetry/collector.ts) as a Worker on the preferred proxied hostname's `/v1/diagnostics` route. Create the Measurement Protocol API secret under **GA4 Admin → Data streams → the web stream → Measurement Protocol API secrets**. Bind the stream ID as `GA4_MEASUREMENT_ID` and the API secret as `GA4_API_SECRET` in the Worker's **Settings → Variables and Secrets**. Keep request logging disabled. Set the package's `telemetry.transport` to `collector` and `telemetry.collectorUrl` to the HTTPS Worker route before building. The Worker emits `opencode_tool_outcome` and `opencode_runtime_health`. In **Reports → Realtime**, open **Event count by Event name** and inspect `release`, `operation` and the technical parameters. Check the **Country** comparison or Realtime map for the country of the testing connection. [Worker deployment](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy) · [GA4 events report](https://support.google.com/analytics/answer/12926615)
 
@@ -56,7 +59,24 @@ On November 30, 2026, a synthetic batch reached GA4 Realtime through the Quindar
 
 For a standalone collector pilot, start the receiver with `COLLECTOR_RELEASES` set to a comma-separated list of candidate versions. To stop forwarding immediately, restart it with `COLLECTOR_DISCARD=1`. It acknowledges requests with HTTP 204 and forwards zero events. For a Zaraz pilot, apply the release filter and disable forwarding in the zone's GA4 action. Ship the next package with its receiver URL cleared to stop client requests.
 
-Uploads have a four-second timeout, no redirects, no cookies and no retry backlog. The queue is limited to 250 distinct counter combinations, with at most 25 combinations per request. Data is intentionally lossy on shutdown, network failure or overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every upload. A Firefox host discards its pending batch if the extension has already disconnected at shutdown.
+Uploads have a four-second timeout, no redirects and no cookies. Ordinary diagnostics have 250 counter slots and use at most 25 slots per request. Ordinary counters are lossy on shutdown, network failure or overflow. Tool execution does not wait for telemetry and retains its original result/error. The preference is checked before recording and uploading, including across concurrent host processes. Firefox permission is checked again before every host upload. A Firefox host discards pending in-memory diagnostics if the extension has already disconnected at shutdown.
+
+### Setup and retention funnel
+
+Sum `occurrences` for each operation on `opencode_runtime_health`.
+
+| Operation | What it measures |
+| --- | --- |
+| `setup_completed` | First successful CLI setup per runtime directory. The CLI stages one local result per outcome, keeping the first pending attempt in each slot. Only the native host can upload it, subject to its normal preference and browser permission checks. A preference change invalidates earlier pending results. |
+| `extension_connected` | First native-host registration by an extension, across browser profiles in the same runtime directory. |
+| `first_tool_call` | First reported success among the four browser tools through a connected extension host. |
+| `install_returned` | First host launch at or after each age threshold. An install first returning after 30 days can count in both buckets, so report each bucket separately. |
+
+The first permitted host start establishes the local first-run time. Timestamp and milestone files stay on the machine. Each funnel event gets its own request and fresh client ID. Funnel events carry browser family and omit the browser version.
+
+The host holds an exclusive local claim during each delivery and records completion only after a 2xx response. A failed request releases the claim for another permitted attempt. The first host to receive a 2xx wins attribution. Setup uses the saved target and release with that host's browser family. Connection, tool and return events use the first observation queued by the winning host. An interrupted acknowledgement can cause a duplicate on retry. Acknowledged setup failures free their slot for a later failure. Counts cover participating runtime directories.
+
+The two event names and batch version stay the same. Zaraz actions with explicit mappings need the two new parameters. The standalone collector's strict allowlist must be updated before shipping clients that use that transport. Older collectors return HTTP 400 for the separate funnel batch and can continue accepting ordinary diagnostics.
 
 ## Reports to prioritize
 
@@ -75,13 +95,14 @@ Create event-scoped custom dimensions with these exact event parameter names. Re
 | Report | Event parameters |
 | --- | --- |
 | Tool and runtime outcomes | `tool`, `operation`, `outcome`, `error_code`, `failure_stage`, `duration_bucket`, `adapter`, `release`, `recovery`, `replay` |
-| Device breakdown | `browser_family`, `browser_major`, `browser_version`, `os_family` |
+| Device breakdown | `browser_family`, `browser_major`, `os_family` |
 | Zaraz geography, when mapped | `edge_country`, `edge_region` |
 | Observation adoption | `observation_mode`, `post_observation_mode` |
 | Decision assistance | `decision_provider`, `decision_route`, `decision_result`, `decision_input`, `decision_tokens_bucket`, `decision_cost_bucket` |
 | Local embeddings | `embedding_enabled`, `embedding_source`, `embedding_model`, `embedding_size_bucket`, `embedding_error` |
 | Action Memory | `memory_enabled`, `memory_steps_bucket` |
 | Site registry | `registry_consent`, `catalog_usage` |
+| Setup and retention funnel | `harness_target`, `install_age_bucket`. Reuse `operation` and `outcome`. |
 
 Register `occurrences` and `retry_count` as event-scoped custom metrics with the **Standard** unit. `occurrences` is the frequency to sum. `retry_count` is the per-occurrence retry count and needs occurrence weighting for totals. Decision token and cost ranges are dimensions. [GA4 custom definitions](https://support.google.com/analytics/answer/14240153) · [GA4 custom metrics](https://support.google.com/analytics/answer/14239619)
 

@@ -156,7 +156,7 @@ async function syncGlobalRelease(dir: string, release: { root: string; version: 
 
 export async function refreshPublishedSetup(dir: string, root: string) {
   const cli = path.join(root, "dist", "cli", "index.js");
-  await runProcess(npmNode(dir), [cli, "setup", "--all", "--production", "--json"], {
+  await runProcess(npmNode(dir), [cli, "setup", "--managed-only", "--production", "--json"], {
     cwd: root, env: { ...process.env, [PRODUCT.runtimeEnvironment]: dir }, timeoutMs: 180000,
   });
 }

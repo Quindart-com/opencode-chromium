@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BrowsingContext,Script } from "webdriver-bidi-protocol";
+import { frameCommandError } from "../../../src/shared/execution-state.ts";
 import { frameGeometryFunction } from "../../../src/shared/frame-geometry.ts";
 import type { BidiSend,BridgedFrame } from "./protocol.ts";
 
@@ -32,7 +33,7 @@ export async function bridgedFrameTree({ send, root, maxDepth = 3, maxFrames = 2
 export async function resolveFirefoxFrame(send: BidiSend, root: string, frameId: string) {
   const bridge = await bridgedFrameTree({ send, root, maxDepth: 8, maxFrames: 50 });
   const context = bridge.contexts.get(frameId);
-  if (!context) throw Object.assign(new Error("Frame is detached or no longer belongs to this tab."), { code: "FRAME_NOT_FOUND", uncertain: false, executionState: "not_started" });
+  if (!context) throw frameCommandError("FRAME_NOT_FOUND", "Frame is detached or no longer belongs to this tab.");
   return context;
 }
 
@@ -44,7 +45,7 @@ export async function verifyFirefoxContext(send: BidiSend, root: string, context
     if (frame?.context === context) return;
     pending.push(...(frame?.children ?? []).slice(0, 50));
   }
-  throw Object.assign(new Error("Stale or unowned Firefox frame context"), { code: "STALE_TARGET", uncertain: false, executionState: "not_started" });
+  throw frameCommandError("STALE_TARGET", "Stale or unowned Firefox frame context");
 }
 
 export async function translateFirefoxPoint(send: BidiSend, root: string, context: string, point: { x: number; y: number }, decode: (value: Script.RemoteValue) => unknown) {
@@ -54,19 +55,19 @@ export async function translateFirefoxPoint(send: BidiSend, root: string, contex
   for (const frame of tree.contexts) visit(frame);
   for (let depth = 0; context !== root && depth < 8; depth++) {
     const parent = parents.get(context);
-    if (!parent) throw Object.assign(new Error("Stale Firefox frame geometry"), { code: "STALE_TARGET", uncertain: false, executionState: "not_started" });
+    if (!parent) throw frameCommandError("STALE_TARGET", "Stale Firefox frame geometry");
     const located = await send("browsingContext.locateNodes", { context: parent, locator: { type: "context", value: { context } }, maxNodeCount: 1 });
     const owner = located.nodes[0];
-    if (!owner?.sharedId) throw Object.assign(new Error("Firefox frame owner is unavailable"), { code: "UNSUPPORTED_FRAME", uncertain: false, executionState: "not_started" });
+    if (!owner?.sharedId) throw frameCommandError("UNSUPPORTED_FRAME", "Firefox frame owner is unavailable");
     const result = await send("script.callFunction", { target: { context: parent }, this: { sharedId: owner.sharedId }, awaitPromise: false,
       functionDeclaration: frameGeometryFunction(),
       arguments: [{ type: "number", value: point.x }, { type: "number", value: point.y }] });
     const value = result.type === "success" ? decode(result.result) as { x?: number; y?: number; clear?: boolean; unsupported?: boolean } : {};
-    if (value.unsupported) throw Object.assign(new Error("Rotated or perspective-transformed frame coordinates are unsupported."), { code: "UNSUPPORTED_FRAME", uncertain: false, executionState: "not_started" });
-    if (!value.clear || typeof value.x !== "number" || typeof value.y !== "number") throw Object.assign(new Error("Parent frame is clipped or covered by another element."), { code: "FRAME_OBSTRUCTED", uncertain: false, executionState: "not_started" });
+    if (value.unsupported) throw frameCommandError("UNSUPPORTED_FRAME", "Rotated or perspective-transformed frame coordinates are unsupported.");
+    if (!value.clear || typeof value.x !== "number" || typeof value.y !== "number") throw frameCommandError("FRAME_OBSTRUCTED", "Parent frame is clipped or covered by another element.");
     point = { x: value.x, y: value.y };
     context = parent;
   }
-  if (context !== root) throw Object.assign(new Error("Frame input exceeds the depth limit"), { code: "UNSUPPORTED_FRAME", uncertain: false, executionState: "not_started" });
+  if (context !== root) throw frameCommandError("UNSUPPORTED_FRAME", "Frame input exceeds the depth limit");
   return point;
 }

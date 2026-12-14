@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { lines, type Message } from "../../src/control/mcp-worker.ts";
+import { browserPresenceRefresh } from "../../src/browser/client.ts";
+import { normalizeProfileRegistration } from "../../src/shared/profile-registry.ts";
 
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-supervisor-"));
@@ -56,7 +58,7 @@ function fixture() {
       pending.set(id, { resolve, reject, timer }); send({ jsonrpc: "2.0", id, method, params });
     });
   };
-  return { dir, request, send,
+  return { dir, root, request, send,
     records: () => fs.readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as { method: string; pid: number }),
     async close() {
       child.stdin.end();
@@ -71,6 +73,58 @@ function fixture() {
 
 const initialize = (f: ReturnType<typeof fixture>) => f.request("initialize", {
   protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "codex", version: "0.167.0" },
+});
+
+test("a same-version profile reload refreshes the catalog once, ignoring ordinary heartbeats", async () => {
+  const profile = normalizeProfileRegistration({ profileId: "dev", ipcPath: "one", connectionId: "first", extensionVersion: "3.0.4" })!;
+  let changes = 0;
+  const ping = browserPresenceRefresh(async () => { changes++; }, async () => [{ ...profile, registrationPath: "fixture" }]);
+  await ping(); profile.lastSeenAt = new Date().toISOString(); await ping();
+  assert.equal(changes, 0);
+  profile.connectionId = "second"; await ping(); await ping();
+  assert.equal(changes, 1);
+  profile.extensionVersion = "3.0.5"; await ping();
+  assert.equal(changes, 2);
+});
+
+async function updateFixture(f: ReturnType<typeof fixture>) {
+  await initialize(f);
+  f.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+  const pid = async () => ((await f.request("tools/list")).result as { pid: number }).pid;
+  const first = await pid(), id = first + "-runtime";
+  const activity = (sessions: string[], approvals = 0, inFlight = 0) =>
+    fs.writeFileSync(path.join(f.dir, "participants", id + ".json"), JSON.stringify({ id, pid: first, kind: "runtime", sessions, approvals, inFlight }));
+  fs.writeFileSync(path.join(f.root, "dist/build-manifest.json"), JSON.stringify({ sha256: "new-build" }));
+  return { first, pid, activity };
+}
+
+test("an in-place build waits for a known idle runtime and shares one replacement", async () => {
+  const f = fixture();
+  try {
+    const { first, pid, activity } = await updateFixture(f);
+    assert.equal(await pid(), first);
+    activity(["active"]); assert.equal(await pid(), first);
+    activity([], 1); assert.equal(await pid(), first);
+    activity([], 0, 1); assert.equal(await pid(), first);
+    activity([]);
+    const [second, concurrent] = await Promise.all([pid(), pid()]);
+    assert.notEqual(second, first); assert.equal(second, concurrent);
+    assert.equal(await pid(), second);
+    assert.equal(f.records().filter(row => row.method === "spawn").length, 2);
+  } finally { await f.close(); }
+});
+
+test("a failed update keeps the working connection and backs off", async () => {
+  const f = fixture();
+  try {
+    const { first, pid, activity } = await updateFixture(f);
+    activity([]);
+    const attempts = path.join(f.dir, "attempts");
+    fs.writeFileSync(path.join(f.root, "dist/adapters/mcp/server.js"), `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(attempts)}, 'x'); process.exit(1)`);
+    assert.equal(await pid(), first);
+    assert.equal(await pid(), first);
+    assert.equal(fs.readFileSync(attempts, "utf8"), "x");
+  } finally { await f.close(); }
 });
 
 test("managed handshake leaves catalog discovery to the client and initializes presence once", async () => {

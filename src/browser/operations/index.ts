@@ -8,7 +8,6 @@ import { SourceMapResolver } from "../../shared/source-maps.ts";
 import { record,requiredRecord } from "../../shared/values.ts";
 import { createDiscoveryOperations } from "../discovery.ts";
 import { createSiteOperations } from "../site-operations.ts";
-import { resolveBrowserProfile } from "../client.ts";
 import { createEnvironmentController } from "../environment.ts";
 import { type BrowserEvent } from "../events.ts";
 import { inspectNetworkEvents } from "../network.ts";
@@ -61,7 +60,6 @@ function compactPageSearchResult(result: SearchResult) {
 function compactModelUse(input: unknown) {
   const ranking = record(input);
   const model = record(ranking.model);
-  if (!model || typeof model !== "object") return null;
   return {
     enabled: ranking.enabled === true,
     used: model.used === true,
@@ -226,7 +224,7 @@ async function keepHiddenTabRendering(context: BrowserContext, tabId: number) {
   const state = await runtimeEvaluate(context, tabId, "document.visibilityState", { userGesture: false }).catch(() => "visible");
   if (state === "hidden") await keepTabRendering(context, tabId).catch(() => null);
 }
-const pointerInput = createPointerInput({ keepRendering: keepTabRendering, revealTab: (context: BrowserContext, tabId: number) => extensionRequest(context, "activateTab", { tabId, foreground: false, active: true }), engine: async (context: BrowserContext) => record(await extensionRequest(context, "getInfo")).engine as string | undefined, runtimeEvaluate, inputGesture, mouseStep, tabFacts, cursorEnabled, key: (context: BrowserContext, tabId: number) => `${sessionKey(context)}:${tabId}` });
+const pointerInput = createPointerInput({ keepRendering: keepTabRendering, revealTab: (context: BrowserContext, tabId: number) => extensionRequest(context, "activateTab", { tabId, foreground: false, active: true }), engine: async (context: BrowserContext) => record(await extensionRequest(context, "getInfo")).engine as string | undefined, runtimeEvaluate, agentContextId, inputGesture, mouseStep, tabFacts, cursorEnabled, key: (context: BrowserContext, tabId: number) => `${sessionKey(context)}:${tabId}` });
 const pageBackend = createPageBackend({ request: extensionRequest, evaluate: runtimeEvaluate, command: cdp, ready: waitForPageReady });
 const environmentController = createEnvironmentController({
   command: cdp,
@@ -264,7 +262,6 @@ async function grantClipboardPermission(context: BrowserContext, tabId: number) 
 
 function validClip(input: unknown) {
   const clip = record(input);
-  if (!clip || typeof clip !== "object") return null;
   const x = Number(clip.x);
   const y = Number(clip.y);
   const width = Number(clip.width);
@@ -457,7 +454,8 @@ export const createBrowserOperations = async () => {
     const { url, incognito, pendingUrl } = record(result);
     if (typeof url !== "string") throw Error("SITE_TAB_UNAVAILABLE");
     return { profile: profileId, url, incognito: typeof incognito === "boolean" ? incognito : undefined, pending: Boolean(pendingUrl) };
-  }, profile => resolveBrowserProfile(profile));
+  }, (context, tabId, expression) =>
+    runtimeEvaluate(context, tabId, expression, { userGesture: false, world: "agent" }));
   for (const [name, definition] of Object.entries(siteOperations)) Object.defineProperty(tools, name, { value: definition });
   return { tool: tools };
 };

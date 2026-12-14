@@ -9,7 +9,6 @@ import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
 
 const connectionMessages = new Set([
   "GET_SITE_SETTINGS", "SET_SITE_APIS", "SET_SITE_SETTINGS", "SET_PATTERN_SHARING", "ENABLE_MEMORY_WITH_PATTERNS",
-  "GET_GENERATION_SITES", "REQUEST_SITE_GENERATION",
   "CONFIRM_REPOSITORY_STAR", "GET_TELEMETRY_SETTINGS", "SET_TELEMETRY_SETTINGS",
   "GET_HARNESS_CONNECTIONS", "DISCONNECT_HARNESS", "RECONNECT_NATIVE_HOST", "START_HARNESS_RECONNECT",
   "RUN_CONNECTION_DOCTOR", "INSTALL_RUNTIME_UPDATE", "GET_LOCAL_ACTION", "GET_RUNTIME_UPDATES", "SET_RUNTIME_UPDATES",
@@ -129,13 +128,13 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
     if (message.type === "SET_SEMANTIC_SETTINGS") {
         return reply(rpc.request("semantic.setSettings", {
             enabled: message.enabled === true,
-            modelId: typeof message.modelId === "string" ? message.modelId : undefined,
+            modelId: message.modelId,
             deepModelId: typeof message.deepModelId === "string" ? message.deepModelId : undefined,
             preload: message.preload === true,
-            embeddingDims: Number.isInteger(message.embeddingDims) ? message.embeddingDims : undefined,
-            strategyPreference: typeof message.strategyPreference === "string" ? message.strategyPreference : undefined,
-            agentResultCount: Number.isInteger(message.agentResultCount) ? message.agentResultCount : undefined,
-            agentResultDetail: typeof message.agentResultDetail === "string" ? message.agentResultDetail : undefined,
+            embeddingDims: message.embeddingDims,
+            strategyPreference: message.strategyPreference,
+            agentResultCount: message.agentResultCount,
+            agentResultDetail: message.agentResultDetail,
         }), semanticResponse);
     }
     if (message.type === "PREPARE_SEMANTIC_MODEL" || message.type === "DELETE_SEMANTIC_MODEL") {

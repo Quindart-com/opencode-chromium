@@ -6,6 +6,11 @@ export const catalogSite = z.string().max(120).regex(new RegExp("^(?:" + hostLab
   .refine(site => !site.split(".").some(label => label.startsWith("xn--")) &&
     !/\.(localhost|local|internal|lan|invalid)$/.test(site));
 
+// Keep tenant-specific hosts local. Never silently rewrite a hostname to its parent.
+export const communitySite = catalogSite.refine(site =>
+  /^(?:(?:www|app|mail|docs|news|shop|store|support|developer|community|forum|blog|calendar|drive|maps|search|music|video|web|dashboard|console|api)\.)?[a-z][a-z0-9-]*(?:\.(?:co|com|org|net|ac))?\.[a-z]{2,24}$/.test(site) &&
+  !/\d{5}|\.(?:home|corp|private|intranet|onion|arpa)$/.test(site));
+
 const segmentValue = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/);
 const segment = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("literal"), value: segmentValue }),
@@ -61,7 +66,7 @@ export const catalogGenerationInput = z.strictObject({
     browser: z.enum(["chromium", "firefox", "unknown"]),
     extensionVersion: z.string().regex(/^\d{1,6}(?:\.\d{1,6}){1,3}$/).nullable(),
     runtimeVersion: z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/),
-  }),
+  }).optional(),
   proposals: z.array(catalogProposal).min(1).max(16),
 }).refine(value => new TextEncoder().encode(JSON.stringify(value)).length <= 4096);
 export const catalogGenerationResult = z.strictObject({
@@ -74,12 +79,25 @@ const field = z.strictObject({
   name: identifier,
   type: z.enum(["string", "integer", "boolean"]),
 });
+const property = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+  .refine(name => !["constructor", "prototype"].includes(name));
+const request = z.strictObject({
+  origin: z.string().max(150).regex(/^https:\/\/[a-z0-9.-]+$/),
+  path: z.string().max(512).regex(/^(?:\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*|\{[a-z][a-z0-9_-]*\}(?:\.json)?))+$/),
+  responseIdentity: z.record(identifier, z.union([property, z.array(property).min(1).max(4)])),
+});
 export const catalogOperation = z.strictObject({
   id: identifier,
   revision,
   route: catalogPublicRoute,
+  request,
   aliases: z.array(alias).min(1).max(6),
   fields: z.array(field).min(1).max(8).refine(fields => new Set(fields.map(value => value.name)).size === fields.length),
+}).refine(({ route, request }) => {
+  const names = catalogRouteParameters(route).map(part => part.name);
+  const slots = Array.from(request.path.matchAll(/\{([^}]+)\}/g), match => match[1]);
+  return names.length === slots.length && names.length === Object.keys(request.responseIdentity).length &&
+    names.every(name => slots.includes(name) && Object.hasOwn(request.responseIdentity, name));
 });
 
 export const catalogIndex = z.strictObject({
@@ -92,29 +110,18 @@ export const catalogDemandIndex = z.strictObject({
     .refine(sites => new Set(sites.map(value => value.site)).size === sites.length),
 });
 export const catalogManifest = z.strictObject({
-  v: z.literal(1),
+  v: z.literal(2),
   site: catalogSite,
   operations: z.array(catalogOperation).max(16).refine(operations => new Set(operations.map(value => value.id)).size === operations.length),
 });
-export const catalogReadInput = z.strictObject({
-  v: z.literal(1),
-  site: catalogSite,
-  operation: identifier,
-  revision,
-  resource: z.record(identifier, segmentValue).refine(resource => {
-    const count = Object.keys(resource).length;
-    return count > 0 && count <= 3;
-  }),
-});
 export type CatalogOperation = z.infer<typeof catalogOperation>;
 export type CatalogManifest = z.infer<typeof catalogManifest>;
-export type CatalogReadInput = z.infer<typeof catalogReadInput>;
 
-export function publicCatalogTab(value: string) {
+export function publicCatalogTab(value: string, { pageMapping = false } = {}) {
   try {
     const url = new URL(value);
     if (url.protocol === "https:" && !url.username && !url.password && !url.port &&
-        url.search.length <= 512 && !url.hash && catalogSite.safeParse(url.hostname).success) return url;
+        url.search.length <= 512 && (pageMapping || !url.hash) && catalogSite.safeParse(url.hostname).success) return url;
   } catch { /* A non-web tab has no catalog resource. */ }
   return null;
 }
@@ -154,20 +161,4 @@ export function matchCatalogTask(manifest: CatalogManifest, url: URL, query: str
     const resource = publicCatalogResource(url, operation.route);
     return resource ? [{ operation, resource }] : [];
   });
-}
-
-export function verifiedCatalogResult(response: unknown, input: CatalogReadInput, operation: CatalogOperation) {
-  const values = Object.fromEntries(operation.fields.map(({ name, type }) => [
-    name,
-    type === "string" ? z.string().max(1024) : type === "integer" ? z.number().int() : z.boolean(),
-  ]));
-  const { data } = z.strictObject({
-    v: z.literal(1),
-    site: z.literal(input.site),
-    operation: z.literal(input.operation),
-    revision: z.literal(input.revision),
-    resource: z.strictObject(Object.fromEntries(Object.entries(input.resource).map(([key, value]) => [key, z.literal(value)]))),
-    data: z.strictObject(values),
-  }).parse(response);
-  return data;
 }

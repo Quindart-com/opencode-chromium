@@ -110,6 +110,92 @@ test("a ref click can replace its target before an explicit document quiet check
   assert.equal(result.results[0].result.clicked, true);
 });
 
+test("a download cannot satisfy an explicit settle with a selector from the current page", async (t) => {
+  const runtime = fixture(t, []);
+  const download = { isDownload: true, documentLoaded: false };
+  runtime.executeStep = async () => download;
+  let checks = 0;
+  runtime.settleStep = async () => { checks++; return { condition: "exists", settled: true }; };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off", steps: [{
+    action: "navigate", url: "https://fixture.test/download", settle: { condition: "exists", target: { selector: "#already-present" } },
+  }] });
+  assert.equal(checks, 0);
+  assert.equal(result.results[0].ok, false);
+  assert.equal(result.results[0].error.code, "SETTLE_NO_DOCUMENT");
+  assert.deepEqual(result.results[0].result, download);
+});
+
+test("a download can be followed by a read and is recorded as successful", async (t) => {
+  const runtime = fixture(t, []);
+  const download = { isDownload: true, documentLoaded: false };
+  const dispatched = [], recorded = [], finalized = [];
+  runtime.executeStep = async step => {
+    dispatched.push(step.action);
+    return step.action === "navigate" ? download : { results: [{ label: "Current page" }] };
+  };
+  const requestHost = runtime.requestHost.bind(runtime);
+  runtime.requestHost = async (method, params, session) => {
+    if (method === "memory.recordStep") recorded.push([params.action, params.success, params.errorCode]);
+    if (method === "memory.finalizeChain") finalized.push(params.success);
+    return requestHost(method, params, session);
+  };
+  runtime.observeValue = async () => ({ title: "Current page" });
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "auto", returnMode: "all",
+    steps: [{ action: "navigate", url: "https://fixture.test/download" }, { action: "find", target: { query: "Current page" } }],
+    postObserve: { mode: "read" },
+  });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(dispatched, ["navigate", "find"]);
+  assert.deepEqual(result.results[0].result, download);
+  assert.equal(result.observation.title, "Current page");
+  assert.deepEqual(recorded, [["navigate", true, null], ["find", true, null]]);
+  assert.deepEqual(finalized, [true]);
+});
+
+test("a terminal HTTP 204 reports a skipped explicit post-observation", async (t) => {
+  const runtime = fixture(t, []);
+  runtime.executeStep = async () => ({ documentLoaded: false, statusCode: 204 });
+  let observations = 0;
+  runtime.observeValue = async () => { observations++; return {}; };
+  const result = await runtime.run({ sessionId: "fixture", memoryMode: "off",
+    steps: [{ action: "navigate", url: "https://fixture.test/no-content" }], postObserve: { mode: "read" },
+  });
+  assert.equal(observations, 0);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "partial");
+  assert.match(result.summary, /Post-observation skipped because navigation loaded no new document/);
+  assert.equal(result.results[0].result.statusCode, 204);
+});
+
+for (const [replay, statusCode] of [[false, 204], [true, 205]]) {
+  test(`HTTP ${statusCode} stops ${replay ? "memory replay" : "the batch"} before acting on the old document`, async (t) => {
+    const runtime = fixture(t, replay ? [
+      { action: "navigate", hostname: "fixture.test", requiresRuntimeUrl: true },
+      { action: "click", hostname: "fixture.test", selector: "#old-page" },
+    ] : []);
+    const noDocument = { documentLoaded: false, statusCode };
+    const dispatched = [], recorded = [], finalized = [];
+    runtime.executeStep = async (step) => { dispatched.push(step.action); return noDocument; };
+    const requestHost = runtime.requestHost.bind(runtime);
+    runtime.requestHost = async (method, params, session) => {
+      if (method === "memory.recordStep") recorded.push(params);
+      if (method === "memory.finalizeChain") finalized.push(params.success);
+      return requestHost(method, params, session);
+    };
+    const result = await runtime.run({ sessionId: "fixture", memoryMode: "auto", returnMode: "summary",
+      ...(replay ? { memoryIntent: "open the page" } : {}),
+      steps: [{ action: "navigate", url: "https://fixture.test/no-content", onError: "continue" },
+        { action: "click", target: { selector: "#old-page" } }],
+    });
+    assert.deepEqual(dispatched, ["navigate"]);
+    assert.equal(result.status, "partial");
+    assert.equal(result.memory?.used === true, replay);
+    assert.deepEqual(result.results[0].result, noDocument);
+    assert.deepEqual(recorded.map(({ action, success }) => [action, success]), [["navigate", false]]);
+    assert.deepEqual(finalized, [false]);
+  });
+}
+
 test("a stale mutation without a dispatch acknowledgement requires independent verification", async (t) => {
   const runtime = fixture(t, []);
   let attempts = 0;

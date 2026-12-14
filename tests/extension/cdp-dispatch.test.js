@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createAuditBrowser } from "./fixtures/tab-runtime.mjs";
+import { VERIFIED_MOUSE_PRESS } from "../../src/shared/cdp.ts";
 
-async function fixture() {
-  const browser = createAuditBrowser();
+async function fixture(evaluate) {
+  const browser = createAuditBrowser("chrome", evaluate);
   await browser.boot();
   const call = (method, params = {}, session = "owner") => browser.call(method, session, params);
   const ok = async (...args) => {
@@ -49,6 +50,45 @@ test("a press that expires in authorization neither dispatches nor needs cleanup
   await Bun.sleep(25);
   assert.equal(b.effects.some(effect => effect.method === "Input.dispatchMouseEvent"), false);
   assert.equal(b.pressed.has(b.tabId), false);
+});
+
+test("a target that moves during press authorization is never pressed", async () => {
+  let moved = false, checked = false;
+  const b = await fixture(({ expression, contextId }) => {
+    checked = true;
+    assert.equal(contextId, 7);
+    assert.match(expression, /pointerHit/);
+    return moved ? { exceptionDetails: { text: "[TARGET_OBSTRUCTED] Fixture target moved" } } : {};
+  });
+  await b.ok("executeCdp", { tabId: b.tabId, method: "Page.createIsolatedWorld", commandParams: { frameId: "main", worldName: "opencode-agent" } });
+  const read = b.pauseTabRead(b.tabId, 1);
+  const step = mouse("mousePressed");
+  const command = b.call("inputGesture", { tabId: b.tabId, steps: [{
+    method: VERIFIED_MOUSE_PRESS, commandParams: { ...step.commandParams, contextId: 7, targetNodeId: "fixture-node" },
+  }] });
+  await read.entered;
+  assert.equal(checked, false);
+  moved = true;
+  read.resume();
+  const { error } = await command;
+  assert.equal(error.data.code, "TARGET_OBSTRUCTED");
+  assert.equal(checked, true);
+  assert.equal(b.effects.some(effect => effect.method === "Input.dispatchMouseEvent"), false);
+});
+
+test("a navigation at the hit check prevents a verified press from reaching the replacement document", async () => {
+  const b = await fixture(({ expression }) => {
+    assert.match(expression, /pointerHit/);
+    b.emitDebuggerEvent({ tabId: b.tabId }, "Page.frameNavigated", { frame: { id: "main", url: "https://audit.invalid/next" } });
+    return {};
+  });
+  await b.ok("executeCdp", { tabId: b.tabId, method: "Page.createIsolatedWorld", commandParams: { frameId: "main", worldName: "opencode-agent" } });
+  const { error } = await b.call("inputGesture", { tabId: b.tabId, steps: [{
+    method: VERIFIED_MOUSE_PRESS, commandParams: { ...mouse("mousePressed").commandParams, contextId: 7, targetNodeId: "fixture-node" },
+  }] });
+  assert.equal(b.effects.some(effect => effect.method === "Input.dispatchMouseEvent"), false);
+  assert.equal(error?.data.code, "STALE_CONTEXT");
+  assert.equal(error.data.executionState, "not_started");
 });
 
 test("gesture cleanup reports failure when a dispatch can still press the button", async () => {

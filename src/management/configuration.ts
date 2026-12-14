@@ -1,9 +1,10 @@
-import { applyEdits,modify,parse,type ParseError } from "jsonc-parser";
+import { applyEdits,createScanner,modify,parse,parseTree,SyntaxKind,type Node,type ParseError } from "jsonc-parser";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath,pathToFileURL } from "node:url";
 import { parse as parseToml,stringify as stringifyToml } from "smol-toml";
-import type { HarnessId } from "../shared/harnesses.ts";
+import { harnessDefinitions,type HarnessId } from "../shared/harnesses.ts";
+import { samePath } from "../shared/node-files.ts";
 import { PRODUCT } from "../shared/product.ts";
 import { record } from "../shared/values.ts";
 import { deepSeekManaged,planDeepSeek } from "./deepseek.ts";
@@ -13,6 +14,7 @@ export type { HarnessId };
 export interface ConfigOptions {
   client: HarnessId;
   serverPath: string;
+  alternateServerPath?: string;
   action?: "install" | "uninstall";
   version?: string;
   interpreter?: string;
@@ -42,10 +44,53 @@ function jsonConfig(before: string, strict = false): ObjectValue {
   if (errors.length) throw new Error("Invalid JSON/JSONC configuration; no files changed");
   return object(value);
 }
+function readJsonConfig(source: string, client: HarnessId) {
+  const strict = client === "antigravity" || client === "cline";
+  // JSONC tree offsets and edits must refer to the same text, without the BOM.
+  const prefix = !strict && source.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const text = source.slice(prefix.length);
+  return { prefix, text, strict, config: jsonConfig(text, strict) };
+}
 function set(text: string, keys: string[], value: unknown): string {
   return applyEdits(text.trim() ? text : "{}\n", modify(text.trim() ? text : "{}\n", keys, value, {
     formattingOptions: { insertSpaces: true, tabSize: 2, eol: text.includes("\r\n") ? "\r\n" : "\n" },
   }));
+}
+function jsonMcpKey(client: HarnessId) {
+  const definition = client === "opencode-mcp" ? null : harnessDefinitions[client];
+  return definition && "mcpKey" in definition ? definition.mcpKey : undefined;
+}
+function ownsJsonMcp(value: unknown, expected?: string): boolean {
+  const entry = record(value);
+  const { command,args,type,transport,transportType } = entry;
+  if (!expected || typeof command !== "string" || !command || !Array.isArray(args) || args.length !== 1 || typeof args[0] !== "string") return false;
+  if ([type, transport, transportType].some(value => value !== undefined && value !== "stdio") ||
+      ["url", "serverUrl", "httpUrl", "headers"].some(key => Object.hasOwn(entry, key))) return false;
+  return process.platform === "win32" ? samePath(path.normalize(args[0]), path.normalize(expected)) : args[0] === expected;
+}
+function jsonMcpProperty(before: string, key: string) {
+  const containers = parseTree(before, [], { allowTrailingComma: true })?.children?.filter(node => node.children?.[0]?.value === key) ?? [];
+  const entries = containers[0]?.children?.[1]?.children ?? [];
+  const index = entries.findIndex(node => node.children?.[0]?.value === SERVER_ID);
+  // The parser reads the last duplicate key, but modify() edits the first.
+  const entry = entries[index]?.children?.[1];
+  const keys = entry?.type === "object" ? entry.children?.map(node => node.children?.[0]?.value) ?? [] : [];
+  if (containers.length > 1 || entries.slice(index + 1).some(node => node.children?.[0]?.value === SERVER_ID) || new Set(keys).size !== keys.length) {
+    throw new Error(`Duplicate MCP configuration keys for ${SERVER_ID}`);
+  }
+  return { property: entries[index], previous: entries[index - 1] };
+}
+function removeJsonProperty(before: string, property: Node, previous?: Node): string {
+  const scanner = createScanner(before, true);
+  const commaAfter = (node: Node) => {
+    scanner.setPosition(node.offset + node.length);
+    return scanner.scan() === SyntaxKind.CommaToken ? scanner.getTokenOffset() : undefined;
+  };
+  // Edit the comma separately so a neighbouring property's inline comment survives.
+  const comma = commaAfter(property) ?? (previous && commaAfter(previous));
+  const edits = [{ offset: property.offset, length: property.length, content: "" }];
+  if (comma !== undefined) edits.push({ offset: comma, length: 1, content: "" });
+  return applyEdits(before, edits);
 }
 export function nativeCodexPluginEnabled(before: string): boolean {
   const plugins = object(parseToml(before).plugins);
@@ -63,8 +108,9 @@ export function managedConfiguration(before: string, client: HarnessId, serverPa
   try {
     if (client === "dsh") return deepSeekManaged(before);
     if (client === "codex") return nativeCodexMcpEnabled(before) || object(parseToml(before).mcp_servers)[SERVER_ID] !== undefined;
-    const config = jsonConfig(before, client === "antigravity");
-    if (client.startsWith("claude") || client === "antigravity") return object(config.mcpServers)[SERVER_ID] !== undefined;
+    const { config, text } = readJsonConfig(before, client);
+    const mcpKey = jsonMcpKey(client);
+    if (mcpKey) return ownsJsonMcp(object(config[mcpKey])[SERVER_ID], serverPath) && !!jsonMcpProperty(text, mcpKey).property;
     const plugins = [...(Array.isArray(config.plugin) ? config.plugin : []), ...(Array.isArray(config.plugins) ? config.plugins : [])];
     const mcp = object(config.mcp);
     return plugins.some(entry => ownPlugin(entry, serverPath)) || mcp[SERVER_ID] !== undefined || object(mcp.servers)[SERVER_ID] !== undefined;
@@ -110,17 +156,28 @@ function codexConfig(before: string, options: ConfigOptions): string {
 }
 
 /** Pure, validated planning. JSONC edits preserve unrelated bytes and comments. */
-export function planConfiguration(before: string, options: ConfigOptions): string {
-  if (options.client === "dsh") return planDeepSeek(before, options.serverPath, options.interpreter ?? process.execPath, options.action === "uninstall");
-  if (options.client === "codex") return codexConfig(before, options);
-  const config = jsonConfig(before, options.client === "antigravity");
+export function planConfiguration(source: string, options: ConfigOptions): string {
+  if (options.client === "dsh") return planDeepSeek(source, options.serverPath, options.interpreter ?? process.execPath, options.action === "uninstall");
+  if (options.client === "codex") return codexConfig(source, options);
+  const { client } = options;
+  const { prefix, text: before, config, strict } = readJsonConfig(source, client);
   let after = before;
   const installing = options.action !== "uninstall";
-  if (options.client.startsWith("claude") || options.client === "antigravity") {
-    object(config.mcpServers);
-    return set(after, ["mcpServers", SERVER_ID], installing ? {
-      command: options.interpreter ?? process.execPath, args: [options.serverPath],
-    } : undefined);
+  const mcpKey = jsonMcpKey(client);
+  if (mcpKey) {
+    const existing = object(config[mcpKey])[SERVER_ID];
+    const { property, previous } = jsonMcpProperty(before, mcpKey);
+    const entry = [mcpKey, SERVER_ID];
+    if (property && !ownsJsonMcp(existing, options.serverPath) && !ownsJsonMcp(existing, options.alternateServerPath)) {
+      throw new Error(`MCP server name collision for ${SERVER_ID}`);
+    }
+    if (!installing) after = property ? removeJsonProperty(before, property, previous) : before;
+    else {
+      const fields = { ...(client === "vscode" ? { type: "stdio" } : {}), command: options.interpreter ?? process.execPath, args: [options.serverPath] };
+      after = property ? Object.entries(fields).reduce((text, [key, value]) => set(text, [...entry, key], value), before) : set(before, entry, fields);
+    }
+    jsonConfig(after, strict);
+    return prefix + after;
   }
   const major = Number.parseInt(options.version ?? "1", 10);
   const key = major >= 2 ? "plugins" : "plugin";
@@ -145,5 +202,5 @@ export function planConfiguration(before: string, options: ConfigOptions): strin
     } : undefined);
   }
   jsonConfig(after);
-  return after;
+  return prefix + after;
 }

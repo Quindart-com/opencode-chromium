@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,21 @@ import { test } from "bun:test";
 import { pathToFileURL } from "node:url";
 import { updateClientConfig } from "../../src/cli/config.ts";
 import { upsertCodexSkillConfig } from "../../src/cli/skills.ts";
+
+test("doctor JSON retains installed flags on bundled files", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-doctor-"));
+  try {
+    const doctor = spawnSync(process.execPath, [path.resolve("src/cli/index.ts"), "doctor", "--json"], {
+      encoding: "utf8", windowsHide: true, timeout: 12000, env: { ...process.env,
+        HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, CODEX_HOME: root, DSH_HOME: root, XDG_CONFIG_HOME: root,
+        OPENCODE_BROWSER_RUNTIME_DIR: root, OPENCODE_BROWSER_PROFILE_REGISTRY_DIR: path.join(root, "profiles"), AGENT_BROWSER_ARTIFACT_DIR: path.join(root, "artifacts"),
+      },
+    });
+    assert.ifError(doctor.error);
+    const { checks } = JSON.parse(doctor.stdout);
+    for (const name of ["extension", "native-host"]) assert.equal(checks.find(check => check.name === name)?.installed, false, name);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}, 15000);
 
 test("CLI configuration updates are isolated, backed up, and idempotent", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-cli-"));

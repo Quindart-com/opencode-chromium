@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { composeChainEmbedding as composeChainEmbeddingFor } from "./compose.ts";
 import {
   DEFAULT_QUOTA_BYTES,
@@ -14,7 +15,7 @@ import {
 import { prepareRows,sqlProjection } from "./database.ts";
 import type { EmbeddingResult } from "./embedding-service.ts";
 import { chainSearchText } from "./privacy.ts";
-import { SCHEMA_DDL } from "./schema.ts";
+import { chainFingerprintScope } from "./recipe.ts";
 
 import { isoNow,tryRemoveAsync,type ReindexResult,type UsageEvent } from "./store-foundation.ts";
 import { MemoryStoreQuery } from "./store-query.ts";
@@ -51,7 +52,7 @@ export class MemoryStore extends MemoryStoreQuery {
       // target profile is only known after `embed` returns, so rebuild every
       // live v2 row instead of comparing against the previous profile.
       const staleActions = prepareRows(this.db, "SELECT fingerprint, action, hostname, target_label, target_role FROM memory_actions_v2", sqlProjection("fingerprint", "action", "hostname", "target_label", "target_role")).all();
-      const staleChains = prepareRows(this.db, "SELECT fingerprint, safe_summary FROM memory_chains_v2 WHERE replaced_by IS NULL AND safe_summary != ''", sqlProjection("fingerprint", "safe_summary")).all();
+      const staleChains = prepareRows(this.db, "SELECT fingerprint, safe_summary FROM memory_chains_v2 WHERE replaced_by IS NULL AND safe_summary != '' AND fingerprint GLOB ?", sqlProjection("fingerprint", "safe_summary")).all(chainFingerprintScope());
       const v2Batch = [
         ...staleActions.map((row) => ({ kind: "action", fingerprint: row.fingerprint, text: chainSearchText(row.hostname, [{ action: row.action, target_role: row.target_role, target_label: row.target_label }]) })),
         ...staleChains.map((row) => ({ kind: "chain", fingerprint: row.fingerprint, text: row.safe_summary })),
@@ -96,9 +97,13 @@ export class MemoryStore extends MemoryStoreQuery {
   }
 
   _pruneAged(purgeDays: number, now: number) {
-    let removed = 0;
     const cutoff = new Date(now - purgeDays * 86400000).toISOString();
-    removed += Number(this.db.prepare("DELETE FROM memory_actions_v2 WHERE confirmed_count = 0 AND last_seen < ?").run(cutoff).changes);
+    const expiredActions = "confirmed_count = 0 AND last_seen < ?";
+    let removed = inTransaction(this.db, () => {
+      this.db.prepare(`UPDATE memory_usage_events SET action_id = NULL WHERE event_type = 'action_recorded'
+        AND action_id IN (SELECT id FROM memory_actions_v2 WHERE ${expiredActions})`).run(cutoff);
+      return Number(this.db.prepare(`DELETE FROM memory_actions_v2 WHERE ${expiredActions}`).run(cutoff).changes);
+    });
     removed += Number(this.db.prepare("DELETE FROM memory_chains_v2 WHERE confirmed_count = 0 AND last_seen < ?").run(cutoff).changes);
     const contexts = prepareRows(this.db, "SELECT id, signature_id, occurred_at, last_hit_at, count FROM failure_contexts", sqlProjection("id", "signature_id", "occurred_at", "last_hit_at", "count")).all();
     const cutoffs = new Set<number>();
@@ -220,16 +225,13 @@ export class MemoryStore extends MemoryStoreQuery {
   async hardDelete() {
     this.close();
     await new Promise((resolve) => setTimeout(resolve, 40));
-    for (const suffix of ["", "-wal", "-shm"]) {
-      const target = `${databasePath(this.root)}${suffix}`;
-      if (!(await tryRemoveAsync(target))) {
-        try {
-          fs.renameSync(target, `${target}.deleting`);
-          await tryRemoveAsync(`${target}.deleting`);
-        } catch {
-          // file is held; best effort
-        }
-      }
+    const name = path.basename(databasePath(this.root));
+    const databaseFiles = new Set(["", "-wal", "-shm"].flatMap(suffix => [name + suffix, name + suffix + ".deleting"]));
+    const files = fs.readdirSync(this.root, { withFileTypes: true }).filter(entry =>
+      !entry.isDirectory() && (databaseFiles.has(entry.name) || entry.name.startsWith(`${name}.backup-`)));
+    const removed = await Promise.all(files.map(entry => tryRemoveAsync(path.join(this.root, entry.name))));
+    if (removed.some(success => !success)) {
+      throw new Error("Could not remove all action memory files.");
     }
     return { deleted: true, message: "Action memory store was deleted." };
   }
@@ -246,7 +248,6 @@ export function openMemoryStore(options: ConstructorParameters<typeof MemoryStor
   return new MemoryStore(options);
 }
 
-export { SCHEMA_DDL as schemaDdl };
 
 export function daysBetween(now: number, thenMs: number) {
   return Math.max(0, (now - thenMs) / (24 * 60 * 60 * 1000));

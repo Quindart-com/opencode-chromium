@@ -1,5 +1,7 @@
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
 
+export const VERIFIED_MOUSE_PRESS = "Input.dispatchVerifiedMousePress";
+
 type NativeCdpMethod = keyof ProtocolMapping.Commands;
 export type CdpMethod = NativeCdpMethod | "Page.traverseHistory";
 type NativeParams<K extends NativeCdpMethod> = ProtocolMapping.Commands[K]["paramsType"] extends [] ? Record<string, never> : NonNullable<ProtocolMapping.Commands[K]["paramsType"][0]>;

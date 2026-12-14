@@ -28,7 +28,7 @@ function startHost(t, capture = false, registryDir) {
   if (capture) fs.writeFileSync(preload, `
     import fs from "node:fs";
     globalThis.fetch = async (url, init) => {
-      fs.writeFileSync(${JSON.stringify(upload)}, JSON.stringify({ url, body: JSON.parse(init.body) }));
+      fs.appendFileSync(${JSON.stringify(upload)}, JSON.stringify({ url, body: JSON.parse(init.body) }) + "\\n");
       return new Response(null, { status: 204 });
     };
   `);
@@ -50,6 +50,8 @@ function startHost(t, capture = false, registryDir) {
   });
   return { child, root, upload };
 }
+
+const capturedUploads = file => fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
 
 test("native host exits promptly when the extension input closes", { timeout: 10000 }, async (t) => {
   const { child } = startHost(t);
@@ -163,7 +165,7 @@ for (const browserName of ["Chromium", "Firefox"]) {
     if (browserName === "Firefox") {
       assert.equal(fs.existsSync(upload), false);
     } else {
-      const { url, body } = JSON.parse(fs.readFileSync(upload, "utf8"));
+      const [{ url, body }] = capturedUploads(upload);
       assert.equal(url, "https://fixture.invalid/diagnostics");
       const start = body.events.find(event => event.client.operation === "host_start");
       const outcome = body.events.find(event => event.client.__zarazTrack === "opencode_tool_outcome");
@@ -225,8 +227,8 @@ test("runtime tool outcomes reach the native host and its Zaraz upload", { timeo
 
   child.stdin.end();
   assert.equal(await closed, 0);
-  const { body } = JSON.parse(fs.readFileSync(upload, "utf8"));
-  const outcomes = body.events.filter(event => event.client.__zarazTrack === "opencode_tool_outcome");
+  const bodies = capturedUploads(upload).map(upload => upload.body);
+  const outcomes = bodies.flatMap(body => body.events).filter(event => event.client.__zarazTrack === "opencode_tool_outcome");
   assert.deepEqual(outcomes.map(({ client }) => [client.tool, client.operation, client.adapter, client.occurrences]).sort(), [
     ["browser_finalize", "finalize", "opencode", 1],
     ["browser_session", "open", "mcp", 1],
@@ -234,6 +236,15 @@ test("runtime tool outcomes reach the native host and its Zaraz upload", { timeo
     ["memory_search", "search", "opencode", 1],
     ["memory_status", "status", "opencode", 1],
   ]);
-  assert.ok(outcomes.every(({ client }) => client.outcome === "success" && client.browser_family === "chromium" && client.browser_major === 142 && !("browser_version" in client)));
-  assert.doesNotMatch(JSON.stringify(body), /deadlineAt|finalize-first|memory-first|fixture-query/);
+  assert.ok(outcomes.every(({ client }) => client.outcome === "success" && client.browser_family === "chromium" && client.browser_major === 142));
+  const funnel = bodies.filter(body => body.events.some(event => ["extension_connected", "first_tool_call"].includes(event.client.operation)));
+  assert.ok(funnel.every(body => body.events.length === 1));
+  assert.equal(new Set(bodies.map(body => body.events[0].client.cid)).size, bodies.length);
+  assert.ok(funnel.every(({ events: [{ client }] }) => client.browser_family === "chromium" && client.browser_major === 0));
+  assert.ok(bodies.flatMap(body => body.events).every(({ client }) => !("browser_version" in client)));
+  assert.deepEqual(funnel.map(({ events: [{ client }] }) => [client.operation, client.__zarazTrack, client.occurrences]).sort(), [
+    ["extension_connected", "opencode_runtime_health", 1],
+    ["first_tool_call", "opencode_runtime_health", 1],
+  ]);
+  assert.doesNotMatch(JSON.stringify(bodies), /deadlineAt|finalize-first|memory-first|fixture-query/);
 });

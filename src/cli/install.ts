@@ -28,11 +28,13 @@ export function installClient({ client, config, dryRun = false, serverPath, plug
   return updateClientConfig({ client, filePath: config, serverPath: client === "opencode" ? nativeEntry : entry, action: "install", dryRun, version, interpreter });
 }
 
-export function uninstallClient({ client, config, dryRun = false }: ClientInstallOptions) {
+export function uninstallClient({ client, config, dryRun = false, serverPath }: ClientInstallOptions) {
   if (!SUPPORTED_CLIENTS.includes(client)) throw new Error(`--client must be ${SUPPORTED_CLIENTS.join(", ")}`);
   if (client === "skills") return uninstallSkills({ dryRun });
   const nativeEntry = path.join(packageRoot(), "dist", "adapters", "opencode", "index.js");
-  return updateClientConfig({ client, filePath: config, action: "uninstall", dryRun, serverPath: client === "opencode" ? nativeEntry : "" });
+  return updateClientConfig({ client, filePath: config, action: "uninstall", dryRun,
+    serverPath: client === "opencode" ? nativeEntry : client === "opencode-mcp" ? "" : serverPath ?? path.join(runtimeDir(), "mcp.mjs"),
+    alternateServerPath: path.join(packageRoot(), "dist", "adapters", "mcp", "server.js") });
 }
 
 export { packageRoot };

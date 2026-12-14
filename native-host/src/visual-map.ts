@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { readJsonIfPresent } from "../../src/shared/node-files.ts";
 import { record } from "../../src/shared/values.ts";
+import { configureTransformersCache,modelDataDir,writeModelSettings } from "./model-cache.ts";
 import { localModelCatalog,mergeModelCatalog,type VisualModel } from "./model-catalog.ts";
 
 const visualInputSchema = z.object({ force: z.boolean().optional(), modelId: z.string().optional(), labels: z.array(z.string()).max(80).optional(), threshold: z.number().optional(), maxResults: z.number().optional(), mimeType: z.string().optional(), imageBase64: z.string().max(4_000_000).optional() });
@@ -27,8 +27,6 @@ export const VISUAL_MODELS: VisualModel[] = [
 
 type Detector = (image: string, labels: string[], options: { threshold: number }) => Promise<unknown>;
 const detectors = new Map<string, Detector>();
-let settingsCache: { version: number; enabled: boolean; modelId: string; threshold: number; }|null = null;
-let settingsCachePath: string|null = null;
 
 const loadState = {
   state: "idle",
@@ -38,18 +36,8 @@ const loadState = {
   error: null,
 };
 
-function appDataDir() {
-  const configured = process.env.AGENT_BROWSER_VISUAL_DIR ?? process.env[MODEL_CACHE_ENV];
-  if (configured) return path.resolve(configured);
-  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
-    return path.join(process.env.LOCALAPPDATA, "OpenCodeBrowser", "visual");
-  }
-  if (process.env.XDG_CACHE_HOME) return path.join(process.env.XDG_CACHE_HOME, "opencode-browser", "visual");
-  return path.join(os.homedir(), ".cache", "opencode-browser", "visual");
-}
-
 export function visualDataDir() {
-  return appDataDir();
+  return modelDataDir("visual", process.env.AGENT_BROWSER_VISUAL_DIR ?? process.env[MODEL_CACHE_ENV]);
 }
 
 function modelCacheDir() {
@@ -58,20 +46,6 @@ function modelCacheDir() {
 
 function settingsPath() {
   return path.join(visualDataDir(), "settings.json");
-}
-
-function ensureVisualDirs() {
-  fs.mkdirSync(modelCacheDir(), { recursive: true });
-}
-
-async function configureTransformersCache() {
-  const runtime = await import("@huggingface/transformers");
-  const { env } = runtime;
-  ensureVisualDirs();
-  env.cacheDir = modelCacheDir();
-  env.allowLocalModels = true;
-  env.allowRemoteModels = true;
-  return runtime;
 }
 
 function modelById(modelId: string | undefined) {
@@ -92,25 +66,13 @@ function normalizeSettings(input: unknown = {}) {
   };
 }
 
-function writeJsonAtomic(filePath: fs.PathLike, value: { version: number; enabled: boolean; modelId: string; threshold: number; }) {
-  ensureVisualDirs();
-  const temp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2), "utf8");
-  fs.renameSync(temp, filePath);
-}
-
-export function getVisualSettings() {
-  const filePath = settingsPath();
-  settingsCache = normalizeSettings(readJsonIfPresent(filePath) ?? {});
-  settingsCachePath = filePath;
-  return settingsCache;
+function getVisualSettings() {
+  return normalizeSettings(readJsonIfPresent(settingsPath()) ?? {});
 }
 
 export function setVisualSettings(input: unknown = {}) {
   const next = normalizeSettings({ ...getVisualSettings(), ...record(input) });
-  settingsCache = next;
-  settingsCachePath = settingsPath();
-  writeJsonAtomic(settingsCachePath, next);
+  writeModelSettings(settingsPath(), modelCacheDir(), next);
   return visualStatus();
 }
 
@@ -141,7 +103,7 @@ export function visualStatus() {
 async function loadDetector(model: (typeof VISUAL_MODELS)[number]) {
   const existing = detectors.get(model.id);
   if (existing) return existing;
-  const { pipeline } = await configureTransformersCache();
+  const { pipeline } = await configureTransformersCache(modelCacheDir);
   Object.assign(loadState, {
     state: "loading",
     modelId: model.id,

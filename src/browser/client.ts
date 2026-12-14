@@ -200,7 +200,23 @@ export function resetBrowserClientConnections() {
 
 /** Announce idle initialized harnesses too; skill installation alone is not a connection. */
 export async function announceBrowserClient() {
-  await Promise.allSettled(readProfileRegistrations().map(profile => pooledBrowserClient(profile.ipcPath).request("host.status", {}, { timeoutMs: 1500 })));
+  const profiles = readProfileRegistrations();
+  const replies = await Promise.allSettled(profiles.map(profile => pooledBrowserClient(profile.ipcPath).request("host.status", {}, { timeoutMs: 1500 })));
+  return profiles.filter((_, index) => replies[index]?.status === "fulfilled");
+}
+
+// A reload can change the native endpoint without changing the extension version.
+export function browserPresenceRefresh(refresh: () => Promise<void>, announce = announceBrowserClient) {
+  let previous: Map<string, string> | undefined;
+  return async () => {
+    const profiles = await announce();
+    const current = new Map(profiles.map(p => [p.profileId, JSON.stringify([p.ipcPath, p.connectionId, p.connectionGeneration, p.extensionVersion])]));
+    if (previous && profiles.some(p => previous!.get(p.profileId) !== current.get(p.profileId))) {
+      invalidateBrowserProfileCache();
+      await refresh();
+    }
+    previous = current;
+  };
 }
 
 export function invalidateBrowserProfileCache() {

@@ -6,7 +6,7 @@ import { createCdpRuntime } from "../../extension-src/entrypoints/background/run
 import { registerRuntimeMethods } from "../../extension-src/entrypoints/background/runtime-methods.ts";
 import { TabOwnershipTransitions } from "../../extension-src/entrypoints/background/tab-ownership.ts";
 import { guardedCdp } from "../../extension-src/entrypoints/background/upload-gate.ts";
-import { beforeDeadline } from "../../src/shared/deadline.ts";
+import { beforeDeadline, deadlineError } from "../../src/shared/deadline.ts";
 import { partialDispatchError } from "../../src/shared/execution-state.ts";
 import { record } from "../../src/shared/values.ts";
 
@@ -182,6 +182,27 @@ test("gesture expiry attempts release and reports uncertainty while a press is p
     });
     expect(calls.at(-1)).toMatchObject({ params: { type: "keyUp", key: "a" } });
   } finally { pending.resolve({}); }
+});
+
+test("an outer gesture timeout reports cleanup pending after a press was sent", async () => {
+  const sent = Promise.withResolvers(), press = Promise.withResolvers();
+  let gesture;
+  const { request, calls } = fixture({
+    send(_method, params) {
+      if (params.type === "keyDown") { sent.resolve(); return press.promise; }
+    },
+    async withTabLock(_tab, run) {
+      gesture = run().catch(error => error);
+      await sent.promise;
+      throw deadlineError({ phase: "command" });
+    },
+  });
+  try {
+    await expect(request("inputGesture", "owner", { tabId: 1, timeoutMs: 100, steps: [key("keyDown", "a", "KeyA")] }))
+      .rejects.toMatchObject({ code: "TIMEOUT", uncertain: true, details: { inputCleanup: "pending" } });
+  } finally { press.reject(new Error("fixture dispatch stopped")); }
+  await gesture;
+  expect(calls.at(-1)).toMatchObject({ params: { type: "keyUp", key: "a" } });
 });
 
 test("a cleanup timeout preserves the original gesture error", async () => {

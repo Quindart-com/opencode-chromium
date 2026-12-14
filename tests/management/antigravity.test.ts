@@ -31,7 +31,7 @@ test("Antigravity setup defaults to the current file and merges either existing 
       expect(JSON.parse(installed)).toEqual({ mcpServers: { ...existing.mcpServers,
         [SERVER_ID]: { command: interpreter, args: [path.join(runtime, "mcp.mjs")] },
       } });
-      expect(managedConfiguration(installed, harness.id)).toBe(true);
+      expect(managedConfiguration(installed, harness.id, path.join(runtime, "mcp.mjs"))).toBe(true);
       expect(install().after).toBe(installed);
       applyTransaction([planHarness(harness, runtime, "uninstall")]);
       expect(JSON.parse(fs.readFileSync(expectedPath, "utf8"))).toEqual(existing);

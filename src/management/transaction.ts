@@ -40,7 +40,8 @@ export function applyTransaction(changes: FileChange[], dryRun = false, afterFil
         else atomicWrite(change.filePath, change.before);
       } catch (error) { errors.push(error); }
     }
-    throw new AggregateError(errors, errors.length === 1 ? "Configuration transaction rolled back" : "Rollback incomplete; restore from backups", { cause });
+    const reason = cause instanceof Error ? `. ${cause.message}` : "";
+    throw new AggregateError(errors, errors.length === 1 ? `Configuration transaction rolled back${reason}` : "Rollback incomplete; restore from backups", { cause });
   }
   return { changedFiles: selected.map(change => change.filePath), backups };
 }
