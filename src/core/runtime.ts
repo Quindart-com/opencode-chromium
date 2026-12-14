@@ -13,6 +13,7 @@ import { requiresApproval,validateSteps } from './run-validation.ts';
 import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,navigationWithoutDocument,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
 import { RuntimeMemory } from "./runtime-memory.ts";
 import type { RuntimeOptions,RuntimeSession } from "./runtime-types.ts";
+import { noteTabUse } from "./telemetry.ts";
 import type { BrowserContext } from "./tool-definition.ts";
 import { responseMetadata as contractMetadata } from "./versions.ts";
 
@@ -93,6 +94,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
           return this.approvalResult(request, sessionId, ["claim existing tab", ...reasons], claim, callerSessionId(context));
         }
         await this.reclaim(this.getSession(sessionId), profile.profileId, tabId);
+        noteTabUse("tab_reclaim");
         request.profile = profile.profileId;
       }
       if (reasons.length > 0 && !approved) return this.approvalResult(request, sessionId, reasons);
@@ -137,6 +139,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       const reuse = !claimedSession && request.tab?.mode === "new" && first?.action === "navigate"
         ? await this.reuseTabFor(session, first.url) : undefined;
       const reused = reuse?.reused;
+      if (reused) noteTabUse(reused === "session" ? "tab_reuse" : "tab_pickup");
       const openElsewhere = reuse?.openElsewhere ? { note: "Another agent still controls this page, so this run opened its own tab. That agent can finalize the tab to let others pick it up." } : undefined;
       const hasSiteStep = request.steps.some(siteStep);
       const tabId = claimedSession?.activeTabId ?? reuse?.tabId ?? await this.ensureTab(session, request.tab, !hasSiteStep);

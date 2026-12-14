@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { spyOn, test } from "bun:test";
 import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
+import { measureTool } from "../../src/core/telemetry.ts";
+import { telemetrySampleSchema } from "../../src/shared/telemetry-schema.ts";
 import { ArtifactStore } from "../../src/core/artifacts.ts";
 import { parseOperationResult } from "../../src/core/operation-results.ts";
 import { BrowserHostClient, BrowserHostRpcError, browserRequest } from "../../src/browser/client.ts";
@@ -82,6 +84,25 @@ test("a new tab for a URL the session already shows reuses that tab without navi
     assert.deepEqual(executed, [["click", 8]]);
     assert.equal(result.results[0].result.reusedTab, "session");
   } finally { await close(); }
+});
+
+test("tab reuse, pickup and one-call reclaim are counted without tab details", async () => {
+  const counted = async ({ runtime, close }, request) => {
+    const samples = [];
+    try {
+      const result = await measureTool({ telemetry: value => { samples.push(value); } }, "browser_run", request, {}, () => runtime.run(request));
+      assert.equal(result.ok, true, JSON.stringify(result));
+    } finally { await close(); }
+    for (const value of samples) telemetrySampleSchema.parse(value);
+    assert.doesNotMatch(JSON.stringify(samples), /console|example|tabId/);
+    return samples.slice(1).map(value => value.operation);
+  };
+  const open = { sessionId: "s", tab: { mode: "new" }, steps };
+  const read = { action: "capability", capability: "site.call", input: { name: "listItems" } };
+  assert.deepEqual(await counted(runtimeWithTabs([{ id: 8, url: steps[0].url }]), open), ["tab_reuse"]);
+  assert.deepEqual(await counted(runtimeWithTabs([], () => ({ id: 6, reusedTab: "settled" })), open), ["tab_pickup"]);
+  assert.deepEqual(await counted(runtimeWithTabs([]), open), []);
+  assert.deepEqual(await counted(runtimeWithTabs([]), { sessionId: "s", tab: { mode: "reclaim", tabId: 7 }, steps: [read] }), ["tab_reclaim"]);
 });
 
 test("a new tab for a URL no session tab shows still opens a tab and navigates", async () => {

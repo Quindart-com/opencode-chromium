@@ -122,7 +122,8 @@ no analytics. Help and release-note links open GitHub only when you select them.
   and coarse failure codes. They include decision model family and route, text or
   image mode, outcome and latency, and ranges for batch totals of provider-reported
   input tokens and cost when present. They include Action Memory enablement and
-  replay-size ranges, site-registry consent state, and catalog hits, misses and reads.
+  replay-size ranges, site-registry consent state, catalog hits, misses and reads, and
+  counts of saved page operation use and agent tab reuse.
   Disable this in **Settings → Anonymous diagnostics** at any time. This applies to
   existing installations as well as new ones. Firefox also respects its optional
   technical-data permission. No browsing content, URLs/domains, profile identifiers,

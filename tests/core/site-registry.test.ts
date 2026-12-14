@@ -10,6 +10,8 @@ import { configuredRegistryOrigin, configureSite, registryRequest, siteGrant } f
 import { communitySite, catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
 import { fieldsForTask } from "../../src/site-registry/intent.ts";
 import { requiresApproval } from "../../src/core/run-validation.ts";
+import { measureTool } from "../../src/core/telemetry.ts";
+import { telemetrySampleSchema, type TelemetrySample } from "../../src/shared/telemetry-schema.ts";
 import { operationCatalog, pageChecks, pageOperation, sharedOperations } from "../../src/site-registry/page-operations.ts";
 import { createDemandPolicy } from "../../src/site-registry/demand-policy.ts";
 
@@ -565,6 +567,40 @@ test("local lists are bound to the grant, tab, view and revision, and never send
   configureSite(profile, true);
   await expect(call("call", { name: operation.name })).rejects.toThrow("SITE_OPERATION_MISSING");
   expect(requests).toBe(0);
+});
+
+test("saved page operations report bounded usage without the site, names or values", async () => {
+  const profile = "usage", url = "https://" + site + "/list";
+  const operation = { name: "listItems", rows: "li.item", mode: "list", columns: [{ name: "title", select: "b" }] };
+  const changed = { ...operation, rows: "li.row" };
+  let live: object[] | null = null, accept = true;
+  await serveRegistry(async (req, res) => {
+    const body = await requestJson(req) as { operations?: object[] };
+    if (req.url === "/v1/community-publish" && accept) live = body.operations!;
+    res.end(JSON.stringify({ v: 2, site, revision: live ? 1 : 0, operations: live, pending: null }));
+  });
+  configureSite(profile, true);
+  const api = createSiteOperations(async () => ({ profile, url, incognito: false }), async (_, __, script) => ({
+    url, data: script.includes('"rows":') ? { items: [{ title: "private value" }], matched: 1, scanned: 1, clipped: false } : [["li.item", 1]],
+  }));
+  const samples: TelemetrySample[] = [];
+  const call = async (action: string, input: object = {}) => {
+    const run = () => api["browser_site_" + action]!.execute({ tabId: 1, ...input }, { sessionId: "test" });
+    return JSON.parse(String(await measureTool({ telemetry: value => { samples.push(value); } }, "browser_run", {}, {}, run)));
+  };
+  const first = await call("discover");
+  await call("share", { handle: first.handle, operations: [operation] });
+  await call("discover");
+  await call("call", { name: "listItems" });
+  accept = false;
+  const next = await call("discover", { inspect: true });
+  expect((await call("share", { handle: next.handle, operations: [changed] })).state).toBe("awaiting_confirmation");
+  const draft = await call("discover", { localOnly: true, inspect: true });
+  await call("save", { handle: draft.handle, localOnly: true, operations: [operation] });
+  const usage = samples.map(value => telemetrySampleSchema.parse(value)).filter(value => value.operation === "catalog");
+  expect(usage.map(value => value.catalog_usage)).toEqual(["page_miss", "page_share", "page_hit", "page_read", "page_share_pending", "page_save"]);
+  expect(JSON.stringify(samples)).not.toMatch(/private|listItems|li\.|https/);
+  expect(JSON.stringify(samples)).not.toContain(site);
 });
 
 test("a burst cannot exceed the local public read budget", async () => {

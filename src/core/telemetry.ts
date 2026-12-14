@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { record } from "../shared/values.ts";
-import { telemetryDuration,telemetryError,telemetryObservationMode,telemetryOperation,telemetrySize,type ApprovalState,type DispatchState,type TelemetrySample,type TelemetryStage } from "../shared/telemetry-schema.ts";
+import { telemetryDuration,telemetryError,telemetryObservationMode,telemetryOperation,telemetrySize,type ApprovalState,type DispatchState,type TabUse,type TelemetrySample,type TelemetryStage } from "../shared/telemetry-schema.ts";
 import { PLUGIN_VERSION } from "./versions.ts";
 
 export interface CallMeasurement {
@@ -16,6 +16,7 @@ interface MeasurementScope extends CallMeasurement {
   failedAt?: TelemetryStage;
   failureCode?: TelemetrySample["error_code"];
   catalogUsage: NonNullable<TelemetrySample["catalog_usage"]>[];
+  tabUse?: TabUse;
   postObservation?: TelemetrySample["post_observation_mode"];
   memorySteps?: TelemetrySample["memory_steps_bucket"];
 }
@@ -25,6 +26,9 @@ export function noteTelemetryProfile(profileId: string) {
 }
 export function noteCatalogUsage(usage: NonNullable<TelemetrySample["catalog_usage"]>) {
   attempts.getStore()?.catalogUsage.push(usage);
+}
+export function noteTabUse(use: TabUse) {
+  const scope = attempts.getStore(); if (scope) scope.tabUse = use;
 }
 export function notePostObservation(mode: unknown) {
   const scope = attempts.getStore(); if (scope) scope.postObservation = telemetryObservationMode(mode);
@@ -101,10 +105,12 @@ export async function measureTool<T>(runtime: TelemetryReporter, tool: Telemetry
       const profileId = scope.profileId ?? previousProfileId;
       const terminal = sample(tool, input, context, result, scope);
       runtime.telemetry?.(terminal, result, input, context, profileId, scope);
-      for (const usage of scope.catalogUsage) runtime.telemetry?.({
-        tool: "runtime", operation: "catalog", release: terminal.release, adapter: terminal.adapter,
+      const features: Pick<TelemetrySample, "operation" | "catalog_usage">[] = scope.catalogUsage.map(catalog_usage => ({ operation: "catalog", catalog_usage }));
+      if (scope.tabUse) features.push({ operation: scope.tabUse });
+      for (const feature of features) runtime.telemetry?.({
+        tool: "runtime", release: terminal.release, adapter: terminal.adapter,
         outcome: "success", error_code: "NONE", duration_bucket: "lt_100ms", recovery: "none", replay: "none",
-        retry_count: 0, catalog_usage: usage,
+        retry_count: 0, ...feature,
       }, result, input, context, profileId);
     } catch { /* Best effort only. */ }
   }

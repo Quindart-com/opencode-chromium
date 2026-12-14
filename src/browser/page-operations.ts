@@ -3,6 +3,7 @@ import { local, saveLocal } from "../site-registry/local-operations.ts";
 import { registryRequest } from "../site-registry/client.ts";
 import { communitySite } from "../site-registry/catalog.ts";
 import { operationChange, operationCatalog, operations, pageChecks, pageOperation, privateFields, selector, shareable, type PageOperation } from "../site-registry/page-operations.ts";
+import { noteCatalogUsage } from "../core/telemetry.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { defineObjectOperation } from "./operation-definition.ts";
 
@@ -184,12 +185,18 @@ export function pageOperations(bind: Bind, read: ReadPage) {
           if (!localOnly && sample.personal.length) throw Error("SITE_PRIVATE_DEFINITION");
         }
         if (!handles.delete(handle) || saved.until <= Date.now()) throw Error("SITE_HANDLE_MISMATCH");
-        if (localOnly) return saveLocal(target, base, next);
+        if (localOnly) {
+          const draft = saveLocal(target, base, next);
+          noteCatalogUsage("page_save");
+          return draft;
+        }
         if (JSON.stringify(saved.current.operations) === JSON.stringify(next))
           return { site, revision: base, state: "ready" };
         const published = await catalog(target, false, { base, operations: next });
         if ((await bind(context, tabId)).scope !== target.scope) throw Error("SITE_HANDLE_MISMATCH");
-        return { site, revision: published.revision, state: JSON.stringify(published.operations) === JSON.stringify(next) ? "ready" : "awaiting_confirmation" };
+        const ready = JSON.stringify(published.operations) === JSON.stringify(next);
+        noteCatalogUsage(ready ? "page_share" : "page_share_pending");
+        return { site, revision: published.revision, state: ready ? "ready" : "awaiting_confirmation" };
       },
     });
   }
@@ -198,6 +205,7 @@ export function pageOperations(bind: Bind, read: ReadPage) {
       async execute({ tabId, localOnly, within, inspect }, context) {
         const target = await bind(context, tabId);
         const current = await catalog(target, localOnly);
+        if (!inspect && !within) noteCatalogUsage(current.operations?.length ? "page_hit" : "page_miss");
         if (current.operations && !inspect && !within && !current.pending) {
           if (!localOnly && (await bind(context, tabId)).scope !== target.scope) throw Error("SITE_HANDLE_MISMATCH");
           return { site: current.site, revision: current.revision, localOnly,
@@ -241,6 +249,7 @@ export function pageOperations(bind: Bind, read: ReadPage) {
         const operation = current.operations?.find(item => item.name === name);
         if (!operation) throw Error("SITE_OPERATION_MISSING");
         const data = rows.parse(await reader(context, tabId, target)(operation, params, undefined, false, true));
+        noteCatalogUsage("page_read");
         return { site: current.site, revision: current.revision, name, localOnly, scope: "loaded DOM only", ...report(data) };
       },
     }),
