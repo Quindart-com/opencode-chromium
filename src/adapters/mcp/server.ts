@@ -38,6 +38,7 @@ export const SERVER_INSTRUCTIONS = [
   "Discover eligible existing tabs with browser_session action open and scope user. Claim only the existing tab the user authorized. Approve the returned claimTarget with its approvalToken.",
   "Call browser_run with only approvalToken after approval. On decline, also send approvalDecision=decline. release-tab restores the original group. Finalize finished tabs for reuse and reclaim-tab to resume. Explicit handoffs retain ownership. Opening a page already in an agent tab reuses it. Use reload for a fresh load.",
   "When enabled, local memory automatically reuses matching steps and verifies their targets during browser_run.",
+  "Saved Site API reads: one browser_run with tab {mode:'reclaim',tabId,finalize:true} for your unchanged finalized tab or mode:'claim' for first access. Batch site.call steps with returnMode:'all', limit up to 25. finalized:true completes cleanup. Retry failed reads on the controlled tab before finalizing.",
 ].join(" ");
 
 function rootDir() {

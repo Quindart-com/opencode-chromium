@@ -52,6 +52,23 @@ test("site operations never allocate tabs, even on missing selection, mixed chai
   } finally { await close(); }
 });
 
+test("saved reads reject mixed or mismatched reclaim requests before taking control", async () => {
+  const { runtime, executed, close } = runtimeWithTabs([]);
+  const read = { action: "capability", capability: "site.call", input: { name: "listItems" } };
+  const tab = { mode: "reclaim", tabId: 7, finalize: true };
+  const invoked = [];
+  runtime.invoke = async name => { invoked.push(name); throw Error("TAB_RECLAIM_APPROVAL_REQUIRED"); };
+  try {
+    for (const chain of [[read, steps[0]], [{ ...read, input: { ...read.input, tabId: 8 } }]]) {
+      assert.equal((await runtime.run({ tab, steps: chain })).ok, false);
+    }
+    assert.deepEqual(invoked, []);
+    assert.equal((await runtime.run({ tab, steps: [read] })).ok, false);
+    assert.deepEqual(invoked, ["browser_reclaim_tab"]);
+    assert.deepEqual(executed, []);
+  } finally { await close(); }
+});
+
 test("a new tab for a URL the session already shows reuses that tab without navigating", async () => {
   const { runtime, requests, executed, close } = runtimeWithTabs([
     { id: 7, url: "https://console.example.test/admin/apps" },

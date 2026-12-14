@@ -241,8 +241,17 @@ async function verifySiteApis(screenshotDir) {
     await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).click();
     await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
     const current = await panel.evaluate(() => globalThis.fixtureCopiedText);
-    assert.ok(current.includes(JSON.stringify({ action: "claim-tab", tabId, profile: profileId })));
+    assert.ok(current.includes(JSON.stringify({ tab: { mode: "claim", tabId }, profile: profileId })));
+    assert.match(current, /first browser_run with site.discover/);
+    assert.match(current, /browser_finalize alone/);
+    assert.match(current, /mode:'reclaim'/);
     assert.match(current, /one session and tab/);
+    assert.match(current, /Automatically explore the site in that same tab/);
+    assert.match(current, /exact hostname/);
+    assert.match(current, /Do not stop at a title, count or existing API/);
+    assert.match(current, /Before leaving each view.*site.share/);
+    assert.match(current, /Continue exploring other views/);
+    assert.doesNotMatch(current, /Never open, navigate|never navigate/i);
     assert.doesNotMatch(current, /new-tab|additional pages/);
     assert.doesNotMatch(current, /article|token=secret|#private/);
     await active.close();

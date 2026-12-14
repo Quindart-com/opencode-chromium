@@ -17,7 +17,7 @@ const FAILURE_HINTS: Record<string, string> = {
   FRAME_TARGET_REQUIRED: "Discover frames with frames.list and pass target.frameId.",
   INVALID_REQUEST: "Check the step arguments with the selected profile and tab, then retry once.",
   STALE_TARGET: "Re-read the page and use a fresh nodeId, selector, or coordinates.",
-  SITE_PRIVATE_DEFINITION: "Use generic operation names and structural selectors from the shared vocabulary, or keep this recipe local with site.save.",
+  SITE_PRIVATE_DEFINITION: "Use common words for operation and column names. Pick selectors without IDs, build hashes or account names, or keep this recipe local with site.save.",
   SITE_PRIVATE_HOST: "Use localOnly:true on this hostname. It cannot be shared.",
   SITE_PAGE_CHANGED: "Check the current view. Use site.discover and site.test to repair stale selectors, or site.design for legacy fields.",
   SITE_OPERATION_MISSING: "Use site.discover with the same localOnly setting to list available operations.",

@@ -36,11 +36,16 @@ and contributions for the current browser profile and registry.
 
 - **Community recipes.** Shared discovery and calls send the hostname to Convex.
   Enabling Site APIs authorizes the agent to submit verified definitions automatically.
-  Publication includes the hostname and generic names and structural selectors
-  from a fixed vocabulary, or a legacy field mapping. Use local-only generation
-  for a private hostname. The current mapping is public
+  Publication includes the hostname, names built from a fixed word list, and
+  selectors made of the site's own tags, classes, roles and test IDs, or a legacy
+  field mapping. Selectors with numeric or random-looking IDs or account-style
+  classes are refused. The host also compares unfamiliar selector words with links
+  and text on the page and refuses a match. That comparison stays on your device.
+  Use local-only generation for a private hostname. The current mapping is public
   until replaced or revoked. Opting out stops future
-  sharing. It does not retract a published mapping. A pending replacement records
+  sharing. It does not retract a published mapping. The registry keeps a hash of the
+  publishing profile's pseudonymous identity with each mapping so that profile can
+  update it. The hash differs for every site. A pending replacement records
   a pseudonymous signing identity and can be confirmed for 24 hours. A page read
   can return visible signed-in content to the connected agent. Page values, full
   URLs, cookies and executable code are excluded from the recipe.

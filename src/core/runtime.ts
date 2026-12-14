@@ -60,11 +60,12 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         if (stored.claim) {
           const claim = stored.claim, session = this.getSession(sessionId);
           const claimed = { ...session, profileId: claim.profileId, activeTabId: claim.tab.id };
-          return await this.runScope.run(claimed, async () => {
+          const result = await this.runScope.run(claimed, async () => {
             const tab = await this.commitTabClaim(session, claim, stored.expiresAt);
             if (!stored.request) return { ...contractMetadata(), ok: true, status: "ready", sessionId, profileId: claim.profileId, activeTabId: tab.id, environment: session.environment ?? {}, result: tab };
             return this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context.deadlineAt, claimed);
           });
+          return this.finishRead(result, stored.request?.tab?.finalize, context);
         }
         if (!stored.request) throw new Error("Approval requires a browser action");
         request = { ...stored.request, steps: stored.request.steps ?? [] };
@@ -77,21 +78,43 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       if (request.tab?.mode === "new" && request.steps.some(siteStep))
         throw new BrowserRuntimeError("Site APIs require an existing tab. Use the current controlled tab or request a claim.", { code: "SITE_TAB_REQUIRED" });
       const reasons = requiresApproval(request.steps);
-      if (request.tab?.mode === "claim") {
+      if ((request.tab?.finalize || request.tab?.mode === "reclaim") &&
+          (request.postObserve || request.steps.some(step => step.action !== "capability" || step.capability !== "site.call")))
+        throw Error("Reclaim and inline finalization require only site.call steps");
+      if (request.tab?.mode === "claim" || request.tab?.mode === "reclaim") {
         const { tabId } = request.tab;
-        if (!tabId) throw new Error("tab.mode=claim requires tab.tabId");
+        if (!tabId) throw new Error("Claim or reclaim requires tab.tabId");
         if (request.steps.some(step => step.action === "capability" && record(step.input).tabId !== undefined && record(step.input).tabId !== tabId)) {
           throw new Error("A claim action chain must target the selected tab");
         }
         const profile = await this.selectProfile(this.getSession(sessionId), request.profile);
-        const claim = await prepareTabClaim(this.hostRequest, profile, sessionId, tabId, this.urlPolicy);
-        return this.approvalResult(request, sessionId, ["claim existing tab", ...reasons], claim, callerSessionId(context));
+        if (request.tab.mode === "claim") {
+          const claim = await prepareTabClaim(this.hostRequest, profile, sessionId, tabId, this.urlPolicy);
+          return this.approvalResult(request, sessionId, ["claim existing tab", ...reasons], claim, callerSessionId(context));
+        }
+        await this.reclaim(this.getSession(sessionId), profile.profileId, tabId);
+        request.profile = profile.profileId;
       }
       if (reasons.length > 0 && !approved) return this.approvalResult(request, sessionId, reasons);
-      return await this.runRequest(request, sessionId, approved, context.deadlineAt);
+      const result = await this.runRequest(request, sessionId, approved, context.deadlineAt);
+      return this.finishRead(result, request.tab?.finalize, context);
     } catch (error) {
       return this.failure(sessionId, error);
     }
+  }
+
+  private async finishRead<T extends { ok: boolean; sessionId: string }>(result: T, finish: boolean | undefined, context: BrowserContext) {
+    // A retry, concurrent run or artifact read still needs this session.
+    if (!finish || !result.ok || record(result).truncated || this.sessions.get(result.sessionId)?.activeRuns) return result;
+    const cleanup = await this.finalize({ sessionId: result.sessionId }, context);
+    return cleanup.ok ? { ...result, finalized: true } : { ...result, finalized: false, cleanup };
+  }
+
+  private async reclaim(session: RuntimeSession, profileId: string, tabId: number) {
+    if (profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("reclaiming finalized tabs");
+    const tab = await this.invoke("browser_reclaim_tab", { tabId, profileId }, session.sessionId);
+    session.activeTabId = tabId;
+    return tab;
   }
 
   private async commitTabClaim(session: RuntimeSession, claim: TabClaimApproval, expiresAt: number) {
@@ -222,7 +245,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         ...(authorization ? { authorization } : {}),
         ...(openElsewhere ? { openElsewhere } : {}),
         ...(postObservation !== undefined ? { observation: postObservation } : {}),
-      }, sessionId, clamp(request.maxChars, 4096, 512, 20000), "run");
+      }, sessionId, clamp(request.maxChars, request.tab?.finalize ? 20000 : 4096, 512, 20000), "run");
     };
     // Count every chain on the shared session, including approved claims. Keep the
     // selected profile and tab stable through dispatch, replay and post-observation.
@@ -318,9 +341,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         return this.approvalResult(null, sessionId, ["claim existing tab"], claim, callerSessionId(context));
       } else if (args.action === "reclaim-tab") {
         if (!args.tabId) throw new Error("reclaim-tab requires tabId");
-        if (profile.profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("reclaiming finalized tabs");
-        value = await this.invoke("browser_reclaim_tab", { tabId: args.tabId, profileId: profile.profileId }, sessionId);
-        session.activeTabId = args.tabId;
+        value = await this.reclaim(session, profile.profileId, args.tabId);
       } else if (args.action === "release-tab") {
         if (!args.tabId) throw new Error("release-tab requires tabId");
         if (profile.profileId === LADYBIRD_PROFILE) throw unsupportedLadybird("releasing tabs for human review");

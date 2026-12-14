@@ -143,7 +143,8 @@ const resultSchema = z.object({
 export const runInputSchema = z.object({
         ...sessionFields,
         tab: z.object({
-          mode: z.enum(["current", "new", "claim"]).optional(),
+          mode: z.enum(["current", "new", "claim", "reclaim"]).optional(),
+          finalize: z.boolean().optional().describe("site.call only: finalize the session after a successful inline read."),
           tabId: z.number().int().positive().optional(),
         }).optional(),
         steps: z.array(stepSchema).max(20).optional(),
@@ -245,7 +246,7 @@ function measuredTool<S extends z.ZodType>(
 export function createCoreRegistry(runtime: Pick<RuntimePort, "run" | "observe" | "session" | "finalize"> & TelemetryReporter) {
   return {
     browser_run: measuredTool(runtime, "browser_run", runInputSchema,
-      "Run steps with settling and post-observation. For blocked authorization, ask Approve / Disapprove with the harness question tool.",
+      "Run steps. For saved Site APIs batch site.call steps with tab {tabId,mode,finalize:true}. Use claim for first access, reclaim for your unchanged finalized tab. For blocked authorization, ask Approve / Disapprove with the harness question tool.",
       { destructiveHint: true, openWorldHint: true },
       (args, context) => runtime.run(args, context)),
     browser_observe: measuredTool(runtime, "browser_observe", observeInputSchema,

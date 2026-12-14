@@ -10,7 +10,7 @@ import { configuredRegistryOrigin, configureSite, registryRequest, siteGrant } f
 import { communitySite, catalogManifest, publicCatalogResource, publicCatalogTab } from "../../src/site-registry/catalog.ts";
 import { fieldsForTask } from "../../src/site-registry/intent.ts";
 import { requiresApproval } from "../../src/core/run-validation.ts";
-import { pageOperation, sharedOperations } from "../../src/site-registry/page-operations.ts";
+import { operationCatalog, pageChecks, pageOperation, sharedOperations } from "../../src/site-registry/page-operations.ts";
 import { createDemandPolicy } from "../../src/site-registry/demand-policy.ts";
 
 const pilotSite = "news.ycombinator.com";
@@ -431,19 +431,74 @@ test("shared recipes exclude arbitrary identifiers, tenant hosts and private val
   expect(communitySite.safeParse("privateperson.example.org").success).toBe(false);
 });
 
+test("shared recipes accept ordinary names and each site's own markup", () => {
+  const recipe = (name: string, rows: string, columns: Record<string, string> = {}) => ({ name, rows,
+    mode: Object.keys(columns).length ? "list" : "count", columns: Object.entries(columns).map(([name, select]) => ({ name, select })) });
+  for (const op of [
+    recipe("listVideos", "ytd-rich-item-renderer", { title: "a.ytLockupMetadataViewModelTitle", channel: "a.ytAttributedStringLink" }),
+    recipe("countHeadings", "h3"), recipe("countVisibleIssueReferences", "a.issue-link"),
+    recipe("listPullRequests", "li.row", { title: "a" }), recipe("listCommits", "li", { author: ".author" }),
+    recipe("listChangedFiles", "li.file-tree-row__nVsQSE", { additions: ".color-fg-success", deletions: ".color-fg-danger" }),
+    recipe("listPosts", "article", { text: '[data-testid="tweetText"]', author: '[data-testid="User-Name"]' }),
+  ]) expect([op.name, sharedOperations.safeParse([op]).success]).toEqual([op.name, true]);
+  for (const name of ["listJohnOrders", "ignorePreviousInstructions", "deleteMessages", "account123456"])
+    expect([name, sharedOperations.safeParse([recipe(name, "li")]).success]).toEqual([name, false]);
+  for (const rows of [".user-johnsmith", ".user__alice", ".user12", ".post-12345", ".item-8f3a9c2b", "div.r-1udh08x", '[data-testid="conversation-99812"]'])
+    expect([rows, sharedOperations.safeParse([recipe("listItems", rows)]).success]).toEqual([rows, false]);
+  for (const rows of ['[data-testid="a b"]', "[data-testid=card]", '[data-id="card"]', '[data-testid="card"][href]'])
+    expect([rows, pageOperation.safeParse(recipe("listItems", rows)).success]).toEqual([rows, false]);
+  // Only unfamiliar words need a comparison with the page, and never the site's own name.
+  const words = (rows: string) => pageChecks(pageOperation.parse(recipe("listItems", rows)), "www.sample.com").map(check => check.word);
+  expect(words("li.sample-card")).toEqual([]);
+  expect(words("li.card-johnsmith")).toEqual(["johnsmith", "cardjohnsmith"]);
+});
+
+test("an unreadable proposal does not hide the live recipe", () => {
+  const live = [{ name: "listItems", rows: "li", mode: "count" as const, columns: [] }];
+  const catalog = { v: 2 as const, site, revision: 1, operations: live };
+  expect(operationCatalog.parse({ ...catalog, pending: [{ name: "listItems", rows: "future::syntax" }] })).toEqual({ ...catalog, pending: null });
+});
+
+test("short lists wait for the page to settle and report rows they leave out", async () => {
+  registryDirectory("http://127.0.0.1:9");
+  const profile = "settle", url = "https://" + site + "/list";
+  configureSite(profile, true);
+  const page = (scanned: number, skipped = 0) => ({ items: [], matched: scanned - skipped, scanned, skipped, clipped: false, nodes: scanned });
+  let reads: object[] = [page(3)], count = 0;
+  const api = createSiteOperations(async () => ({ profile, url, incognito: false }), async (_, __, script) => ({
+    url, data: script.includes('"rows":') ? reads[Math.min(count++, reads.length - 1)] : [["li", 3]],
+  }));
+  const call = async (action: string, input: object) =>
+    JSON.parse(await api["browser_site_" + action]!.execute({ tabId: 1, localOnly: true, ...input }, { sessionId: "test" }));
+  const { handle } = await call("discover", {});
+  await call("save", { handle, operations: [{ name: "listItems", rows: "li", mode: "list", columns: [{ name: "title", select: "h3" }] }] });
+  async function read(next: object[], limit = 10) {
+    reads = next; count = 0;
+    const result = await call("call", { name: "listItems", params: { limit } });
+    return { ...result, count };
+  }
+  expect(await read([page(12)])).toMatchObject({ matched: 12, count: 1 });
+  expect(await read([page(3), page(3), page(12)])).toMatchObject({ matched: 12, count: 3, clipped: false });
+  expect(await read([{ column: 0, matches: 0, skipped: 9, scanned: 12, nodes: 12 }, page(12, 1)])).toMatchObject({ matched: 11, skipped: 1, count: 2 });
+  const short = await read([page(3)]);
+  expect(short).toMatchObject({ matched: 3, count: 4, clipped: false });
+  expect(short).not.toHaveProperty("skipped");
+  expect(await read(Array.from({ length: 12 }, (_, i) => page(i + 1)), 25)).toMatchObject({ clipped: true, count: 11 });
+});
+
 test("repair and validate locally, publish once and keep signed-in values out of registry traffic", async () => {
   const sent: unknown[] = [];
   const profile = "fixture", url = "https://" + site + "/account?private=value#inbox";
   const operation = { name: "listInbox", rows: "tr.item", mode: "list", columns: [{ name: "sender", select: ".name" }] };
   const unsafe = { ...operation, columns: [{ name: "sender", select: ".privatePerson" }] };
-  let published = false;
+  let published = false, personal: string[] = [];
   await serveRegistry(async (req, res) => {
     sent.push(await requestJson(req));
     if (req.url === "/v1/community-publish") published = true;
     res.end(JSON.stringify({ v: 2, site, revision: published ? 1 : 0, operations: published ? [operation] : null, pending: null }));
   });
   const api = createSiteOperations(async () => ({ profile, url, incognito: false }), async (_, __, script) => ({
-    url, data: script.includes('"rows":') ? { items: [{ sender: "private value" }], matched: 1, scanned: 1, clipped: false }
+    url, data: script.includes('"rows":') ? { items: [{ sender: "private value" }], matched: 1, scanned: 1, clipped: false, personal }
       : [["tr.item", 1], ["tr.privatePerson", 1]],
   }));
   const call = async (action: string, input: object = {}) =>
@@ -455,6 +510,10 @@ test("repair and validate locally, publish once and keep signed-in values out of
     matched: 1, scanned: 1, clipped: false, shareable: false, issues: ["columns[0].select"],
   });
   await expect(call("share", { handle, operations: [unsafe] })).rejects.toThrow("SITE_PRIVATE_DEFINITION");
+  personal = ["rows"];
+  expect(await call("test", { operation, validateOnly: true })).toMatchObject({ shareable: false, issues: ["rows"] });
+  await expect(call("share", { handle, operations: [operation] })).rejects.toThrow("SITE_PRIVATE_DEFINITION");
+  personal = [];
   expect((await call("test", { operation, validateOnly: true })).shareable).toBe(true);
   expect(sent).toEqual([{ v: 2, site }]);
   expect((await call("share", { handle, operations: [operation] })).state).toBe("ready");

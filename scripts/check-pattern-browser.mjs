@@ -229,7 +229,7 @@ try {
     return route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private</div></form></main>' });
   });
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
-  await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/mail/u/0/#inbox" }] });
+  const { tabId } = await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/mail/u/0/#inbox" }] });
   const startingPages = context.pages();
   const createdPages = [];
   const trackPage = page => createdPages.push(page);
@@ -239,6 +239,12 @@ try {
   const localOnly = true;
   const operation = { name: "listColors", mode: "list", rows: "li.item", columns: [{ name: "color", select: "b" }] };
   const draft = await capability("site.discover", { localOnly });
+  const checks = await call("browser_run", { returnMode: "all", steps: ["i", "b"].map(select => ({
+    action: "capability", capability: "site.test", input: { validateOnly: true,
+      operation: { ...operation, columns: [{ name: "color", select }] } },
+  })) });
+  assert.match(checks.results[0].result.issues[0], /columns\[0\].select missing/);
+  assert.equal(checks.results[1].result.matched, 2);
   assert.ok(draft.candidates.some(([selector, count]) => selector === "li.item" && count === 2));
   assert.equal((await capability("site.test", { operation: { name: "countAll", mode: "count", rows: ".item", columns: [] } })).matched, 2);
   assert.deepEqual((await capability("site.test", { operation: { name: "getHeader", mode: "one", rows: "main h1", columns: [{ name: "label", select: ":self" }] } })).items, [{ label: "Local title" }]);
@@ -262,11 +268,43 @@ try {
   assert.equal(mappingTraffic(), before + 1, "testing a shared recipe is local");
   assert.equal((await capability("site.share", { handle: discovery.handle, operations: [sharedList] })).state, "ready");
   assert.equal(mappingTraffic(), before + 2, "one lookup and one submission");
+  const listPage = context.pages().find(p => p.url().startsWith("https://" + pageSite + "/"));
+  await listPage.evaluate(() => document.querySelector("ul").insertAdjacentHTML("beforeend",
+    '<li class="item extra">Sponsored</li><li class="janedoe" data-testid="rowCard"><a href="/janedoe/notes">Notes</a></li>'));
+  const check = rows => capability("site.test", { validateOnly: true, operation: { ...sharedList, rows, columns: [{ name: "label", select: ":self" }] } });
+  assert.deepEqual(await capability("site.test", { operation: sharedList, validateOnly: true }),
+    { matched: 2, scanned: 3, clipped: false, skipped: 1, shareable: true, issues: [] }, "one row without the field does not lose the list");
+  assert.deepEqual((await check("li.janedoe")).issues, ["rows"], "a class named after a linked account stays local");
+  assert.equal((await check('[data-testid="rowCard"]')).shareable, true);
+  await listPage.evaluate(() => document.querySelectorAll(".extra, .janedoe").forEach(node => node.remove()));
+  assert.equal(mappingTraffic(), before + 2, "sharing checks stay on this device");
   assert.equal(sharedPublished, true);
   const design = await capability("site.design");
   assert.ok(design.availableSources.includes("heading"));
   assert.equal((await capability("site.publish", { handle: design.handle, fields: pageFields })).state, "ready");
   assert.deepEqual((await capability("site.page")).data, { title: "Local title" });
+  const page = context.pages().find(p => p.url().startsWith("https://" + pageSite + "/"));
+  const steps = [{ action: "capability", capability: "site.call", input: { localOnly, name: operation.name, params: { limit: 30 } } }];
+  const missing = await agent.call("browser_run", { sessionId, profile, tab: { tabId, finalize: true },
+    steps: [{ ...steps[0], input: { localOnly, name: "listMissing" } }] });
+  assert.equal(missing.ok, false);
+  assert.ok(!missing.finalized, "A failed read can be corrected in place");
+  await page.evaluate(() => {
+    const list = document.querySelector("ul");
+    const item = list.firstElementChild;
+    setTimeout(() => { for (let i = 0; i < 28; i++) list.append(item.cloneNode(true)); }, 50);
+  });
+  const first = await call("browser_run", { tab: { tabId, finalize: true }, steps });
+  assert.equal(first.finalized, true);
+  assert.equal(first.results[0].result.items.length, 25);
+  const repeat = await call("browser_run", { tab: { mode: "reclaim", tabId, finalize: true }, steps });
+  assert.equal(repeat.results[0].result.matched, 30);
+  assert.equal(repeat.finalized, true);
+  const claim = await agent.call("browser_run", { sessionId, profile, tab: { mode: "claim", tabId, finalize: true }, steps });
+  assert.equal(claim.status, "approval_required");
+  const approved = await agent.call("browser_run", { approvalToken: claim.approvalToken });
+  assert.equal(approved.finalized, true, JSON.stringify(approved));
+  assert.equal(approved.results[0].result.matched, 30);
   context.off("page", trackPage);
   assert.equal(createdPages.length, 0, "even transient tabs are forbidden during the entire site API flow");
   assert.ok(context.pages().length === startingPages.length && startingPages.every(p => !p.isClosed()));

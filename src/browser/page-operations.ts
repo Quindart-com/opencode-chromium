@@ -2,7 +2,7 @@ import { z } from "zod";
 import { local, saveLocal } from "../site-registry/local-operations.ts";
 import { registryRequest } from "../site-registry/client.ts";
 import { communitySite } from "../site-registry/catalog.ts";
-import { operationChange, operationCatalog, operations, pageOperation, privateFields, selector, shareable, type PageOperation } from "../site-registry/page-operations.ts";
+import { operationChange, operationCatalog, operations, pageChecks, pageOperation, privateFields, selector, shareable, type PageOperation } from "../site-registry/page-operations.ts";
 import type { BrowserContext } from "../core/tool-definition.ts";
 import { defineObjectOperation } from "./operation-definition.ts";
 
@@ -13,7 +13,7 @@ export type ReadPage = (context: BrowserContext, tabId: number, expression: stri
 const params = z.strictObject({
   query: z.string().trim().min(1).max(160).optional(),
   field: z.string().max(32).optional(), equals: z.string().max(512).optional(),
-  offset: z.number().int().min(0).max(300).optional(), limit: z.number().int().min(1).max(25).optional(),
+  offset: z.number().int().min(0).max(300).optional(), limit: z.number().int().positive().optional(),
 }).optional();
 type Params = z.infer<typeof params>;
 type Catalog = z.infer<typeof operationCatalog>;
@@ -22,9 +22,10 @@ const scope = { localOnly: z.boolean().default(false) };
 const saveArgs = { ...args, handle: z.string().uuid(), operations };
 
 // Only this fixed reader executes. All selectors and arguments are validated JSON data.
-function expression(op?: PageOperation, input: Params = {}, within?: string, validateOnly = false) {
+function expression(op?: PageOperation, input: Params = {}, within?: string, validateOnly = false, checks: ReturnType<typeof pageChecks> = []) {
+  if (input.limit) input = { ...input, limit: Math.min(input.limit, 25) };
   return `(() => {
-    const { op, input, within } = ${JSON.stringify({ op, input, within })};
+    const { op, input, within, checks } = ${JSON.stringify({ op, input, within, checks })};
     const blocked = 'form, input, textarea, select, [contenteditable], [hidden], [aria-hidden="true"], script, style, template';
     const visible = node => node instanceof HTMLElement && !node.closest(blocked) &&
       node.getClientRects().length && node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
@@ -53,6 +54,8 @@ function expression(op?: PageOperation, input: Params = {}, within?: string, val
         const tag = node.localName;
         const keys = [tag, ...Array.from(node.classList).slice(0, 4).map(c => tag + "." + c)];
         if (role) keys.push('[role=' + role + ']');
+        const testId = node.getAttribute("data-testid");
+        if (testId) keys.push('[data-testid="' + testId + '"]');
         for (const key of keys) if (key.length <= 64 && (counts.size < 600 || counts.has(key)))
           counts.set(key, (counts.get(key) || 0) + 1);
       }
@@ -60,8 +63,8 @@ function expression(op?: PageOperation, input: Params = {}, within?: string, val
     }
     const nodes = document.querySelectorAll(op.rows);
     const items = [];
-    let matched = 0, scanned = 0, clipped = false, size = 0;
-    let examined = 0;
+    let matched = 0, scanned = 0, skipped = 0, clipped = false, size = 0;
+    let examined = 0, missing;
     for (const node of nodes) {
       if (++examined > 5000) { clipped = true; break; }
       if (!visible(node)) continue;
@@ -69,13 +72,16 @@ function expression(op?: PageOperation, input: Params = {}, within?: string, val
       scanned++;
       if (op.mode === "count") { matched++; continue; }
       const row = {};
+      let problem;
       for (const column of op.columns) {
         const cells = column.select === ":self" ? [node] : Array.from(node.querySelectorAll(column.select)).filter(visible);
         const cell = cells.length === 1 ? cells[0] : null;
         const value = cellText(cell);
-        if (!value && !column.optional) return result(null);
+        if (!value && !column.optional) { problem = { column: op.columns.indexOf(column), matches: cells.length }; break; }
         row[column.name] = value || null;
       }
+      // An ad or a placeholder can share the row selector. Leave it out instead of losing the whole list.
+      if (problem) { skipped++; missing ??= problem; continue; }
       if (input.query && !Object.values(row).some(v => v && v.toLowerCase().includes(input.query.toLowerCase()))) continue;
       if (input.field && row[input.field] !== input.equals) continue;
       matched++;
@@ -84,11 +90,31 @@ function expression(op?: PageOperation, input: Params = {}, within?: string, val
       if (size <= 16000) items.push(row);
       else clipped = true;
     }
-    return result({ items, matched, scanned, clipped });
+    if (missing && (op.mode === "one" || skipped * 2 > scanned)) return result({ ...missing, skipped, scanned, nodes: nodes.length });
+    return result({ items, matched, scanned, skipped, clipped, nodes: nodes.length, ...(checks.length && { personal: personal() }) });
+    // Names and IDs show up in links, or in the text as separate words. A site's own class names do not.
+    function personal() {
+      const parts = new Set();
+      for (const link of [location, ...Array.from(document.links).slice(0, 5000)]) {
+        for (const part of (link.pathname + link.search + link.hash).split(/[/?#&=]/)) {
+          let text = part;
+          try { text = decodeURIComponent(part); } catch {}
+          parts.add(text.toLowerCase().replace(/[^a-z0-9]/g, ""));
+        }
+      }
+      const text = (document.body.innerText || document.body.textContent).slice(0, 200000).toLowerCase();
+      return [...new Set(checks.filter(({ word }) => parts.has(word) || word.length > 5 &&
+        Array.from(text.matchAll(new RegExp("(?<![a-z0-9])" + Array.from(word).join("[^a-z0-9]?") + "(?![a-z0-9])", "g")))
+          .some(([found]) => found !== word)).map(check => check.field))];
+    }
   })()`;
 }
 
-const rows = z.object({ items: z.array(z.record(z.string(), z.string().nullable())), matched: z.number(), scanned: z.number(), clipped: z.boolean() });
+const rows = z.object({ items: z.array(z.record(z.string(), z.string().nullable())), matched: z.number(), scanned: z.number(),
+  skipped: z.number().default(0), clipped: z.boolean(), nodes: z.number().default(0), personal: z.array(z.string()).default([]) });
+const missingCell = z.object({ column: z.number().int(), matches: z.number().int(), skipped: z.number().default(0), scanned: z.number().default(0), nodes: z.number().default(0) });
+// The agent needs a skipped count only when rows were left out.
+const report = ({ nodes: _nodes, personal: _personal, skipped, ...data }: z.infer<typeof rows>) => ({ ...data, ...(skipped && { skipped }) });
 async function catalog(target: Target, localOnly: boolean, change?: { base: number; operations: PageOperation[] }) {
   const site = target.url.hostname;
   const result = localOnly ? local(target) : operationCatalog.parse(await registryRequest(target.profile,
@@ -100,15 +126,38 @@ async function catalog(target: Target, localOnly: boolean, change?: { base: numb
 export function pageOperations(bind: Bind, read: ReadPage) {
   const handles = new Map<string, { scope: string; until: number; localOnly: boolean; current: Catalog }>();
   function reader(context: BrowserContext, tabId: number, target: Target) {
-    return async (op?: PageOperation, input?: Params, within?: string, validateOnly = false) => {
+    return async (op?: PageOperation, input?: Params, within?: string, validateOnly = false, settle = false) => {
       if (input && (op?.mode === "count" && Object.keys(input).length ||
           (input.field !== undefined) !== (input.equals !== undefined) ||
           input.field !== undefined && !op?.columns.some(c => c.name === input.field))) throw Error("SITE_INVALID_ARGUMENT");
-      const response = z.object({ url: z.string(), data: z.unknown() }).parse(await read(context, tabId, expression(op, input, within, validateOnly)));
-      if (response.url !== target.url.href || (await bind(context, tabId)).scope !== target.scope) throw Error("SITE_HANDLE_MISMATCH");
-      if (!op) return response.data;
-      if (!response.data) throw Error("SITE_PAGE_CHANGED");
-      const result = rows.parse(response.data);
+      const source = expression(op, input, within, validateOnly, op && validateOnly ? pageChecks(op, target.url.hostname) : []);
+      async function once() {
+        const response = z.object({ url: z.string(), data: z.unknown() }).parse(await read(context, tabId, source));
+        if (response.url !== target.url.href || (await bind(context, tabId)).scope !== target.scope) throw Error("SITE_HANDLE_MISMATCH");
+        return response.data;
+      }
+      if (!op) return once();
+      async function scan() {
+        const data = await once();
+        if (!data) throw Error("SITE_PAGE_CHANGED");
+        return z.union([missingCell, rows]).parse(data);
+      }
+      let result = await scan();
+      if (settle && op.mode === "list") {
+        // A page can still be rendering when its tab is claimed. Wait here, because background tabs slow their own timers.
+        const wanted = (input?.offset ?? 0) + Math.min(input?.limit ?? 10, 25);
+        let same = 0;
+        for (let i = 0; i < 10 && same < 3 && result.scanned - result.skipped < wanted; i++) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+          const next = await scan();
+          const steady = "items" in next && next.scanned > 0 && next.scanned === result.scanned && next.skipped === result.skipped && next.nodes === result.nodes;
+          same = steady ? same + 1 : 0;
+          result = next;
+          if (i === 9 && !steady && "items" in result) result.clipped = true;
+        }
+      }
+      if ("column" in result)
+        throw Error("SITE_PAGE_CHANGED: columns[" + result.column + "].select " + (result.matches > 1 ? "matched multiple cells" : "missing or empty"));
       if ((!result.scanned && op.mode !== "count") || op.mode === "one" && (result.matched > 1 || result.clipped)) throw Error("SITE_PAGE_CHANGED");
       return result;
     };
@@ -132,6 +181,7 @@ export function pageOperations(bind: Bind, read: ReadPage) {
         for (const op of proposed) {
           const sample = rows.parse(await run(op, undefined, undefined, true));
           if (!sample.scanned) throw Error("SITE_PAGE_CHANGED");
+          if (!localOnly && sample.personal.length) throw Error("SITE_PRIVATE_DEFINITION");
         }
         if (!handles.delete(handle) || saved.until <= Date.now()) throw Error("SITE_HANDLE_MISMATCH");
         if (localOnly) return saveLocal(target, base, next);
@@ -167,13 +217,19 @@ export function pageOperations(bind: Bind, read: ReadPage) {
     browser_site_test: defineObjectOperation({ capabilityOnly: true, args: { ...args, operation: pageOperation, params, validateOnly: z.boolean().optional() },
       async execute({ tabId, operation, params, validateOnly }, context) {
         const target = await bind(context, tabId);
-        const data = await reader(context, tabId, target)(operation, params, undefined, validateOnly);
-        if (!validateOnly) return data;
-        const { matched, scanned, clipped } = rows.parse(data);
-        const issues = privateFields(operation);
+        let data;
+        try { data = await reader(context, tabId, target)(operation, params, undefined, validateOnly); }
+        catch (error) {
+          if (!validateOnly || !(error instanceof Error) || !error.message.startsWith("SITE_PAGE_CHANGED")) throw error;
+          return { shareable: false, issues: [error.message, ...privateFields(operation)] };
+        }
+        const sample = rows.parse(data);
+        const { items, ...counts } = report(sample);
+        if (!validateOnly) return { items, ...counts };
+        const issues = [...new Set([...privateFields(operation), ...sample.personal])];
         if (!communitySite.safeParse(target.url.hostname).success) issues.push("site");
-        if (!scanned) issues.push("no matching rows");
-        return { matched, scanned, clipped, shareable: !issues.length, issues };
+        if (!sample.scanned) issues.push("no matching rows");
+        return { ...counts, shareable: !issues.length, issues };
       },
     }),
     browser_site_save: save(true),
@@ -184,8 +240,8 @@ export function pageOperations(bind: Bind, read: ReadPage) {
         const current = await catalog(target, localOnly);
         const operation = current.operations?.find(item => item.name === name);
         if (!operation) throw Error("SITE_OPERATION_MISSING");
-        const data = rows.parse(await reader(context, tabId, target)(operation, params));
-        return { site: current.site, revision: current.revision, name, localOnly, scope: "loaded DOM only", ...data };
+        const data = rows.parse(await reader(context, tabId, target)(operation, params, undefined, false, true));
+        return { site: current.site, revision: current.revision, name, localOnly, scope: "loaded DOM only", ...report(data) };
       },
     }),
   };
