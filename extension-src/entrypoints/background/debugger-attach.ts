@@ -1,12 +1,18 @@
 import type { Browser,WxtBrowser } from "wxt/browser";
 import { beforeDeadline } from "../../../src/shared/deadline.ts";
+import type { SendCdp } from "./frame-routing.ts";
 import type { DebuggerDependencies,TraceBuffer } from "./types.ts";
 
-export function createDebuggerAttacher({ withTabLock, attachedTabs, isBrowserInternalUrl, getTab, chrome, DEBUGGER_VERSION, errorMessage, sendCdpCommand, DEFAULT_CDP_TIMEOUT_MS, onAttached, generation, trackPending, keepAttached }: DebuggerDependencies) {
+export function createDebuggerAttacher({ withTabLock, attachedTabs, isBrowserInternalUrl, getTab, chrome, DEBUGGER_VERSION, errorMessage, sendCdpCommand, DEFAULT_CDP_TIMEOUT_MS, onAttached, generation, trackPending, keepAttached, verifyControlledTab }: Omit<DebuggerDependencies, "sendCdpCommand" | "verifyControlledTab"> & {
+  sendCdpCommand: SendCdp;
+  verifyControlledTab?(sessionId: string, tabId: number): Promise<{ tab?: Browser.tabs.Tab }>;
+}) {
   return async function attachTab(tabId: number, sessionId: string, deadlineAt = Date.now() + DEFAULT_CDP_TIMEOUT_MS) {
   return withTabLock(tabId, async () => {
     const innerDeadline = deadlineAt - 25;
-    if (isBrowserInternalUrl((await beforeDeadline(() => getTab(tabId), innerDeadline, { tabId, method: "attach", phase: "preflight", executionState: "not_started" })).url)) throw new Error("Agents cannot control browser or extension UI");
+    const verified = await beforeDeadline(() => verifyControlledTab?.(sessionId, tabId), innerDeadline, { tabId, method: "attach", phase: "authorization", executionState: "not_started" });
+    const tab = verified?.tab ?? await beforeDeadline(() => getTab(tabId), innerDeadline, { tabId, method: "attach", phase: "preflight", executionState: "not_started" });
+    if (isBrowserInternalUrl(tab.url)) throw new Error("Agents cannot control browser or extension UI");
     if (attachedTabs.has(tabId)) return {};
     const epoch = generation?.(tabId);
     let expired = false;
@@ -27,8 +33,9 @@ export function createDebuggerAttacher({ withTabLock, attachedTabs, isBrowserInt
     if (generation && epoch !== generation(tabId)) throw new Error("Attachment expired while the tab changed");
     attachedTabs.set(tabId, sessionId);
     try {
-      await beforeDeadline(() => sendCdpCommand(tabId, "Page.enable", {}, Math.max(1, innerDeadline - Date.now())), innerDeadline, { tabId, method: "Page.enable", phase: "attach setup", executionState: "not_started" });
-      await beforeDeadline(() => sendCdpCommand(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }, Math.max(1, innerDeadline - Date.now())), innerDeadline, { tabId, method: "Page.setInterceptFileChooserDialog", phase: "attach setup", executionState: "not_started" });
+      const dispatch = { deadlineAt: innerDeadline, ownerId: sessionId };
+      await sendCdpCommand(tabId, "Page.enable", {}, dispatch);
+      await sendCdpCommand(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }, dispatch);
       await onAttached?.(tabId, innerDeadline);
       if (generation && epoch !== generation(tabId)) throw new Error("Attachment expired during setup");
     } catch (error) {

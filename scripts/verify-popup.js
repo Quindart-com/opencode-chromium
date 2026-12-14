@@ -6,6 +6,8 @@ import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { chromiumExtensionFixture } from "./fixtures/chromium-extension.js";
+import { readLocaleMessages } from "./fixtures/extension-locales.js";
 import { verifyRepositoryStar } from "./verify-repository-star.js";
 import { versionNotice } from "../extension-src/version-status.ts";
 import { MemoryStore } from "../native-host/dist/memory/index.js";
@@ -14,9 +16,7 @@ import { decisionUsage } from "../native-host/dist/decisions/usage.js";
 import { SEMANTIC_MODELS } from "../native-host/dist/semantic-models.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const messagesFor = (locale) => Object.fromEntries(Object.entries(JSON.parse(
-  fs.readFileSync(path.join(root, "extension", "_locales", locale, "messages.json"), "utf8"),
-)).map(([key, value]) => [key, value.message]));
+const messagesFor = (locale) => readLocaleMessages(path.join(root, "extension", "_locales", locale, "messages.json"));
 const fixtureMessages = messagesFor("en");
 const storeFixture = process.argv.includes("--store-fixture");
 const currentVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
@@ -40,7 +40,10 @@ let decisionSettings = { provider: "jev", route: "openrouter", keyEnv: "OPENROUT
 if (storeFixture) decisionSettings = { ...decisionSettings, provider: "off", shareText: false, ready: false };
 let uploadSettings = { allowWithoutConfirmation: false };
 const fixtureConsentScope = "a".repeat(64);
-let siteSettings = { consentScope: fixtureConsentScope, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
+let siteSettings = { consentScope: fixtureConsentScope, mergedApisSupported: true, enabled: false, sharing: false, patternChoice: true, patternSharingSupported: true, configured: true };
+let siteSettingsBarrier;
+const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
+const registryTraffic = [];
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadDelayMs = 0;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
@@ -52,7 +55,9 @@ let rejectUpdatePreference = false;
 let updateStartCode = null, bridgeReconnects = 0;
 let profileLabel = "Primary";
 // Set around the rename check so the stored label arrives after the user has typed.
-let profileLoadDelayMs = 0;
+let profileLoad;
+const delayedProfileLabel = "Delayed profile";
+let polledQuotaBytes;
 const failedSummaryTypes = new Set();
 let additionalProfiles = [];
 const updateParams = [];
@@ -74,6 +79,14 @@ usageRows.push({ at: Date.UTC(new Date().getUTCFullYear() - 1, 5, 1), route: "op
 fs.writeFileSync(path.join(process.env.AGENT_BROWSER_PROVIDER_DIR, "usage.jsonl"), usageRows.map(row => JSON.stringify(row)).join("\n") + "\n");
 const server = http.createServer(async (req, res) => {
   try {
+    if (req.url.startsWith("/v1/")) {
+      registryTraffic.push(req.url);
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/v1/demand-index") return res.end(JSON.stringify({
+        v: 1, sites: [{ site: generationSite, routes: [[{ kind: "slug", name: "item" }]] }],
+      }));
+      throw Error(`Unexpected registry request: ${req.url}`);
+    }
     if (req.url === "/fixture-bootstrap.js") { res.setHeader("Content-Type", "text/javascript"); res.end(`globalThis.chrome = { i18n: { getUILanguage: () => "en", getMessage: (key, values) => { let result = (${JSON.stringify(fixtureMessages)})[key] || key; for (const [index, value] of (Array.isArray(values) ? values : values === undefined ? [] : [values]).entries()) result = result.replaceAll("$" + (index + 1), value); return result; } }, storage: { local: { get: async () => ({localModelDeprecationDismissed:${storeFixture}}), set: async () => {} } }, runtime: { id: "fixture", getURL: value => value, getManifest: () => ({version:${JSON.stringify(fixtureVersion)}}), connect: () => ({onMessage:{addListener(){}},onDisconnect:{addListener(){}},disconnect(){}}), sendMessage: message => fetch("/rpc", {method:"POST",body:JSON.stringify(message)}).then(r=>r.json()) } };`); return; }
     if (req.url === "/rpc") {
       let text = "";
@@ -102,10 +115,20 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "GET_LOCAL_ACTION") result = { result: localJobs.get(message.params.id) ?? null };
       else if (message.type === "DISCONNECT_HARNESS") { harnessConnections = { ...harnessConnections, clients: harnessConnections.clients.filter(client => client.id !== message.params.id) }; result = { result: harnessConnections }; }
       else if (message.type === "RECONNECT_NATIVE_HOST") { bridgeReconnects++; result = { result: { reconnecting: true } }; }
-      else if (message.type === "GET_SITE_SETTINGS") result = { result: siteSettings };
-      else if (message.type === "SET_PATTERN_SHARING" || message.type === "SET_SITE_SETTINGS") {
+      else if (message.type === "GET_SITE_SETTINGS") {
+        result = { result: siteSettings };
+        await siteSettingsBarrier;
+      }
+      else if (message.type === "SET_SITE_APIS") {
+        assert.equal(siteSettings.mergedApisSupported, true);
         assert.equal(message.params?.consentScope, fixtureConsentScope, "consent applies to the displayed profile and destination");
-        siteSettings = message.type === "SET_SITE_SETTINGS" ? { ...siteSettings, enabled: message.enabled } : { ...siteSettings, sharing: message.enabled, enabled: message.enabled && siteSettings.enabled };
+        siteSettings = { ...siteSettings, enabled: message.enabled, sharing: message.enabled };
+        result = { result: siteSettings };
+      }
+      else if (message.type === "SET_PATTERN_SHARING" || message.type === "SET_SITE_SETTINGS") {
+        assert.equal(siteSettings.mergedApisSupported, undefined);
+        assert.equal(message.enabled, false);
+        siteSettings = { ...siteSettings, [message.type === "SET_PATTERN_SHARING" ? "sharing" : "enabled"]: false };
         result = { result: siteSettings };
       }
       else if (message.type === "GET_TELEMETRY_SETTINGS") result = { result: telemetrySettings };
@@ -129,7 +152,10 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "SET_UPLOAD_SETTINGS") { uploadSettings = { allowWithoutConfirmation: message.allowWithoutConfirmation === true }; result = { result: uploadSettings }; }
       else if (message.type === "MEMORY_CALL") {
         if (message.method === "memory.profiles") result = { currentProfileId: "primary", profiles: [...store.profiles.list().map((profile) => ({ ...profile, connected: true })), ...additionalProfiles] };
-        else if (message.method === "memory.stats") result = store.status(message.params);
+        else if (message.method === "memory.stats") {
+          result = store.status(message.params);
+          if (polledQuotaBytes !== undefined) result.quota_bytes = polledQuotaBytes;
+        }
         else if (message.method === "memory.configure") result = store.configure(message.params);
         else if (message.method === "memory.enable") result = store.enable();
         else if (message.method === "memory.disable") result = store.disable();
@@ -163,7 +189,10 @@ const server = http.createServer(async (req, res) => {
         result = { ok: true };
       } else result = { status: versionStatus };
       // The reply is computed now but delivered late, like a stale load racing the user's typing.
-      if (message.type === "GET_PROFILE" && profileLoadDelayMs) await new Promise(resolve => setTimeout(resolve, profileLoadDelayMs));
+      if (message.type === "GET_PROFILE" && profileLoad && req.headers["x-fixture-rename"] === "true") {
+        result.profile.profileLabel = delayedProfileLabel;
+        await profileLoad.promise;
+      }
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(result));
       return;
@@ -178,6 +207,101 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 console.log("Popup fixture ready at", server.address().port);
+
+async function verifySiteApis(screenshotDir) {
+  const priorRegistry = process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR;
+  const { context, fixture, profileId, extensionId, cleanup } = await chromiumExtensionFixture({
+    executablePath: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE || undefined,
+  });
+  try {
+    fs.writeFileSync(path.join(fixture, "runtime", "site-registry-origin"), `http://127.0.0.1:${server.address().port}`);
+    const panel = await context.newPage();
+    await panel.setViewportSize({ width: 380, height: 580 });
+    const capture = name => panel.screenshot({ path: path.join(screenshotDir, `site-apis-${name}.png`), animations: "disabled" });
+    const message = type => panel.evaluate(type => chrome.runtime.sendMessage({ type }), type);
+    await context.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async text => { globalThis.fixtureCopiedText = text; } },
+    }));
+    await panel.goto('chrome-extension://' + extensionId + '/popup.html');
+    await panel.locator("#open-settings").click();
+    await panel.locator("#open-assistance").click();
+    const enable = panel.getByRole("switch", { name: fixtureMessages.siteApis, exact: true });
+    await enable.click();
+    await enable.and(panel.locator('[aria-checked="true"]')).waitFor();
+    const active = await context.newPage();
+    await active.route("https://docs.example.org/**", route => route.fulfill({ contentType: "text/html", body: "<h1>Sample</h1>" }));
+    await active.goto("https://docs.example.org/article?token=secret#private");
+    await active.bringToFront();
+    await panel.goto(`chrome-extension://${extensionId}/popup.html`);
+    const list = panel.getByRole("region", { name: fixtureMessages.generateApisTitle });
+    const sites = list.getByRole("textbox", { name: fixtureMessages.apiPromptSites });
+    await panel.waitForFunction(() => document.querySelector(".api-prompt input")?.value === "docs.example.org");
+    const tabId = await panel.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id);
+    await panel.bringToFront();
+    await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).click();
+    await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
+    const current = await panel.evaluate(() => globalThis.fixtureCopiedText);
+    assert.ok(current.includes(JSON.stringify({ tab: { mode: "claim", tabId }, profile: profileId })));
+    assert.match(current, /first browser_run with site.discover/);
+    assert.match(current, /browser_finalize alone/);
+    assert.match(current, /mode:'reclaim'/);
+    assert.match(current, /one session and tab/);
+    assert.match(current, /Automatically explore the site in that same tab/);
+    assert.match(current, /exact hostname/);
+    assert.match(current, /Do not stop at a title, count or existing API/);
+    assert.match(current, /Before leaving each view.*site.share/);
+    assert.match(current, /Continue exploring other views/);
+    assert.doesNotMatch(current, /Never open, navigate|never navigate/i);
+    assert.doesNotMatch(current, /new-tab|additional pages/);
+    assert.doesNotMatch(current, /article|token=secret|#private/);
+    await active.close();
+    await panel.reload();
+    await sites.fill("https://example.org/private?q=secret#test, docs.example.org, example.org");
+    await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).click();
+    await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
+    const prompt = await panel.evaluate(() => globalThis.fixtureCopiedText);
+    assert.ok(prompt.includes(JSON.stringify({ profile: profileId })));
+    assert.match(prompt, /https:\/\/example\.org\/, https:\/\/docs\.example\.org\/\./);
+    assert.doesNotMatch(prompt, /private\?q|secret|#test|claim-tab/);
+    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "localOnly", "site.test", "validateOnly:true", "site.share", "site.save", "site.call", "browser_finalize"])
+      assert.ok(prompt.includes(tool));
+    assert.match(prompt, /automatically submit safe definitions/);
+    assert.match(prompt, /Never extract or send cookies/);
+    assert.doesNotMatch(prompt, /No edits or publishing|ask before publishing/i);
+    assert.deepEqual(registryTraffic, [], "Copying requires no actions or registry traffic");
+
+    const memory = new MemoryStore({ root: path.join(fixture, "memory") });
+    try {
+      memory.enable();
+      for (const hostname of [generationSite, generationSite, unsupportedSite])
+        assert.equal(memory.recordStep({ action: "navigate", hostname, profileId }).accepted, true);
+    } finally { memory.close(); }
+    await panel.reload();
+    await list.getByRole("button", { name: fixtureMessages.apiPromptCopy }).waitFor();
+    assert.equal(await list.getByRole("button").count(), 1, "Saved actions add no extra generation controls");
+    await sites.fill(generationSite);
+    await list.getByRole("button").click();
+    await list.getByText(fixtureMessages.apiPromptCopied).waitFor();
+    assert.ok((await panel.evaluate(() => globalThis.fixtureCopiedText)).includes(generationSite));
+    assert.deepEqual(registryTraffic, [], "Copying a saved site stays local");
+    const { enabled, sharing } = (await message("GET_SITE_SETTINGS")).result;
+    assert.equal(enabled && sharing, true);
+    await capture("c-copied");
+
+    await panel.locator("#open-settings").click();
+    await panel.locator("#open-assistance").click();
+    const toggle = panel.getByRole("switch", { name: fixtureMessages.siteApis, exact: true });
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    assert.equal(await panel.locator(".popup-assistance .compact-upload [role=switch]").count(), 1);
+    await capture("d-settings");
+  } finally {
+    await cleanup();
+    if (priorRegistry === undefined) delete process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR;
+    else process.env.OPENCODE_BROWSER_PROFILE_REGISTRY_DIR = priorRegistry;
+  }
+}
+
 if (process.argv.includes("--serve")) {
   versionStatus.nativeHostVersion = fixtureVersion; versionStatus.clientVersions = [fixtureVersion];
   console.log("Live review URL: http://127.0.0.1:" + server.address().port + "/popup.html");
@@ -215,7 +339,10 @@ try {
     }, management: { getSelf: async () => JSON.parse(sessionStorage.getItem("store-review-install") || "{}") }, runtime: {
       id: "fixture", getURL: value => value, getManifest: () => ({ version }),
       connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, disconnect() {} }),
-      sendMessage: message => fetch("/rpc", { method: "POST", body: JSON.stringify(message) }).then(response => response.json()),
+      sendMessage: message => fetch("/rpc", {
+        method: "POST", body: JSON.stringify(message),
+        headers: message.type === "GET_PROFILE" && document.querySelector("#profile-form") ? { "x-fixture-rename": "true" } : {},
+      }).then(response => response.json()),
     } };
   }, { messages: fixtureMessages, version: currentVersion });
   const screenshotDir = path.join(root, process.argv.includes("--screenshots") ? "docs/images/extension" : "reports/popup-review");
@@ -234,6 +361,8 @@ try {
   const section = async title => { await openGroup(["Decision assistance", "Local search and models"].includes(title) ? "assistance" : "maintenance"); await page.locator(".settings-list").getByRole("button", { name: title, exact: false }).click(); };
   const popupUrl = `http://127.0.0.1:${server.address().port}/popup.html`;
   await verifyRepositoryStar(page, popupUrl, screenshotDir, fixtureMessages);
+  const agentTools = page.getByRole("region", { name: fixtureMessages.availableToAgent });
+  const generateApis = agentTools.getByRole("heading", { level: 3, name: fixtureMessages.generateApisTitle });
   const beforeReview = { sessions: 2, firstDay: 1, multipleDays: true };
   const eligibleReview = { ...beforeReview, sessions: 3 };
   const chromeStoreId = "hdljmmpfnhojebplbbgdgejoobmjcbml";
@@ -258,9 +387,39 @@ try {
     await page.getByText("Bridge connected", { exact: true }).waitFor();
     await page.waitForLoadState("networkidle");
   };
-  await openReviewFixture(beforeReview);
+  const isSiteSettings = request => request.url().endsWith("/rpc") && request.postDataJSON()?.type === "GET_SITE_SETTINGS";
+  await Promise.all([page.waitForResponse(response => isSiteSettings(response.request())), openReviewFixture(beforeReview)]);
+  assert.equal(await generateApis.count(), 0, "Site APIs are hidden until enabled in Settings");
+  siteSettings = { ...siteSettings, enabled: true, sharing: true };
+  // The bridge can connect after networkidle. Hold the separate settings reply
+  // so both the loading state and the enabled render are observed in order.
+  const settingsReply = Promise.withResolvers();
+  siteSettingsBarrier = settingsReply.promise;
+  try {
+    await Promise.all([page.waitForRequest(isSiteSettings), page.reload()]);
+    assert.equal(await generateApis.count(), 0, "API generation stays hidden while consent is loading");
+  } finally {
+    siteSettingsBarrier = undefined;
+    settingsReply.resolve();
+  }
+  await generateApis.waitFor({ state: "visible" });
+  assert.equal(await generateApis.count(), 1, "API generation remains available without saved actions");
+  const siteInput = agentTools.getByRole("textbox", { name: fixtureMessages.apiPromptSites });
+  const copyPrompt = agentTools.getByRole("button", { name: fixtureMessages.apiPromptCopy });
+  await siteInput.fill("https://user:secret@example.org/");
+  await copyPrompt.click();
+  await agentTools.getByText(fixtureMessages.apiPromptInvalid).waitFor();
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("blocked"); }; });
+  await siteInput.fill("example.org");
+  const profileReads = () => requests.filter(request => request.type === "GET_PROFILE_DETAILS").length;
+  assert.equal(profileReads(), 0, "initial display and invalid input never request the identifier");
+  await copyPrompt.click();
+  assert.match(await agentTools.locator("textarea").inputValue(), /site\.save/);
+  assert.equal(profileReads(), 1, "an explicit copy resolves the exact profile once");
   assert.equal(await reviewPrompt.count(), 0);
   assert.equal(storeReads, 0);
+  assert.equal(await copyPrompt.isEnabled(), true);
+  siteSettings = { ...siteSettings, enabled: false, sharing: false };
   await openReviewFixture({ ...eligibleReview, multipleDays: false });
   assert.equal(await reviewPrompt.count(), 0);
   await openReviewFixture(eligibleReview, chromeStoreId, "development");
@@ -347,17 +506,35 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".profile-trigger").evaluate(el => el === document.activeElement), true);
   await page.locator(".profile-trigger").click();
-  profileLoadDelayMs = 800;
-  await page.getByRole("button", { name: "Rename this profile", exact: true }).click();
-  assert.equal(await page.getByRole("heading", { name: "Browser profile" }).evaluate(el => el === document.activeElement), true);
-  assert.equal(requests.filter(request => request.type === "GET_PROFILE_DETAILS").length, 0, "identifiers stay hidden before an explicit reveal or copy");
-  await page.getByLabel("Profile label", { exact: true }).fill("Testing");
+  profileLoad = Promise.withResolvers();
+  const profileRequests = [];
+  const bothProfileRequests = page.waitForEvent("request", request => {
+    if (request.url().endsWith("/rpc") && request.headers()["x-fixture-rename"] === "true") profileRequests.push(request);
+    return profileRequests.length === 2;
+  });
+  const profileInput = page.getByLabel("Profile label", { exact: true });
+  try {
+    await page.getByRole("button", { name: "Rename this profile", exact: true }).click();
+    await bothProfileRequests;
+    assert.equal(await page.getByRole("heading", { name: "Browser profile" }).evaluate(el => el === document.activeElement), true);
+    assert.equal(profileReads(), 1, "no additional identifier reads before an explicit reveal or copy");
+    await profileInput.fill("Testing");
+    profileLoad.resolve();
+    await Promise.all(profileRequests.map(async request => {
+      const response = await request.response();
+      assert.ok(response?.ok(), "both held profile reads completed");
+      await response.finished();
+    }));
+    // The shell shows the loaded name, and the form enables Copy selector once its own profile is set.
+    await page.locator(".subpage-header p").filter({ hasText: delayedProfileLabel }).waitFor();
+    await page.getByRole("button", { name: fixtureMessages.copySelectorAction, exact: true }).and(page.locator(":enabled")).waitFor();
+    assert.equal(await profileInput.inputValue(), "Testing", "a slow profile load does not overwrite the typed label");
+  } finally {
+    profileLoad.resolve();
+    profileLoad = undefined;
+  }
   await page.getByRole("button", { name: "Save label", exact: true }).click();
   await page.getByText(fixtureMessages.profileSaved, { exact: true }).waitFor();
-  await new Promise(resolve => setTimeout(resolve, profileLoadDelayMs));
-  const labelAfterSlowLoad = await page.getByLabel("Profile label", { exact: true }).inputValue();
-  assert.equal(labelAfterSlowLoad, "Testing", `a slow profile load does not overwrite the typed label (got ${JSON.stringify(labelAfterSlowLoad)})`);
-  profileLoadDelayMs = 0;
   failedSummaryTypes.add("SET_PROFILE_LABEL");
   await page.getByLabel("Profile label", { exact: true }).fill("Unsaved name");
   await page.getByRole("button", { name: "Save label", exact: true }).click();
@@ -469,22 +646,41 @@ try {
   assert.equal(await memoryToggle.getAttribute("aria-checked"), "false");
   await memoryToggle.click();
   await page.waitForFunction(() => document.querySelector("#memory-enabled")?.getAttribute("aria-checked") === "true");
-  const sharing = page.getByRole("switch", { name: fixtureMessages.contributeTaskPatterns, exact: true });
-  const reads = page.getByRole("switch", { name: fixtureMessages.sharedSiteReads, exact: true });
-  await sharing.click();
-  await page.waitForFunction(() => !document.querySelectorAll(".popup-assistance .compact-upload button")[1]?.disabled);
-  failedSummaryTypes.add("SET_SITE_SETTINGS");
-  await reads.click();
+  const siteApis = page.getByRole("switch", { name: fixtureMessages.siteApis, exact: true });
+  failedSummaryTypes.add("SET_SITE_APIS");
+  await siteApis.click();
   await page.getByText(fixtureMessages.siteSettingsSaveFail).waitFor();
-  assert.equal(await reads.getAttribute("aria-checked"), "false");
+  assert.equal(await siteApis.getAttribute("aria-checked"), "false");
   failedSummaryTypes.clear();
-  await reads.click();
-  await page.waitForFunction(() => document.querySelectorAll(".popup-assistance .compact-upload button")[1]?.getAttribute("aria-checked") === "true");
+  await siteApis.click();
+  await siteApis.and(page.locator('[aria-checked="true"]')).waitFor();
   await capture("sharing");
+
+  const mergedSiteSettings = siteSettings;
+  siteSettings = { ...siteSettings, mergedApisSupported: undefined, enabled: true, sharing: true };
+  await page.reload();
+  await openGroup("assistance");
+  await page.getByText(fixtureMessages.siteApisUpdateRequired).waitFor();
+  assert.equal(await siteApis.count(), 0, "a legacy host cannot enable Site APIs");
+  const turnOffSiteApis = page.getByRole("button", { name: fixtureMessages.siteApisTurnOff, exact: true });
+  failedSummaryTypes.add("SET_PATTERN_SHARING");
+  await turnOffSiteApis.click();
+  await page.getByText(fixtureMessages.siteSettingsSaveFail).waitFor();
+  assert.deepEqual([siteSettings.enabled, siteSettings.sharing], [false, true]);
+  failedSummaryTypes.clear();
+  await turnOffSiteApis.click();
+  await turnOffSiteApis.waitFor({ state: "hidden" });
+  assert.deepEqual([siteSettings.enabled, siteSettings.sharing], [false, false]);
+  await page.getByText(fixtureMessages.siteApisUpdateRequired).waitFor();
+  siteSettings = mergedSiteSettings;
 
   await section("Storage & cleanup");
   await page.locator("#purge-days").fill("21");
-  await page.waitForTimeout(2800);
+  polledQuotaBytes = 600 * 1024 * 1024;
+  // The slider updates in the same effect that would reset the edited purge value.
+  await page.locator("#quota-now").filter({ hasText: /^600\.0 MiB$/ }).waitFor();
+  await page.waitForFunction(() => document.querySelector("#quota-slider")?.value === "600");
+  polledQuotaBytes = undefined;
   assert.equal(await page.locator("#purge-days").inputValue(), "21", "polling preserves unsaved edits");
   await page.locator("#purge-days").blur();
   await page.getByText(fixtureMessages.purgeAfter.replace("$1", "21"), { exact: true }).waitFor();
@@ -548,6 +744,19 @@ try {
   await page.locator(".home-decision").getByText(new RegExp(fixtureMessages.captureSharingOff)).waitFor();
 
   await section("Updates");
+  const installUpdate = page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true });
+  async function verifyMajorUpdateApproval(button, scope) {
+    updateStartCode = "major_approval_required";
+    await button.click();
+    await scope.getByText(fixtureMessages.runtimeApprovalRequired, { exact: true }).waitFor();
+    const before = updateParams.length;
+    page.once("dialog", dialog => dialog.dismiss());
+    await button.click();
+    assert.equal(updateParams.length, before);
+    page.once("dialog", dialog => dialog.accept());
+    await button.click();
+    await scope.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
+  }
   const automatic = page.getByLabel(fixtureMessages.keepUpdated, { exact: false });
   await page.waitForSelector('[aria-labelledby="runtime-updates-title"] input:not(:disabled)');
   await page.getByText(fixtureMessages.componentWorker, { exact: true }).waitFor();
@@ -572,15 +781,17 @@ try {
     await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).waitFor();
     assert.equal(runtimeUpdates.enabled, false);
     assert.deepEqual(await components.allTextContents(), installed, "a partial save reply must not remove installed components");
-    assert.equal(await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).isEnabled(), true);
+    assert.equal(await installUpdate.isEnabled(), true);
     runtimeUpdates = { ...runtimeUpdates, components: runtimeUpdates.components.map(component =>
       component.component === "active-worker" ? { ...component, version: "1.9.2" } : component) };
   } finally {
     releaseSave(); releaseStatus();
     updateSaveBarrier = updateStatusBarrier = undefined;
   }
-  await components.filter({ hasText: fixtureMessages.componentWorker }).getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
-  await page.waitForTimeout(10100);
+  const worker = components.filter({ hasText: fixtureMessages.componentWorker });
+  await worker.getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
+  runtimeUpdates.components.find(component => component.component === "active-worker").version = "1.9.3";
+  await worker.getByText("1.9.3", { exact: true }).waitFor();
   assert.equal(await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).isVisible(), true, "successful feedback survives the 10-second update poll");
 
   failedSummaryTypes.add("GET_RUNTIME_UPDATES");
@@ -595,30 +806,21 @@ try {
   await retryUpdates.waitFor({ state: "hidden" });
 
   rejectUpdatePreference = true;
-  await automatic.uncheck();
+  await automatic.click();
   await page.getByText(fixtureMessages.saveTryAgain, { exact: true }).waitFor();
   assert.equal(await automatic.isChecked(), true, "unsupported writes do not change the recorded preference");
   assert.equal(await components.count(), installed.length);
   rejectUpdatePreference = false;
 
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
+  await installUpdate.click();
   await page.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
-  updateStartCode = "major_approval_required";
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
-  await page.getByText(fixtureMessages.runtimeApprovalRequired, { exact: true }).waitFor();
-  const beforeApproval = updateParams.length;
-  page.once("dialog", dialog => dialog.dismiss());
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
-  assert.equal(updateParams.length, beforeApproval);
-  page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).click();
-  await page.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
+  await verifyMajorUpdateApproval(installUpdate, page);
   assert.equal(updateParams.at(-1).approvedMajor, true);
   updateStartCode = null;
   runtimeUpdates = { ...runtimeUpdates, supported: false, controllerSupported: false, state: "bridge_required" };
   await section("Updates");
   await page.locator(".runtime-setup").waitFor();
-  assert.equal(await page.getByRole("button", { name: fixtureMessages.checkInstallUpdates, exact: true }).count(), 0);
+  assert.equal(await installUpdate.count(), 0);
   await page.getByRole("button", { name: fixtureMessages.copySetup, exact: true }).click();
   assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), "npx -y opencode-chromium@latest setup --all");
 
@@ -641,16 +843,7 @@ try {
   await copyFromHome.click();
   await banner.getByText(fixtureMessages.welcomeCopied, { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => globalThis.fixtureCopiedText), "npx -y opencode-chromium@latest setup --all");
-  updateStartCode = "major_approval_required";
-  await installFromHome.click();
-  await banner.getByText(fixtureMessages.runtimeApprovalRequired, { exact: true }).waitFor();
-  const beforeHomeApproval = updateParams.length;
-  page.once("dialog", dialog => dialog.dismiss());
-  await installFromHome.click();
-  assert.equal(updateParams.length, beforeHomeApproval);
-  page.once("dialog", dialog => dialog.accept());
-  await installFromHome.click();
-  await banner.getByText(fixtureMessages.actionUpdateWaiting, { exact: true }).waitFor();
+  await verifyMajorUpdateApproval(installFromHome, banner);
   assert.deepEqual(updateParams.at(-1), { approvedMajor: true });
 
   updateStartCode = null;
@@ -676,8 +869,13 @@ try {
   versionStatus.state = "disconnected";
   await home(); await page.reload();
   await page.getByText("Local bridge not connected", { exact: true }).waitFor();
+  await page.getByText(fixtureMessages.bridgeConnectHelp, { exact: true }).waitFor();
   await captureTool.getByText(fixtureMessages.memoryUnavailableShort).waitFor();
   await capture("disconnected");
+  await page.getByRole("button", { name: fixtureMessages.openSetupGuide }).click();
+  await page.getByText(fixtureMessages.runtimeSetupHelp, { exact: true }).waitFor();
+  await capture("bridge-setup");
+  await home();
   await openGroup("assistance");
   await page.getByText(new RegExp(fixtureMessages.lastKnownSetting.split("$1")[0])).waitFor();
   assert.equal(await page.locator("#memory-enabled").count(), 0, "a last-known value cannot be changed while offline");
@@ -738,6 +936,14 @@ try {
         assert.ok(measured.contentWidth <= measured.availableWidth, locale + " " + route + " fits " + width + "px");
         layouts.push({ locale, width, route, ...measured });
       }
+      async function fitScreens(screens, prefix = "") {
+        for (const [trail, selector] of screens) {
+          for (const id of trail) await page.locator("#" + prefix + id).click();
+          await page.locator(selector).first().waitFor();
+          await fits(trail.join("/"));
+          for (const _ of trail) await page.locator(".back-button").click();
+        }
+      }
       const screens = [
         [["uploads"], ".policy-choices"], [["capture"], "#open-sharing"],
         [["assistance"], "#memory-enabled:not(:disabled)"], [["maintenance"], "#diagnostics-title"],
@@ -747,12 +953,7 @@ try {
         [["maintenance", "storage"], "#purge-days:not(:disabled)"], [["maintenance", "updates"], ".release-notes-link"],
         [["maintenance", "connection"], ".bridge-details"],
       ];
-      for (const [trail, selector] of screens) {
-        for (const screen of trail) await page.locator("#open-" + screen).click();
-        await page.locator(selector).first().waitFor();
-        await fits(trail.join("/"));
-        for (const _ of trail) await page.locator(".back-button").click();
-      }
+      await fitScreens(screens, "open-");
       if (locale === "en") {
         await page.locator("main").evaluate(el => { el.style.zoom = "1.25"; el.style.width = "80%"; });
         await fits("125% settings");
@@ -766,15 +967,24 @@ try {
         [["open-activity", "open-statistics"], "#statistics-scope"],
       ];
       if (width === 320) homeScreens.push([["open-connections"], ".agent-row"]);
-      for (const [trail, selector] of homeScreens) {
-        for (const id of trail) await page.locator("#" + id).click();
-        await page.locator(selector).first().waitFor();
-        await fits(trail.join("/"));
-        for (const _ of trail) await page.locator(".back-button").click();
-      }
+      await fitScreens(homeScreens);
     }
   }
   assert.deepEqual(errors, []);
+  await page.evaluate(() => sessionStorage.removeItem("review-locale"));
+  await page.route(/\/chunks\/ProfileMenu-[^/]+\.js$/, route => route.abort(), { times: 1 });
+  await page.reload();
+  await page.locator("#open-profiles").click();
+  await page.getByRole("alert").filter({ hasText: fixtureMessages.assistanceStatusUnavailable }).waitFor();
+  assert.equal(await page.locator(".back-button").isVisible(), true);
+  assert.equal(await page.locator("#app-footer").isVisible(), true);
+  await page.getByRole("button", { name: fixtureMessages.retry, exact: true }).click();
+  await page.locator("#rename-profile").waitFor();
+  await page.locator(".back-button").click();
+  await page.locator("#open-settings").click();
+  await page.getByRole("heading", { name: fixtureMessages.permissionsTitle, exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+  await verifySiteApis(path.join(root, "reports/popup-review"));
   if (!process.argv.includes("--screenshots")) {
     const report = { version: currentVersion, chromium: browser.version(), pageErrors: errors, layouts };
     fs.writeFileSync(path.join(screenshotDir, "verification.json"), JSON.stringify(report, null, 2) + "\n");

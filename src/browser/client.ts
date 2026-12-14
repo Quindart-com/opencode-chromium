@@ -200,7 +200,23 @@ export function resetBrowserClientConnections() {
 
 /** Announce idle initialized harnesses too; skill installation alone is not a connection. */
 export async function announceBrowserClient() {
-  await Promise.allSettled(readProfileRegistrations().map(profile => pooledBrowserClient(profile.ipcPath).request("host.status", {}, { timeoutMs: 1500 })));
+  const profiles = readProfileRegistrations();
+  const replies = await Promise.allSettled(profiles.map(profile => pooledBrowserClient(profile.ipcPath).request("host.status", {}, { timeoutMs: 1500 })));
+  return profiles.filter((_, index) => replies[index]?.status === "fulfilled");
+}
+
+// A reload can change the native endpoint without changing the extension version.
+export function browserPresenceRefresh(refresh: () => Promise<void>, announce = announceBrowserClient) {
+  let previous: Map<string, string> | undefined;
+  return async () => {
+    const profiles = await announce();
+    const current = new Map(profiles.map(p => [p.profileId, JSON.stringify([p.ipcPath, p.connectionId, p.connectionGeneration, p.extensionVersion])]));
+    if (previous && profiles.some(p => previous!.get(p.profileId) !== current.get(p.profileId))) {
+      invalidateBrowserProfileCache();
+      await refresh();
+    }
+    previous = current;
+  };
 }
 
 export function invalidateBrowserProfileCache() {
@@ -352,8 +368,24 @@ export async function browserRequest(method: string, params: Record<string, unkn
   let before: Record<string, unknown>[] | null = null;
   try {
     if (method === "createTab") {
-      before = sessionTabs(await client.request("getTabs", params, { timeoutMs: 2500 }));
+      const preflight = params.includeReclaimable ? { ...params, includeReclaimable: undefined } : params;
+      before = sessionTabs(await client.request("getTabs", preflight, { timeoutMs: 2500 }));
       if (!before) throw new Error("Could not establish the session's tab state before creation");
+      // The recovery snapshot already includes the session's controlled tabs.
+      if (typeof params.reuseUrl === "string") {
+        for (const own of before) {
+          if (typeof own.url !== "string" || URL.parse(own.url)?.href !== params.reuseUrl) continue;
+          const live = record(await client.request("getTab", { ...params, tabId: own.id }, options).catch(error => {
+            if (["TAB_NOT_FOUND", "TAB_NOT_CONTROLLED", "TAB_OWNERSHIP_REVOKED"].includes(String(record(error).code))) return null;
+            // The extension can forward an untyped browser or ownership error.
+            if (error instanceof BrowserHostRpcError && /^(?:No tab with id:|Invalid tab ID:|Tab \d+ is (?:not controlled by this session|controlled by another session))/i.test(error.message)) return null;
+            throw error;
+          }));
+          if (live.id !== own.id) continue;
+          if (live.navigationPending === false && typeof live.url === "string" && URL.parse(live.url)?.href === params.reuseUrl)
+            return { ...live, reusedTab: "session" };
+        }
+      }
     }
     return await client.request(method, creationRequestId ? { ...params, creationRequestId } : params, options);
   } catch (error) {
@@ -362,9 +394,12 @@ export async function browserRequest(method: string, params: Record<string, unkn
       const recovery = await runRecoveryDoctor(profile?.profileId ?? requestedProfileId);
       if (method === "createTab" && before) {
         try {
-          const after = sessionTabs(await client.request("getTabs", { ...params, deadlineAt: Date.now() + 2000 }, { timeoutMs: 2500 }));
-          const tab = after && reconciledTab(before, after, creationRequestId!);
-          if (tab) return { ...tab, recovery: { ...recovery, status: "reconciled", next: "The original tab was found; creation was not repeated." } };
+          const snapshot = record(await client.request("getTabs", { ...params, deadlineAt: Date.now() + 2000 }, { timeoutMs: 2500 }));
+          const after = sessionTabs(snapshot);
+          const tab = after && reconciledTab(before, after, creationRequestId!, typeof params.reuseUrl === "string" ? params.reuseUrl : undefined);
+          if (tab) return { ...tab, ...(params.reuseUrl && tab.origin === "user" ? { reusedTab: "settled" } : {}),
+            ...(snapshot.reclaimableTabs ? { reclaimableTabs: snapshot.reclaimableTabs } : {}),
+            recovery: { ...recovery, status: "reconciled", next: "The original tab was found; creation was not repeated." } };
         } catch { /* Ambiguous or unavailable state never authorizes another create. */ }
       }
       Object.assign(error instanceof Error ? error : {}, { recovery, retryable: false });

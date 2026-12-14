@@ -1,13 +1,19 @@
 import { z } from "zod";
+import { BrowserRuntimeError } from "../../../core/errors.ts";
+import type { BrowserContext } from "../../../core/tool-definition.ts";
 import type { CdpParams } from "../../../shared/cdp.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest,listBrowserProfiles,resolveBrowserProfile } from "../../client.ts";
-import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
+import { defineBrowserOperation,defineTabOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 import { assertNavigationAllowed } from "../../url-policy.ts";
 import { pageStateExpression } from '../page-state.ts';
 
 export function createSessionOperations(dependencies: Dependencies) {
-  const { keepHiddenTabRendering, selectedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, markProfileUsed, resolveSessionProfileId, extensionProfileRequest, extensionRequest, addProfileToTabResult, clearTabCache, clearSessionCache, cdp, enableCdpDomains, activate, stringify, navigateDataUrl, runtimeEvaluate, navigateHistory, waitForPageReady } = dependencies;
+  const { keepHiddenTabRendering, selectedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, markProfileUsed, resolveSessionProfileId, extensionProfileRequest, extensionRequest, addProfileToTabResult, clearTabCache, clearSessionCache, cdp, enableCdpDomains, activate, navigateDataUrl, runtimeEvaluate, navigateHistory, waitForPageReady } = dependencies;
+  async function tabResult(context: BrowserContext, method: string, params?: Record<string, unknown>, optional = false) {
+    const { profileId, result } = await extensionProfileRequest(context, method, params);
+    return optional && !result ? null : addProfileToTabResult(result, profileId);
+  }
   return {
       browser_status: defineBrowserOperation({
         description: "Check the agent-browser native host connection status.",
@@ -25,14 +31,14 @@ export function createSessionOperations(dependencies: Dependencies) {
           } catch (error) {
             extension = { error: error instanceof Error ? error.message : String(error) };
           }
-          return stringify({ host, selectedProfileId: selectedProfilesBySession.get(sessionKey(context)) ?? null, extension });
+          return { host, selectedProfileId: selectedProfilesBySession.get(sessionKey(context)) ?? null, extension };
         },
       }),
       browser_list_profiles: defineBrowserOperation({
         description: "List currently connected browser profiles available to OpenCode. Closed profiles are not launched or returned.",
         args: {},
         async execute() {
-          return stringify({ profiles: await listBrowserProfiles() });
+          return { profiles: await listBrowserProfiles() };
         },
       }),
       browser_selected_profile: defineBrowserOperation({
@@ -42,7 +48,7 @@ export function createSessionOperations(dependencies: Dependencies) {
           const selectedProfileId = selectedProfilesBySession.get(sessionKey(context)) ?? null;
           const profiles = await listBrowserProfiles();
           const selectedProfile = selectedProfileId ? profiles.find((profile) => profile.profileId === selectedProfileId) ?? null : null;
-          return stringify({ selectedProfileId, selectedProfile, profiles });
+          return { selectedProfileId, selectedProfile, profiles };
         },
       }),
       browser_select_profile: defineBrowserOperation({
@@ -55,7 +61,7 @@ export function createSessionOperations(dependencies: Dependencies) {
           selectedProfilesBySession.set(sessionKey(context), profile.profileId);
           markProfileUsed(context, profile.profileId);
           clearSessionCache(context);
-          return stringify({ selected: true, profileId: profile.profileId, profileLabel: profile.profileLabel ?? null, browserName: profile.browserName ?? null });
+          return { selected: true, profileId: profile.profileId, profileLabel: profile.profileLabel ?? null, browserName: profile.browserName ?? null };
         },
       }),
       browser_name_profile: defineBrowserOperation({
@@ -67,73 +73,56 @@ export function createSessionOperations(dependencies: Dependencies) {
         async execute(args, context) {
           const profileId = await resolveSessionProfileId(context, args.profileId ?? null);
           const result = await browserRequest("setProfileLabel", { profile_id: profileId, label: args.label }, { profileId });
-          return stringify(result);
+          return result;
         },
       }),
       browser_capabilities: defineBrowserOperation({
         description: "List capabilities advertised by the agent-browser extension.",
         args: {},
-        async execute(_args, context) {
-          return stringify(await extensionRequest(context, "getInfo"));
-        },
+        execute: (_args, context) => extensionRequest(context, "getInfo"),
       }),
       browser_list_tabs: defineBrowserOperation({
         description: "List this session's tabs or user tabs available for an approved claim.",
         args: {
           scope: z.enum(["session", "user"]).default("user"),
+          includeReclaimable: z.boolean().optional(),
         },
-        async execute(args, context) {
-          const method = args.scope === "session" ? "getTabs" : "getUserTabs";
-          const { profileId, result } = await extensionProfileRequest(context, method);
-          return stringify(addProfileToTabResult(result, profileId));
-        },
+        execute: (args, context) => args.scope === "session"
+          ? tabResult(context, "getTabs", { includeReclaimable: args.includeReclaimable }) : tabResult(context, "getUserTabs"),
       }),
       browser_selected_tab: defineBrowserOperation({
         description: "Return the current logical tab selected for this browser session.",
         args: {},
-        async execute(_args, context) {
-          const { profileId, result } = await extensionProfileRequest(context, "getSelectedTab");
-          return stringify(result ? addProfileToTabResult(result, profileId) : null);
-        },
+        execute: (_args, context) => tabResult(context, "getSelectedTab", undefined, true),
       }),
-      browser_get_tab: defineBrowserOperation({
+      browser_get_tab: defineTabOperation({
         description: "Get metadata for a controlled Chromium tab.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
-        async execute(args, context) {
-          const { profileId, result } = await extensionProfileRequest(context, "getTab", { tabId: args.tabId });
-          return stringify(addProfileToTabResult(result, profileId));
-        },
+        execute: (args, context) => tabResult(context, "getTab", { tabId: args.tabId }),
       }),
       browser_new_tab: defineBrowserOperation({
         description: "Create a new Chromium tab controlled by OpenCode.",
-        args: {},
-        async execute(_args, context) {
-          const { profileId, result } = await extensionProfileRequest(context, "createTab");
-          return stringify(addProfileToTabResult(result, profileId));
-        },
+        args: { reuseUrl: z.string().optional(), activeTabId: z.number().int().positive().optional(), includeReclaimable: z.boolean().optional() },
+        execute: (args, context) => tabResult(context, "createTab", args),
       }),
-      browser_claim_tab: defineBrowserOperation({
+      browser_claim_tab: defineTabOperation({
         description: "Complete an approved claim of a tab in the selected profile.",
         args: {
-          tabId: z.number().int().positive(),
           profileId: z.string(),
           claimToken: z.string(),
         },
-        async execute(args, context) {
-          const { profileId, result } = await extensionProfileRequest(context, "claimUserTab", args);
-          return stringify(addProfileToTabResult(result, profileId));
-        },
+        execute: (args, context) => tabResult(context, "claimUserTab", args),
+      }),
+      browser_reclaim_tab: defineTabOperation({
+        description: "Reclaim an unchanged tab finalized by this session, or by another session when url names its exact page, in the selected Chromium profile.",
+        args: { profileId: z.string(), url: z.string().optional() },
+        execute: (args, context) => tabResult(context, "reclaimTab", args),
       }),
       browser_name_session: defineBrowserOperation({
         description: "Name the current browser automation session and tab group.",
         args: {
           name: z.string(),
         },
-        async execute(args, context) {
-          return stringify(await extensionRequest(context, "nameSession", { name: args.name }));
-        },
+        execute: (args, context) => extensionRequest(context, "nameSession", { name: args.name }),
       }),
       browser_navigate: defineBrowserOperation({
         description: "Navigate a controlled Chromium tab to a URL. Creates a tab when tabId is omitted.",
@@ -154,51 +143,50 @@ async execute(args, context) {
           if (args.url.toLowerCase().startsWith("data:")) {
             const result = await navigateDataUrl(context, tab.id, args.url);
             const readiness = await waitForPageReady(context, tab.id, args.waitUntil, args.timeoutMs);
-            return stringify({ ...result, profileId, readiness });
+            return { ...result, profileId, readiness };
           }
-          await enableCdpDomains(context, tab.id, ["Page"], { optional: true });
-          await cdp(context, tab.id, "Page.navigate", { url: args.url }, args.timeoutMs);
+          await enableCdpDomains(context, tab.id, ["Page", "Network"], { optional: true });
+          const navigation = await cdp(context, tab.id, "Page.navigate", { url: args.url }, args.timeoutMs);
+          const destination = { profileId, tabId: tab.id, url: args.url };
+          const noDocument = { ...destination, documentLoaded: false, readiness: { waitUntil: args.waitUntil, readyState: null } };
+          if (navigation.isDownload)
+            return { ...noDocument, isDownload: true };
+          if (navigation.errorText === "net::ERR_ABORTED" && navigation.loaderId) {
+            const { events } = await extensionRequest(context, "getCdpEvents", {
+              tabId: tab.id, methods: ["Network.responseReceived"], documentLoaderId: navigation.loaderId,
+            });
+            const response = (events as { params: Record<string, unknown> }[]).find(({ params }) =>
+              params.type === "Document" && params.frameId === navigation.frameId && params.loaderId === navigation.loaderId);
+            const statusCode = record(response?.params.response).status;
+            if (statusCode === 204 || statusCode === 205) return { ...noDocument, statusCode };
+          }
+          if (navigation.errorText)
+            throw new BrowserRuntimeError(`Navigation failed: ${navigation.errorText}`, { code: "NAVIGATION_FAILED" });
           const readiness = await waitForPageReady(context, tab.id, args.waitUntil, args.timeoutMs);
-          return stringify({ profileId, tabId: tab.id, url: args.url, readiness });
+          return { ...destination, readiness };
         },
       }),
-      browser_reload: defineBrowserOperation({
+      browser_reload: defineTabOperation({
         description: "Reload a controlled Chromium tab.",
         args: {
-          tabId: z.number().int().positive(),
           bypassCache: z.boolean().default(false),
         },
-        async execute(args, context) {
-          return stringify(await extensionRequest(context, "reloadTab", { tabId: args.tabId, bypassCache: args.bypassCache }));
-        },
+        execute: (args, context) => extensionRequest(context, "reloadTab", { tabId: args.tabId, bypassCache: args.bypassCache }),
       }),
-      browser_back: defineBrowserOperation({
+      browser_back: defineTabOperation({
         description: "Navigate a controlled Chromium tab back in its history.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
-        async execute(args, context) {
-          return stringify(await navigateHistory(context, args.tabId, -1));
-        },
+        execute: (args, context) => navigateHistory(context, args.tabId, -1),
       }),
-      browser_forward: defineBrowserOperation({
+      browser_forward: defineTabOperation({
         description: "Navigate a controlled Chromium tab forward in its history.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
-        async execute(args, context) {
-          return stringify(await navigateHistory(context, args.tabId, 1));
-        },
+        execute: (args, context) => navigateHistory(context, args.tabId, 1),
       }),
-      browser_close_tab: defineBrowserOperation({
+      browser_close_tab: defineTabOperation({
         description: "Close a controlled Chromium tab and remove it from the session.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
         async execute(args, context) {
           const result = await extensionRequest(context, "closeTab", { tabId: args.tabId });
           clearTabCache(context, args.tabId);
-          return stringify(result);
+          return result;
         },
       }),
       browser_history: defineBrowserOperation({
@@ -209,14 +197,11 @@ async execute(args, context) {
           from: z.string().optional(),
           to: z.string().optional(),
         },
-        async execute(args, context) {
-          return stringify(await extensionRequest(context, "getUserHistory", args));
-        },
+        execute: (args, context) => extensionRequest(context, "getUserHistory", args),
       }),
-      browser_screenshot: defineBrowserOperation({
+      browser_screenshot: defineTabOperation({
         description: "Capture a screenshot from a Chromium tab via CDP. fullPage:false captures the visible viewport; fullPage:true captures the entire scrollable page. The payload is sized for direct visual inspection.",
         args: {
-          tabId: z.number().int().positive(),
           fullPage: z.boolean().default(false).describe("false (default) captures the visible viewport; true captures the full scrollable page height."),
           format: z.enum(["png", "jpeg", "webp"]).default("png").describe("Capture format. jpeg and webp are significantly smaller than png."),
           quality: z.number().int().min(0).max(100).optional().describe("Compression quality for jpeg and webp. Ignored for png."),
@@ -271,13 +256,13 @@ async execute(args, context) {
           }
           const current = await captureState();
           if (!observation.documentId || current.documentId !== observation.documentId) throw Object.assign(new Error("Document changed while capturing the screenshot. Observe it again."), { code: "STALE_OBSERVATION", uncertain: false, retryable: false });
-          return stringify({
+          return {
             mimeType,
             base64: result.data,
             ...capture,
             observation: { ...observation, scope: args.fullPage ? "document" : "viewport", changedDuringCapture: 'revision' in observation && 'revision' in current ? current.revision !== observation.revision : null },
             bytes: Math.floor(result.data.length * 0.75),
-          });
+          };
         },
       }),
   };

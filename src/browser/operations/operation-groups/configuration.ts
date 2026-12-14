@@ -3,15 +3,14 @@ import { ProfileSelectionError } from "../../../core/profiles.ts";
 import { environmentSchema } from "../../../core/registry.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
-import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
+import { defineBrowserOperation,defineTabOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 
 export function createConfigurationOperations(dependencies: Dependencies) {
-  const { usedProfilesBySession, sessionKey, sessionParams, targetProfileIdsForSession, extensionRequest, clearSessionCache, stringify, environmentController, applyEnvironment, resetEnvironment } = dependencies;
+  const { usedProfilesBySession, sessionKey, sessionParams, targetProfileIdsForSession, extensionRequest, clearSessionCache, environmentController } = dependencies;
   return {
-      browser_configure: defineBrowserOperation({
+      browser_configure: defineTabOperation({
         description: "Apply persistent emulation, network, and initialization overrides to a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           environment: environmentSchema.extend({
             reset: environmentSchema.shape.reset.describe("Clear all applied overrides instead of applying new ones."),
           }),
@@ -19,9 +18,9 @@ export function createConfigurationOperations(dependencies: Dependencies) {
         async execute(args, context) {
           const environment = args.environment ?? {};
           await extensionRequest(context, "getTab", { tabId: args.tabId });
-          if (environment.reset === true) await resetEnvironment(context, args.tabId);
-          else await applyEnvironment(context, args.tabId, environment);
-          return stringify({ configured: true, tabId: args.tabId, reset: environment.reset === true });
+          if (environment.reset === true) await environmentController.reset(context, args.tabId);
+          else await environmentController.apply(context, args.tabId, environment);
+          return { configured: true, tabId: args.tabId, reset: environment.reset === true };
         },
       }),
 
@@ -73,7 +72,7 @@ browser_finalize: defineBrowserOperation({
             if (handedOff.length) usedProfilesBySession.set(sessionKey(context), new Set(handedOff));
             else usedProfilesBySession.delete(sessionKey(context));
           }
-          return stringify({ partial, profiles: results });
+          return { partial, profiles: results };
         },
       }),
   };

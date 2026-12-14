@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { BrowserContext } from "../../../core/tool-definition.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
-import { defineBrowserOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
+import { defineTabOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 import { createFileInputOperation } from "../../uploads.ts";
 import { focusExpression } from '../interaction-helpers.ts';
 import { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
@@ -19,8 +19,22 @@ export async function freshSearch<P extends { observation?: unknown }, R>(captur
 }
 
 export function createInspectionOperations(dependencies: Dependencies) {
-  const { sessionParams, markProfileUsed, resolveSessionProfileId, cdp, enableCdpDomains, activate, pointCursor, resolveCursorPoint, stringify, shapePageSearchRanking, runtimeEvaluate, agentContextId, grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult, performClick, focusWithPointer, domNodeClickExpression, domNodeEditableExpression, selectorClickExpression, selectorEditableExpression, selectorTextExpression, insertTextAndVerify, fillFocusedEditable } = dependencies;
+  const { sessionParams, markProfileUsed, resolveSessionProfileId, cdp, enableCdpDomains, activate, pointCursor, resolveCursorPoint, shapePageSearchRanking, runtimeEvaluate, agentContextId, grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult, performClick, focusWithPointer, domNodeClickExpression, domNodeEditableExpression, selectorClickExpression, selectorEditableExpression, selectorTextExpression, insertTextAndVerify, fillFocusedEditable } = dependencies;
   type DomTarget = { nodeId: string } | { selector: string };
+  const clip = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional();
+  const scope = z.enum(["auto", "page", "viewport", "focused"]).default("auto");
+
+  async function inspectionProfile(context: BrowserContext) {
+    const profileId = await resolveSessionProfileId(context);
+    markProfileUsed(context, profileId);
+    return profileId;
+  }
+
+  async function clipboard(context: BrowserContext, tabId: number, expression: string) {
+    await activate(context, tabId);
+    await grantClipboardPermission(context, tabId);
+    return runtimeEvaluate(context, tabId, expression, { timeoutMs: 5000, world: "page" });
+  }
 
   async function pointAtTarget(context: BrowserContext, tabId: number, target: DomTarget, action: "click" | "text") {
     await activate(context, tabId);
@@ -33,47 +47,40 @@ export function createInspectionOperations(dependencies: Dependencies) {
   async function clickTarget(context: BrowserContext, tabId: number, locator: DomTarget) {
     const click = await pointAtTarget(context, tabId, locator, "click");
     const { point: target, inputRoute } = await performClick(context, tabId, click);
-    return stringify({ clicked: true, tabId, ...locator, target, inputRoute });
+    return { clicked: true, tabId, ...locator, target, inputRoute };
   }
 
   async function editTarget(context: BrowserContext, tabId: number, locator: DomTarget, value: string, mode: "append" | "replace" | "focus") {
     const click = await pointAtTarget(context, tabId, locator, "text");
     await focusWithPointer(context, tabId, () => click(true));
-    if (mode === "focus") return stringify(await runtimeEvaluate(context, tabId, focusExpression(locator)));
+    if (mode === "focus") return await runtimeEvaluate(context, tabId, focusExpression(locator));
     const options = { selectAll: mode === "replace", cursorAtEnd: mode === "append", includeSelect: mode === "replace" };
     const expression = "nodeId" in locator ? domNodeEditableExpression(locator.nodeId, options) : selectorEditableExpression(locator.selector, options);
     const before = await runtimeEvaluate(context, tabId, expression);
-    if (mode === "replace") return stringify(await fillFocusedEditable(context, tabId, before, value));
+    if (mode === "replace") return await fillFocusedEditable(context, tabId, before, value);
     const after = await insertTextAndVerify(context, tabId, before, value);
-    return stringify({ typed: true, tabId, ...locator, length: value.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash });
+    return { typed: true, tabId, ...locator, length: value.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash };
   }
 
   return {
-      browser_page_search: defineBrowserOperation({
+      browser_page_search: defineTabOperation({
         description: "Search the current page with local semantic retrieval (auto by default) and return only relevant actionable page units.",
         args: {
-          tabId: z.number().int().positive(),
           query: z.string().describe("What to find on the page, such as 'checkout button' or 'repository danger zone'."),
           maxResults: z.number().int().positive().default(5),
           maxUnits: z.number().int().positive().default(700).describe("Maximum page units to extract before ranking."),
           embeddingCandidates: z.number().int().positive().default(120).describe("Maximum extracted units to embed before reranking."),
           rerankCandidates: z.number().int().positive().default(8).describe("Top embedding candidates to rerank with the local reranker."),
           detail: z.enum(["lean", "compact", "full", "debug"]).default("lean"),
-          scope: z.enum(["auto", "page", "viewport", "focused"]).default("auto").describe("Search the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
+          scope: scope.describe("Search the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
           selector: z.string().optional().describe("Restrict search to a CSS selector root."),
           containerNodeId: z.string().optional().describe("Restrict search to a node ID from browser_page_search, browser_visual_map, or browser_dom_snapshot."),
-          clip: z.object({
-            x: z.number(),
-            y: z.number(),
-            width: z.number(),
-            height: z.number(),
-          }).optional().describe("Restrict candidates to a viewport clip rectangle."),
+          clip: clip.describe("Restrict candidates to a viewport clip rectangle."),
           mode: z.enum(["auto", "semantic", "lexical", "deep", "snowflake", "hybrid"]).default("auto").describe("Retrieval strategy. Auto = lexical first, escalating to the active semantic model. Semantic = always the active adaptive embedding model (snowflake is a deprecated alias). Deep = Qwen embedding + reranker."),
           timeoutMs: z.number().int().positive().default(120000),
         },
         async execute(args, context) {
-          const profileId = await resolveSessionProfileId(context);
-          markProfileUsed(context, profileId);
+          const profileId = await inspectionProfile(context);
           const strategy = args.mode === "hybrid" ? "deep" : args.mode === "snowflake" ? "semantic" : args.mode;
           const timeoutMs = Math.max(250, Math.min(args.timeoutMs, ["deep", "semantic"].includes(strategy) ? 120000 : 10000));
           const maxResults = Math.max(1, Math.min(args.maxResults, 100));
@@ -101,7 +108,7 @@ export function createInspectionOperations(dependencies: Dependencies) {
             rerankCandidates: args.rerankCandidates,
             pageFingerprint: `${page.decisionState}|${page.title}|${page.units.length}`,
           }), { profileId, timeoutMs }), () => runtimeEvaluate(context, args.tabId, pageStateExpression()));
-          return stringify(shapePageSearchRanking({
+          return shapePageSearchRanking({
             observation: page.observation, url: page.url,
             title: page.title,
             query: args.query,
@@ -109,23 +116,17 @@ export function createInspectionOperations(dependencies: Dependencies) {
             totalCandidates: page.totalCandidates,
             truncated: page.truncated,
             ...record(ranking),
-          }, args.detail));
+          }, args.detail);
         },
       }),
-      browser_visual_map: defineBrowserOperation({
+      browser_visual_map: defineTabOperation({
         description: "Return lean visual UI boxes for visible controls and containers without screenshot payloads.",
         args: {
-          tabId: z.number().int().positive(),
           query: z.string().optional().describe("Optional target such as 'save button' or 'settings dialog'. Matching only affects ordering."),
-          scope: z.enum(["auto", "page", "viewport", "focused"]).default("auto").describe("Map the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
+          scope: scope.describe("Map the whole page, viewport, or focused surface such as a dialog. Auto prefers focused surfaces."),
           selector: z.string().optional().describe("Restrict mapping to a CSS selector root."),
           nodeId: z.string().optional().describe("Restrict mapping to a node ID from a previous browser_page_search, browser_visual_map, or browser_dom_snapshot call."),
-          clip: z.object({
-            x: z.number(),
-            y: z.number(),
-            width: z.number(),
-            height: z.number(),
-          }).optional().describe("Restrict mapping to a viewport clip rectangle."),
+          clip: clip.describe("Restrict mapping to a viewport clip rectangle."),
           maxResults: z.number().int().positive().default(80),
           detail: z.enum(["lean", "debug"]).default("lean"),
           vision: z.enum(["auto", "off", "force"]).default("auto").describe("Optional local screenshot detector. Auto only runs when DOM mapping finds no elements."),
@@ -133,8 +134,7 @@ export function createInspectionOperations(dependencies: Dependencies) {
           timeoutMs: z.number().int().positive().default(120000),
         },
         async execute(args, context) {
-          const profileId = await resolveSessionProfileId(context);
-          markProfileUsed(context, profileId);
+          const profileId = await inspectionProfile(context);
           let map = await runtimeEvaluate(context, args.tabId, visualMapExpression(args), {
             timeoutMs: 30000,
             runtimeTimeoutMs: 5000,
@@ -164,13 +164,12 @@ export function createInspectionOperations(dependencies: Dependencies) {
               }
             }
           }
-          return stringify(map);
+          return map;
         },
       }),
-      browser_page_inspect: defineBrowserOperation({
+      browser_page_inspect: defineTabOperation({
         description: "Return focused zoom-in DOM context for a page-search node ID or CSS selector.",
         args: {
-          tabId: z.number().int().positive(),
           nodeId: z.string().optional().describe("Node ID from browser_page_search or browser_dom_snapshot."),
 selector: z.string().optional().describe("CSS selector to inspect when nodeId is not available."),
           depth: z.number().int().min(0).default(2),
@@ -179,104 +178,78 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
           detail: z.enum(["lean", "compact", "full", "debug"]).default("lean").describe("Includes verbose target html and styles only with debug."),
         },
         async execute(args, context) {
-          const profileId = await resolveSessionProfileId(context);
-          markProfileUsed(context, profileId);
-          const inspectArgs = args;
-          return stringify(await runtimeEvaluate(context, args.tabId, pageInspectExpression(inspectArgs), {
+          await inspectionProfile(context);
+          return await runtimeEvaluate(context, args.tabId, pageInspectExpression(args), {
             timeoutMs: 30000,
             runtimeTimeoutMs: 5000,
-          }));
+          });
         },
       }),
-      browser_dom_click: defineBrowserOperation({
+      browser_dom_click: defineTabOperation({
         description: "Click a DOM node ID returned by browser_dom_snapshot.",
         args: {
-          tabId: z.number().int().positive(),
           nodeId: z.string(),
         },
-        execute({ tabId, nodeId }, context) {
-          return clickTarget(context, tabId, { nodeId });
-        },
+        execute: ({ tabId, nodeId }, context) => clickTarget(context, tabId, { nodeId }),
       }),
-      browser_dom_type: defineBrowserOperation({
+      browser_dom_type: defineTabOperation({
         description: "Focus, append to, or replace text in a DOM node returned by browser_dom_snapshot.",
         args: {
-          tabId: z.number().int().positive(),
           nodeId: z.string(),
           text: z.string(),
           mode: z.enum(["append", "replace", "focus"]).default("append"),
         },
-        execute({ tabId, nodeId, text, mode }, context) {
-          return editTarget(context, tabId, { nodeId }, text, mode);
-        },
+        execute: ({ tabId, nodeId, text, mode }, context) => editTarget(context, tabId, { nodeId }, text, mode),
       }),
-      browser_locator_count: defineBrowserOperation({
+      browser_locator_count: defineTabOperation({
         description: "Count elements matching a CSS selector in a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           selector: z.string(),
         },
         async execute(args, context) {
           const count = await runtimeEvaluate(context, args.tabId, `(() => { const selector = ${JSON.stringify(args.selector)}; try { return document.querySelectorAll(selector).length; } catch (error) { throw new Error('Invalid selector: ' + selector + ': ' + error.message); } })()`);
-          return stringify({ count });
+          return { count };
         },
       }),
-      browser_locator_click: defineBrowserOperation({
+      browser_locator_click: defineTabOperation({
         description: "Click the first element matching a CSS selector in a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           selector: z.string(),
         },
-        execute({ tabId, selector }, context) {
-          return clickTarget(context, tabId, { selector });
-        },
+        execute: ({ tabId, selector }, context) => clickTarget(context, tabId, { selector }),
       }),
-      browser_locator_fill: defineBrowserOperation({
+      browser_locator_fill: defineTabOperation({
         description: "Focus, append to, or replace the first editable element matching a CSS selector.",
         args: {
-          tabId: z.number().int().positive(),
           selector: z.string(),
           value: z.string(),
           mode: z.enum(["append", "replace", "focus"]).default("replace"),
         },
-        execute({ tabId, selector, value, mode }, context) {
-          return editTarget(context, tabId, { selector }, value, mode);
-        },
+        execute: ({ tabId, selector, value, mode }, context) => editTarget(context, tabId, { selector }, value, mode),
       }),
-      browser_locator_text: defineBrowserOperation({
+      browser_locator_text: defineTabOperation({
         description: "Read text from the first element matching a CSS selector in a controlled tab.",
         args: {
-          tabId: z.number().int().positive(),
           selector: z.string(),
         },
-        async execute(args, context) {
-          return stringify(await runtimeEvaluate(context, args.tabId, selectorTextExpression(args.selector)));
-        },
+        execute: (args, context) => runtimeEvaluate(context, args.tabId, selectorTextExpression(args.selector)),
       }),
-      browser_set_file_input: createFileInputOperation({ cdp, enableCdpDomains, stringify, agentContextId }),
-      browser_clipboard_read_text: defineBrowserOperation({
+      browser_set_file_input: createFileInputOperation({ cdp, enableCdpDomains, agentContextId }),
+      browser_clipboard_read_text: defineTabOperation({
         description: "Read plain text from the browser clipboard in a controlled tab context.",
-        args: {
-          tabId: z.number().int().positive(),
-        },
         async execute(args, context) {
-          await activate(context, args.tabId);
-          await grantClipboardPermission(context, args.tabId);
-          const text = await runtimeEvaluate(context, args.tabId, "navigator.clipboard.readText()", { timeoutMs: 5000, world: "page" });
-          return stringify({ text });
+          const text = await clipboard(context, args.tabId, "navigator.clipboard.readText()");
+          return { text };
         },
       }),
-      browser_clipboard_write_text: defineBrowserOperation({
+      browser_clipboard_write_text: defineTabOperation({
         description: "Write plain text to the browser clipboard in a controlled tab context.",
         args: {
-          tabId: z.number().int().positive(),
           text: z.string(),
         },
         async execute(args, context) {
-          await activate(context, args.tabId);
-          await grantClipboardPermission(context, args.tabId);
-          await runtimeEvaluate(context, args.tabId, `navigator.clipboard.writeText(${JSON.stringify(args.text)})`, { timeoutMs: 5000, world: "page" });
-          return stringify({ written: true, length: args.text.length });
+          await clipboard(context, args.tabId, `navigator.clipboard.writeText(${JSON.stringify(args.text)})`);
+          return { written: true, length: args.text.length };
         },
       }),
   };

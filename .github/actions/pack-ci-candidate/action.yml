@@ -1,0 +1,13 @@
+name: Pack CI candidate
+description: Pack the local checkout using the source revision timestamp
+runs:
+  using: composite
+  steps:
+    - name: Pack source revision
+      shell: bash
+      env:
+        SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: |
+        SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$SOURCE_REVISION")
+        export SOURCE_DATE_EPOCH
+        bun run pack

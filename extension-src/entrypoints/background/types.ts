@@ -1,16 +1,28 @@
 import type { Browser,WxtBrowser } from "wxt/browser";
+import type { z } from "zod/mini";
 import type { UrlPolicyConfig } from "../../../src/browser/url-policy.ts";
 import type { TabCdpRequest } from "../../../src/shared/cdp.ts";
+import type { uploadInfoSchema } from "./popup-schema.ts";
 
 // Composition modules receive a shared wiring bag; each module immediately
 // destructures its owned dependencies and exposes a narrow public API.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type BackgroundRuntimeDependencies = Record<string, any>;
 
+export interface OriginalTabGroup {
+  id: number;
+  windowId: number;
+  replacementId?: number;
+  title?: string;
+  color: `${Browser.tabGroups.Color}`;
+}
+
 export interface ExtensionSession {
   tabIds: Set<number>;
   tabOrigins: Map<number, string>;
   tabGroups?: Map<number, { id: number; windowId: number; origin: "existing" | "session" }>;
+  originalTabGroups?: Map<number, OriginalTabGroup>;
+  creationRequestIds?: Map<number, string>;
   lastActivityAt: number;
   name: string | null;
   groupId: number | null;
@@ -50,6 +62,7 @@ export interface AttachDependencies {
 }
 
 export interface DebuggerDependencies extends AttachDependencies {
+  verifyControlledTab?(sessionId: string, tabId: number, tab: Browser.tabs.Tab): Promise<unknown>;
   onAttached?(tabId: number, deadlineAt: number): Promise<unknown>;
   keepAttached?(tabId: number): boolean;
   DEBUGGER_VERSION: string;
@@ -58,13 +71,8 @@ export interface DebuggerDependencies extends AttachDependencies {
   DEFAULT_CDP_TIMEOUT_MS: number;
 }
 
-export interface UploadFile {
-  name: string;
-  size: number;
-  preview?: string;
-  path: string;
-}
-export interface UploadInfo { token: string; files: UploadFile[] }
+export type UploadInfo = z.output<typeof uploadInfoSchema>;
+export type UploadFile = UploadInfo["files"][number];
 export interface UploadDependencies {
   chrome: WxtBrowser;
   describe(files: string[]): Promise<UploadInfo>;
@@ -72,9 +80,3 @@ export interface UploadDependencies {
   release(token: string): Promise<unknown>;
   timeoutMs?: number;
 }
-
-export type UploadMessage =
-  | { type: "GET_UPLOAD_SETTINGS" }
-  | { type: "SET_UPLOAD_SETTINGS"; allowWithoutConfirmation: boolean }
-  | { type: "GET_UPLOAD_REQUEST"; token: string }
-  | { type: "RESOLVE_UPLOAD_REQUEST"; token: string; allow: boolean };

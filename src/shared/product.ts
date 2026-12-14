@@ -3,6 +3,7 @@ export const PRODUCT = Object.freeze({
   pluginId: "opencode-browser-plugin",
   mcpBin: "opencode-chromium-mcp",
   nativeHost: "com.opencode.browser.plugin",
+  chromiumExtensionId: "hdljmmpfnhojebplbbgdgejoobmjcbml",
   firefoxExtensionId: "opencode-browser-plugin@quindart.com",
   runtimeDirectory: ["OpenCode", "browser"] as const,
   runtimeEnvironment: "OPENCODE_BROWSER_RUNTIME_DIR",

@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { configuredRegistryOrigin, signedRegistryRequest } from "../../../src/site-registry/client.ts";
 import { catalogSite } from "../../../src/site-registry/catalog.ts";
-import { createDemandPolicy } from "../../../src/site-registry/demand-policy.ts";
+import { publisherDemandSite } from "../../../src/site-registry/demand-policy.ts";
 import { demandThresholds, patternForPage, patternSites, patternWindow, validPattern, type PatternSite } from "../../../src/site-registry/patterns.ts";
 import { inTransaction } from "./config.ts";
 import type { Database } from "./database.ts";
@@ -26,12 +26,13 @@ export class PatternSharing {
   private readonly tickets = new Map<string, Ticket>();
   private sending: { profile: string; controller: AbortController } | null = null;
   constructor(private db: Database, options: Options) {
-    this.deps = { now: Date.now, send: signedRegistryRequest, origin: configuredRegistryOrigin, demandSite: createDemandPolicy(), ...options };
+    this.deps = { now: Date.now, send: signedRegistryRequest, origin: configuredRegistryOrigin, demandSite: publisherDemandSite, ...options };
     inTransaction(db, () => db.exec(`
       CREATE TABLE IF NOT EXISTS pattern_consent_v1 (
         profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL, PRIMARY KEY(profile, origin));
       CREATE TABLE IF NOT EXISTS pattern_consent_v2 (
         profile TEXT PRIMARY KEY, origin TEXT NOT NULL, grant_id TEXT NOT NULL);
+      DROP TABLE IF EXISTS generation_pending_v1;
       CREATE TABLE IF NOT EXISTS pattern_signers_v1 (
         id TEXT PRIMARY KEY, profile TEXT NOT NULL, origin TEXT NOT NULL, grant_id TEXT NOT NULL,
         site TEXT NOT NULL, period INTEGER NOT NULL, secret TEXT NOT NULL, withdrawing INTEGER NOT NULL DEFAULT 0,
@@ -85,22 +86,7 @@ export class PatternSharing {
   chosen(profile: string) {
     return Boolean(this.db.prepare("SELECT 1 FROM pattern_preferences_v1 WHERE profile=?").get(profile));
   }
-  /**
-   * Turning on Action Memory next to its sharing note is the agreement. Profiles that
-   * already chose keep their setting, so an opt-out survives later Action Memory changes.
-   */
-  applyDefault(profile: string) {
-    const origin = this.origin();
-    if (!origin) return false;
-    inTransaction(this.db, () => {
-      const inserted = this.db.prepare("INSERT OR IGNORE INTO pattern_preferences_v1 VALUES(?)").run(profile);
-      if (Number(inserted.changes)) {
-        this.db.prepare("INSERT INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, origin, randomUUID());
-      }
-    });
-    return true;
-  }
-  configure(profile: string, enable: boolean, staleOnly = false) {
+  configure(profile: string, enable: boolean, staleOnly = false, enableReads?: () => void) {
     const origin = this.origin();
     if (enable && !origin) throw Error("Configure the registry before enabling pattern sharing.");
     inTransaction(this.db, () => {
@@ -109,6 +95,7 @@ export class PatternSharing {
       if (enable && origin) {
         if (this.hasConsent(profile) && !this.grant(profile)) throw Error("Withdraw the previous contribution setting first.");
         this.db.prepare("INSERT OR IGNORE INTO pattern_consent_v2 VALUES(?,?,?)").run(profile, origin, randomUUID());
+        enableReads?.();
       } else {
         // Also revoke a previously configured destination after a destination change.
         this.deps.disableReads?.(profile);

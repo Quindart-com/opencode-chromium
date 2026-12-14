@@ -11,6 +11,7 @@ export function formatRuntimeStatus(status: ReturnType<typeof runtimeStatus>) {
   const stale = registered.filter(entry => !entry.installed).map(entry => entry.browser);
   lines.push(`browser        ${registered.length > 0 ? `ok  ${registered.map(entry => entry.browser).join(", ")}${stale.length > 0 ? ` (${stale.join(", ")} not installed)` : ""}` : "DRIFT  no browser has the native host registered"}`);
   lines.push(`running hosts  ${status.hosts === null ? "unknown (cannot enumerate processes)" : status.hosts.length === 0 ? "none right now (the extension starts one on demand)" : `${status.hosts.length} pid ${status.hosts.map(host => host.pid).join(", ")}`}`);
+  for (const harness of status.harnesses ?? []) lines.push(`harness        ${harness.harness} (${harness.configured ? "configured" : "detected"})`);
   for (const skill of status.skills) lines.push(`skill          ${mark(skill.parity)}  ${skill.path}`);
   return lines.join("\n");
 }

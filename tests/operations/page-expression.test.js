@@ -15,8 +15,10 @@ test("page search expression preserves whitespace regex escaping", () => {
   assert.doesNotMatch(expression, /replace\(\/s\+\/g/);
 });
 
-test("page inspect expression preserves whitespace regex escaping", () => {
-  const expression = pageInspectExpression({ nodeId: "node-1" });
+test("page inspect expression preserves its target and whitespace regex escaping", () => {
+  const expression = pageInspectExpression({ nodeId: "node-1", selector: "#save" });
+  assert.match(expression, /const requestedNodeId = "node-1";/);
+  assert.match(expression, /const requestedSelector = "#save";/);
 
   assert.match(expression, /replace\(\/\\s\+\/g/);
   assert.match(expression, /split\(\/\\s\+\//);

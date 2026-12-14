@@ -2,9 +2,8 @@ import { useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { browser } from "wxt/browser";
 import { useMemoryStatus } from "./memoryStatusStore";
 import { t } from "../../i18n";
-import { errorMessage,formatBytes,MB,memoryCall,sendMessage,type MemoryStatus } from "./api";
+import { errorMessage,formatBytes,MB,memoryCall,type MemoryStatus } from "./api";
 import Icon from "./Icon";
-import { siteSettingsChanged, useSiteStatus } from "./SiteSettings";
 
 const EMPTY_COUNTS: MemoryStatus["counts"] = {
   signatures: 0,
@@ -90,7 +89,6 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
   const { status, profiles, refresh: refreshMemory } = shared;
   const loadError = available ? shared.error : "";
   const showPreference = view === "toggle" || view === "settings";
-  const site = useSiteStatus(showPreference && available);
   const [lastKnown, setLastKnown] = useState<boolean | null>(null);
   const observed = available ? status?.enabled : undefined;
   useEffect(() => {
@@ -118,14 +116,12 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
   }, []);
 
   const runMemoryAction = useCallback(async (method: string, successText: string, params: object = {}) => {
-    if (memoryBusy) return;
+    const configuring = method === "memory.configure";
+    if (memoryBusy && !configuring) return;
     setMemoryBusy(true);
     try {
-      if (method === "memory.enable" && "consentScope" in params) {
-        const reply = await sendMessage<{ result?: unknown; error?: string }>({ type: "ENABLE_MEMORY_WITH_PATTERNS", params });
-        if (!reply || reply.error || reply.result === undefined) throw Error(reply?.error ?? t("siteSettingsSaveFail"));
-      } else await memoryCall(method, params);
-      if (method === "memory.enable" || method === "memory.disable") siteSettingsChanged();
+      await memoryCall(method, params);
+      if (configuring) dirty.current = { quota: false, purge: false };
       setMemoryFeedback(successText);
     } catch (error) {
       setMemoryFeedback(errorMessage(error));
@@ -135,19 +131,7 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
     }
   }, [memoryBusy, refreshMemory]);
 
-  const updateConfig = useCallback(async (params: object, successText: string) => {
-    setMemoryBusy(true);
-    try {
-      await memoryCall("memory.configure", params);
-      dirty.current = { quota: false, purge: false };
-      setMemoryFeedback(successText);
-    } catch (error) {
-      setMemoryFeedback(errorMessage(error));
-    } finally {
-      setMemoryBusy(false);
-      await refreshMemory();
-    }
-  }, [refreshMemory]);
+  const updateConfig = (params: object, successText: string) => runMemoryAction("memory.configure", successText, params);
 
   const queueQuotaUpdate = (value: number) => {
     dirty.current.quota = true;
@@ -170,13 +154,9 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
   const bytesUsed = status?.bytes_used ?? 0;
   const quotaFill = Math.min(100, (bytesUsed / Math.max(1, quotaBytes)) * 100);
   const enabled = status?.enabled === true;
-  // Turning Action Memory on beside this note is the agreement to share task patterns.
-  // Profiles that already chose a sharing setting keep it.
-  const askSharing = Boolean(site?.consentScope && site.patternSharingSupported && !site.patternChoice && !enabled);
-  const sharingNote = askSharing || (site?.configured && site.sharing) ? ` ${t("memorySharesPatterns")}` : "";
   const toggleMemory = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!event.nativeEvent.isTrusted || !status || !available) return;
-    void runMemoryAction(enabled ? "memory.disable" : "memory.enable", t(enabled ? "memoryDisabled" : "memoryEnabled"), askSharing ? { consentScope: site?.consentScope } : {});
+    void runMemoryAction(enabled ? "memory.disable" : "memory.enable", t(enabled ? "memoryDisabled" : "memoryEnabled"));
   };
   const powerUser = status?.power_user === true;
   const executions = counts.executions_v2 ?? 0;
@@ -219,7 +199,7 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
         </dl>;
   if (view === "summary") return <button id="open-activity" className="setting-row home-link home-memory" type="button" onClick={onView}><span><strong>{t("activityMemory")}</strong><small>{!available || loadError ? t("historyUnavailable") : !status ? t("memoryChecking") : v2Actions ? t("memoryCounts", [String(v2Actions), String(v2Chains)]) : t("noSavedActions")}</small></span><Icon name="chevron-right" size={14} /></button>;
   if (view === "toggle" && !available) return <section className="setting-row memory-toggle-row"><div><h2>{t("actionMemory")}</h2><small>{typeof lastKnown === "boolean" && t("lastKnownSetting", t(lastKnown ? "onLabel" : "offLabel")) + " · "}{t("settingsOffline")}</small></div></section>;
-  if (view === "toggle") return <section className="setting-row memory-toggle-row"><div><h2>{t("actionMemory")}</h2><small>{t("saveActionsLocally")}{sharingNote}</small></div><button id="memory-enabled" type="button" role="switch" aria-checked={status ? enabled : "mixed"} aria-label={t("actionMemory")} className={`switch${enabled ? " on" : ""}`} disabled={!available || !status || memoryBusy} onClick={toggleMemory}><span /></button>{(loadError || memoryFeedback) && <p role="status">{loadError ? <>{t("memoryUnavailable")} <button className="text-button" onClick={() => void refreshMemory()}>{t("retry")}</button></> : memoryFeedback}</p>}</section>;
+  if (view === "toggle") return <section className="setting-row memory-toggle-row"><div><h2>{t("actionMemory")}</h2><small>{t("saveActionsLocally")}</small></div><button id="memory-enabled" type="button" role="switch" aria-checked={status ? enabled : "mixed"} aria-label={t("actionMemory")} className={`switch${enabled ? " on" : ""}`} disabled={!available || !status || memoryBusy} onClick={toggleMemory}><span /></button>{(loadError || memoryFeedback) && <p role="status">{loadError ? <>{t("memoryUnavailable")} <button className="text-button" onClick={() => void refreshMemory()}>{t("retry")}</button></> : memoryFeedback}</p>}</section>;
 
   if (view === "storage-summary") return <button id="open-storage" className="setting-row" type="button" onClick={onView}><span><strong>{t("storageCleanup")}</strong><small>{loadError ? t("memoryUnavailable") : status ? t("storageSummary", [formatBytes(quotaBytes), String(status.purge_days)]) : t("memoryChecking")}</small></span><Icon name="chevron-right" /></button>;
 
@@ -230,7 +210,7 @@ export default function MemoryView({ view = "overview", onView, onDetails, avail
         <div className="memory-head">
           <div>
             <h2>{t("actionMemory")}</h2>
-            <span className="memory-state-line">{t("memoryDescription")}{sharingNote}</span>
+            <span className="memory-state-line">{t("memoryDescription")}</span>
           </div>
           <button id="memory-enabled" type="button" role="switch" aria-checked={status ? enabled : "mixed"} aria-label={t("actionMemory")} className={`switch${enabled ? " on" : ""}`} disabled={!available || !status || memoryBusy} onClick={toggleMemory}><span /></button>
         </div>

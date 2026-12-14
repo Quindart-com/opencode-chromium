@@ -1,6 +1,5 @@
 // Normalizes Tracing.dataCollected chunks (objects, JSON strings, or arrays
-// of trace events) into a flat event array, and serializes the same chunks
-// back into a single JSON document for artifact storage.
+// of trace events) into a flat event array.
 import { record } from "../../../src/shared/values.ts";
 
 export function traceEventsFromChunks(chunks: unknown): unknown[] {
@@ -46,8 +45,4 @@ export function traceEventsFromJson(json: unknown): unknown[] {
   } catch {
     return [];
   }
-}
-
-export function traceChunksToJson(chunks: unknown) {
-  return JSON.stringify(traceEventsFromChunks(chunks));
 }

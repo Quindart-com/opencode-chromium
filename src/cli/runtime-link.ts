@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseRuntimeActivation } from "../control/state.ts";
 import { existingFile,findExecutable } from "../management/executable-discovery.ts";
-import { harnessVersion } from "../management/harnesses.ts";
+import { harnessAvailability,harnessVersion } from "../management/harnesses.ts";
 import { supervisorFiles } from "../management/supervisor.ts";
 import { harnessEnv } from "../shared/harnesses.ts";
 import { samePath } from "../shared/node-files.ts";
@@ -180,9 +180,11 @@ const SHARED_CHROMIUM_ROOTS = ["chrome"];
 // already registered. Keeping an existing registration matters because a
 // browser's executable can live somewhere we do not look, and never removing
 // one keeps this from breaking a working setup.
-export function linkTargets(dir = runtimeDir()) {
-  const registered = browserIds().filter((browser) => readRegistration(browser, dir).registered);
-  return [...new Set([...installedBrowsers(), ...SHARED_CHROMIUM_ROOTS, ...registered])];
+export function linkTargets(dir = runtimeDir(), inventory = {
+  registered: browserIds().filter(browser => readRegistration(browser, dir).registered),
+  installed: installedBrowsers(),
+}) {
+  return [...new Set([...inventory.installed, ...SHARED_CHROMIUM_ROOTS, ...inventory.registered])];
 }
 
 export function linkRuntime({ root = packageRoot(), dir = runtimeDir(), dryRun = false, browsers = null }: { root?: string; dir?: string; dryRun?: boolean; browsers?: string[] | null } = {}) {
@@ -222,6 +224,7 @@ export function runtimeStatus({ root = packageRoot() } = {}) {
     // Whether the browser will actually load us, not merely that a file exists.
     browserHost: { path: wrapper, installed: fs.existsSync(wrapper) },
     installedBrowsers: installed,
+    harnesses: harnessAvailability(),
     registration: browserIds().map((browser) => ({ ...readRegistration(browser, dir), installed: installed.includes(browser) })),
     build: buildStatus(resolvedRoot),
     skills: skillTargets().map((target) => ({

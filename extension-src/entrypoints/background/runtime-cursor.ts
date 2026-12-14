@@ -63,16 +63,17 @@ async function publishCursorState(tabId: number, state: CursorState) {
 }
 async function framePoint(params: CommandParams) {
     const tabId = tabIdFromParams(params);
-    const { session } = ensureControlledTab(params, tabId);
+    const { session } = await ensureControlledTab(params, tabId);
     const point = { x: params.x ?? 0, y: params.y ?? 0 };
     if (!params.frameId || params.frameId === "main") return point;
-    if (IS_FIREFOX) return z.object({ x: z.number(), y: z.number() }).parse(await firefoxFrameRouting.command(tabId, "OpenCode.framePoint", point, params.frameId, (url: string) => assertSessionUrl(session, url), 5000));
-    return frameRouting.viewportPoint(tabId, params.frameId, point, (url: string) => assertSessionUrl(session, url));
+    const deadlineAt = Math.min(params.deadlineAt ?? Infinity, Date.now() + 5000);
+    if (IS_FIREFOX) return z.object({ x: z.number(), y: z.number() }).parse(await firefoxFrameRouting.command(tabId, "OpenCode.framePoint", point, params.frameId, (url: string) => assertSessionUrl(session, url), { deadlineAt }));
+    return frameRouting.viewportPoint(tabId, params.frameId, point, (url: string) => assertSessionUrl(session, url), deadlineAt);
 }
 async function moveMouse(params: CommandParams) {
     if (params.frameId) params = { ...params, ...await framePoint(params) };
     const tabId = tabIdFromParams(params);
-    const { session } = ensureControlledTab(params, tabId);
+    const { session } = await ensureControlledTab(params, tabId);
     const cursorId = cursorIdFromParams(params);
     const previous = cursorStateByTabId.get(tabId)?.get(cursorId);
     const moveSequence = params.moveSequence !== undefined && Number.isInteger(params.moveSequence)

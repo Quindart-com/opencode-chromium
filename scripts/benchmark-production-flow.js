@@ -1,7 +1,6 @@
 import fs from "node:fs";
-import http from "node:http";
-import path from "node:path";
 import { chromiumExtensionFixture } from "./fixtures/chromium-extension.js";
+import { controls, percentile, serveProjectFlow, tasks, writeFlowReport } from "./fixtures/project-flow.js";
 
 // Playwright's disposable fixture must use Node: on Windows, launching it
 // through Bun can stall before returning the cleanup handle. The fixture starts
@@ -10,18 +9,8 @@ if (process.versions.bun) throw new Error("Run this benchmark with Node, not Bun
 const output = process.argv[2];
 const rounds = Number(process.argv[3] ?? 2);
 if (!output || !Number.isInteger(rounds) || rounds < 1 || rounds > 10) throw new Error("Supply report path and rounds (1..10)");
-const controls = ["Archive project", "Restore project", "Download report", "Print report", "Mute alerts", "Enable alerts", "Add collaborator", "Remove collaborator", "Change region", "Reset display"];
-const tasks = [
-  { id: "exact-archive", query: "Archive project", expected: "Archive project" },
-  { id: "exact-download", query: "Download report", expected: "Download report" },
-  { id: "exact-add", query: "Add collaborator", expected: "Add collaborator" },
-  { id: "ambiguous-report", query: "Print report", expected: "Print report" },
-  { id: "paraphrase-alert", query: "stop notifications", expected: "Mute alerts" },
-  { id: "paraphrase-restore", query: "bring back the archived project", expected: "Restore project" },
-];
 const html = `<!doctype html><title>Fixture</title><h1>Project controls</h1>${controls.map((label, i) => `<button id="c${i}" onclick="document.querySelector('output').textContent='${i}'">${label}</button>`).join("")}<output></output>`;
-const server = http.createServer((_request, response) => { response.setHeader("Content-Type", "text/html"); response.end(html); });
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const server = await serveProjectFlow(html);
 let fixture, agent;
 const samples = [];
 let calls = 0, bytes = 0;
@@ -66,15 +55,12 @@ try {
       wallMs: performance.now() - started, toolCalls: calls - beforeCalls, responseBytes: bytes - beforeBytes });
     process.stderr.write(`Completed fixture case ${samples.length}/${rounds * tasks.length}\n`);
   }
-  const percentile = (values, p) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1];
   const packageVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
   const report = { schemaVersion: 1, generatedAt: new Date().toISOString(), packageVersion, scope: "Disposable browser, extension, native host and SDK; local lexical search, no cloud calls or agent planning", rounds,
     accuracy: { correct: samples.filter(s => s.correct).length, total: samples.length },
     wall: { p50Ms: percentile(samples.map(s => s.wallMs), 0.5), p95Ms: percentile(samples.map(s => s.wallMs), 0.95) },
     toolCalls: calls, responseBytes: bytes, driverCpuMicros: process.cpuUsage(cpu), driverPeakRss: process.resourceUsage().maxRSS, samples };
-  fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
-  fs.writeFileSync(output, JSON.stringify(report, null, 2) + "\n");
-  console.log(JSON.stringify(report, null, 2));
+  writeFlowReport(output, report);
 } finally {
   if (agent && fixture) await deadline("finalize", () => agent.call("browser_finalize", { sessionId: "production-benchmark", profile: fixture.profileId })).catch(() => {});
   agent?.close();

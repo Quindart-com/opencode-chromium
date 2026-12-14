@@ -3,10 +3,9 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { browserRequest,listBrowserProfiles } from "../browser/client.ts";
 import { createFilePolicy,filePolicyFromEnv } from "../browser/file-policy.ts";
-import { assertLadybirdPolicy,LadybirdBackend } from "../browser/ladybird/backend.ts";
-import { LADYBIRD_PROFILE } from "../browser/ladybird/config.ts";
+import type { LadybirdBackend } from "../browser/ladybird/backend.ts";
+import { LADYBIRD_PROFILE,assertLadybirdPolicy } from "../browser/ladybird/config.ts";
 import type { BrowserOperation } from "../browser/operation-definition.ts";
-import { createBrowserOperations } from "../browser/operations/index.ts";
 import { nodeFrameId } from "../browser/operations/page-state.ts";
 import { assertNavigationAllowed,combineUrlPolicyConfig,createUrlPolicy,urlPolicyFromEnv } from "../browser/url-policy.ts";
 import { authorizationQuestion } from "../shared/authorization.ts";
@@ -14,7 +13,7 @@ import { recipeSchema,type RecipeStep } from "../shared/memory-recipe.ts";
 import { record } from "../shared/values.ts";
 import type { TelemetrySample } from "../shared/telemetry-schema.ts";
 import { recordLocalDiagnostics } from "../telemetry/local.ts";
-import { measureTelemetryStage,noteTelemetryApproval,noteTelemetryRetry,type CallMeasurement } from "./telemetry.ts";
+import { measureTelemetryStage,noteTelemetryApproval,noteTelemetryProfile,noteTelemetryRetry,type CallMeasurement } from "./telemetry.ts";
 import { ArtifactStore } from "./artifacts.ts";
 import { createCapabilityRegistry } from "./capabilities.ts";
 import { publicClaimTarget,type TabClaimApproval } from "./claim-approval.ts";
@@ -40,11 +39,20 @@ export function completedStepCount(results: RunStepResult[]) {
   return results.filter(result => result.ok || result.error?.executionState === "completed").length;
 }
 export type StepWarning = { code: string; uncertain: boolean; message: string };
-export function summarizeStepResult(item: RunStepResult) { const { result, ...rest } = item; const value = record(result); return { ...rest, ...(value.screenshot ? { artifact: value.screenshot } : value.artifact ? { artifact: value.artifact } : {}) }; }
+export function navigationWithoutDocument(action: Step["action"], result: unknown) {
+  const navigation = record(result);
+  return action === "navigate" && navigation.documentLoaded === false && navigation.isDownload !== true;
+}
+export function summarizeStepResult(item: RunStepResult) {
+  if (navigationWithoutDocument(item.action, item.result)) return item;
+  const { result, ...rest } = item;
+  const value = record(result);
+  return { ...rest, ...(value.screenshot ? { artifact: value.screenshot } : value.artifact ? { artifact: value.artifact } : {}) };
+}
 type OutcomeExtras = { tabTransition?: TabTransition; warnings?: StepWarning[] };
 export type StepOutcome = ({ ok: true; value: unknown; settled: unknown; executionState: string } | { ok: false; error: ReturnType<typeof errorDetails>; rawError: unknown; value: unknown; settled: unknown; executionState: string }) & OutcomeExtras;
 export type ReplayOutcome = { used: true; stepsReused: number; results: RunStepResult[]; failed?: boolean } | { used?: false; fallback: true; supersedes?: number | null } | null;
-export type StepExecution = { step: Step; index: number; tabId: number; prior: PriorResults; session: RuntimeSession; chainId: string; memoryEnabled: boolean; patternGrant?: string };
+export type StepExecution = { step: Step; index: number; tabId: number; prior: PriorResults; session: RuntimeSession; chainId: string; memoryEnabled: boolean; patternGrant?: string; reusedTab?: "session" | "settled" };
 export type ScreenshotOptions = { fullPage?: boolean; format?: "png" | "jpeg" | "webp"; quality?: number; timeoutMs?: number; delivery?: "artifact" | "inline" };
 export type ResultPayload = Record<string, unknown> & { ok: boolean; status: string; sessionId: string; summary?: string };
 export const APPROVAL_TTL_MS = 5 * 60 * 1000;
@@ -132,9 +140,15 @@ export function rememberedStepMismatch(remembered: RecipeStep, source: Step | un
 
 export class RuntimeFoundation {
   readonly operationScope = new AsyncLocalStorage<{ frameId?: string; deadlineAt?: number; inputMode?: "auto" | "pointer" | "dom" }>();
-  readonly claimScope = new AsyncLocalStorage<{ sessionId: string; profileId: string }>();
+  readonly runScope = new AsyncLocalStorage<RuntimeSession>();
   readonly artifacts: ArtifactStore;
-  readonly ladybird = new LadybirdBackend();
+  #ladybird?: Promise<LadybirdBackend>;
+  #loadLadybird() { return this.#ladybird ??= import("../browser/ladybird/backend.ts").then(({ LadybirdBackend }) => new LadybirdBackend()); }
+  readonly ladybird: Pick<LadybirdBackend, keyof LadybirdBackend> = {
+    execute: async (...args) => (await this.#loadLadybird()).execute(...args),
+    requestMemory: async (...args) => (await this.#loadLadybird()).requestMemory(...args),
+    close: async () => (await this.#ladybird)?.close(),
+  };
   readonly approvalTtlMs: number;
   readonly logger: ReturnType<typeof createLogger>;
   readonly urlPolicy: ReturnType<typeof createUrlPolicy>;
@@ -142,13 +156,18 @@ export class RuntimeFoundation {
   readonly sessions: Map<string, RuntimeSession>;
   readonly approvals: Map<string, PendingApproval>;
   profileCache: { expiresAt: number; profiles: BrowserProfile[] };
-  readonly legacyToolsPromise: Promise<Record<string, BrowserOperation>>;
+  #legacyTools?: Promise<Record<string, BrowserOperation>>;
+  get legacyToolsPromise() {
+    return this.#legacyTools ??= import("../browser/operations/index.ts")
+      .then(({ createBrowserOperations }) => createBrowserOperations()).then(hooks => hooks.tool);
+  }
+  set legacyToolsPromise(tools: Promise<Record<string, BrowserOperation>>) { this.#legacyTools = tools; }
   readonly hostRequest: NonNullable<RuntimeOptions["hostRequest"]>;
   capabilityRegistry: ReturnType<typeof createCapabilityRegistry> | null;
   readonly observationOperations: ReturnType<typeof createObservationOperations>;
   readonly searchPrefsCache: Map<string, { value: SearchPreferences; expiresAt: number }>;
   memoryChainSequence: number;
-  constructor({ artifactStore = new ArtifactStore(), approvalTtlMs = APPROVAL_TTL_MS, operationFactory = createBrowserOperations, hostRequest = browserRequest, urlPolicy, urlPolicyConfig, filePolicy, filePolicyConfig, logger }: RuntimeOptions = {}) {
+  constructor({ artifactStore = new ArtifactStore(), approvalTtlMs = APPROVAL_TTL_MS, operationFactory, hostRequest = browserRequest, urlPolicy, urlPolicyConfig, filePolicy, filePolicyConfig, logger }: RuntimeOptions = {}) {
     this.artifacts = artifactStore;
     this.approvalTtlMs = approvalTtlMs;
     this.logger = logger ?? createLogger();
@@ -164,7 +183,7 @@ export class RuntimeFoundation {
     this.sessions = new Map();
     this.approvals = new Map();
     this.profileCache = { expiresAt: 0, profiles: [] };
-    this.legacyToolsPromise = operationFactory().then((hooks) => hooks.tool);
+    if (operationFactory) this.legacyToolsPromise = operationFactory().then(hooks => hooks.tool);
     this.hostRequest = hostRequest;
     this.capabilityRegistry = null;
     this.observationOperations = createObservationOperations(this);
@@ -173,8 +192,8 @@ export class RuntimeFoundation {
   }
 
   async requestHost(method: string, params: Record<string, unknown> = {}, session: RuntimeSession | null = null) {
-    const claim = this.claimScope.getStore();
-    const profileId = claim && claim.sessionId === session?.sessionId ? claim.profileId : session?.profileId;
+    const run = this.runScope.getStore();
+    const profileId = run && run.sessionId === session?.sessionId ? run.profileId : session?.profileId;
     if (profileId === LADYBIRD_PROFILE && this.hostRequest === browserRequest && method.startsWith("memory.")) return this.ladybird.requestMemory(method, params);
     return this.hostRequest(method, params, profileId ? { profileId } : {});
   }
@@ -185,7 +204,7 @@ export class RuntimeFoundation {
 
   telemetry(sample: TelemetrySample, result: unknown, input: unknown, context: unknown, previousProfileId?: string | null, measurement?: CallMeasurement) {
     const value = record(result), args = record(input), ctx = record(context);
-    const sessionId = value.sessionId ?? args.sessionId ?? ctx.sessionId ?? ctx.sessionID;
+    const sessionId = value.sessionId ?? args.sessionId ?? callerSessionId(ctx);
     const session = typeof sessionId === "string" ? this.sessions.get(sessionId) : null;
     const profileId = typeof value.profileId === "string" ? value.profileId : session?.profileId ?? previousProfileId;
     if (measurement && this.hostRequest === browserRequest) {
@@ -214,11 +233,11 @@ export class RuntimeFoundation {
     const definition = (this.observationOperations as Record<string, BrowserOperation>)[name] ?? tools[name];
     if (!definition) throw new Error(`Legacy operation is unavailable: ${name}`);
     const parsed = z.object(definition.args).parse(args ?? {});
-    const owner = this.sessions.get(sessionId);
+    const run = this.runScope.getStore();
+    const owner = run?.sessionId === sessionId ? run : this.sessions.get(sessionId);
     const scope = this.operationScope.getStore();
-    const claim = this.claimScope.getStore();
     const context = { ...scope, sessionID: sessionId, agent: "agent-browser-core", urlPolicy: this.urlPolicy, filePolicy: this.filePolicy,
-      ...(claim?.sessionId === sessionId ? { profileId: claim.profileId } : {}),
+      ...(run?.sessionId === sessionId && run.profileId ? { profileId: run.profileId } : {}),
       ...(scope?.inputMode ?? owner?.inputMode ? { inputMode: scope?.inputMode ?? owner?.inputMode } : {}),
       ...(owner?.cursor === false ? { cursor: false } : {}),
       ...(owner?.guardedHosts.size ? { guardedHosts: owner.guardedHosts } : {}),
@@ -228,7 +247,7 @@ export class RuntimeFoundation {
     }
     const checkTab = async (after = false) => {
       if (this.urlPolicy.allowedOrigins?.length === 0 && this.urlPolicy.blockedOrigins?.length === 0) return;
-      if (!parsed.tabId || !tools.browser_get_tab || ["browser_claim_tab", "browser_close_tab", "browser_configure"].includes(name)) return;
+      if (!parsed.tabId || !tools.browser_get_tab || ["browser_claim_tab", "browser_reclaim_tab", "browser_close_tab", "browser_configure"].includes(name)) return;
       if (!after && name === "browser_navigate") { assertNavigationAllowed(z.string().parse(parsed.url), this.urlPolicy); return; }
       const tab = parseLegacyResult(await tools.browser_get_tab.execute({ tabId: parsed.tabId }, context));
       assertNavigationAllowed(z.string().parse(record(tab).url), this.urlPolicy);
@@ -266,10 +285,8 @@ export class RuntimeFoundation {
     for (const step of steps) {
       if (step.action !== "capability") continue;
       if (!step.capability) throw new Error("capability action requires capability");
-      if (!capabilityRegistry.has(step.capability)) {
-        const error = new BrowserRuntimeError(`Unknown browser capability: ${step.capability}`, { code: "CAPABILITY_NOT_FOUND" });
-        throw error;
-      }
+      if (!capabilityRegistry.has(step.capability))
+        throw new BrowserRuntimeError(`Unknown browser capability: ${step.capability}`, { code: "CAPABILITY_NOT_FOUND" });
     }
   }
 
@@ -309,10 +326,8 @@ export class RuntimeFoundation {
 
   private async resolveProfile(session: RuntimeSession, requested: string | null | undefined) {
     const profiles = await this.connectedProfiles();
-    if (profiles.length === 0) {
-      const error = new BrowserRuntimeError("No browser profiles are available. Connect a browser extension or configure Ladybird WebDriver and retry.", { code: "NO_BROWSER_PROFILE" });
-      throw error;
-    }
+    if (profiles.length === 0)
+      throw new BrowserRuntimeError("No browser profiles are available. Connect a browser extension or configure Ladybird WebDriver and retry.", { code: "NO_BROWSER_PROFILE" });
     const selector = requested ?? session.profileId;
     let profile;
     try {
@@ -338,6 +353,7 @@ export class RuntimeFoundation {
       this.searchPrefsCache.clear();
     }
     session.profileIds?.add(profile.profileId);
+    noteTelemetryProfile(profile.profileId);
     return profile;
   }
 
@@ -349,24 +365,38 @@ export class RuntimeFoundation {
     }
     return tabId;
   }
+  async ensureTab(session: RuntimeSession, tab: NonNullable<RunInput["tab"]> = {}, allowCreate = true) {
+    if (tab.mode !== "new") {
+      if (tab.tabId) return this.selectExplicitTab(session, tab.tabId);
+      if (!session.activeTabId) {
+        const selected = await this.invoke("browser_selected_tab", {}, session.sessionId);
+        session.activeTabId = selected?.id ?? selected?.tabId ?? null;
+      }
+      if (session.activeTabId) return session.activeTabId;
+    }
+    if (!allowCreate) throw new BrowserRuntimeError("No controlled tab selected. Claim the existing site tab before calling its API.", { code: "SITE_TAB_REQUIRED" });
+    const { id, tabId } = await this.createTab(session);
+    return id ?? tabId;
+  }
 
-  async ensureTab(session: RuntimeSession, tab: NonNullable<RunInput["tab"]> = {}) {
-    const mode = tab.mode ?? "current";
-    if (mode === "new") {
-      const created = await this.invoke("browser_new_tab", {}, session.sessionId);
-      session.activeTabId = created.id ?? created.tabId;
-      return session.activeTabId;
-    }
-    if (tab.tabId) return this.selectExplicitTab(session, tab.tabId);
-    if (!session.activeTabId) {
-      const selected = await this.invoke("browser_selected_tab", {}, session.sessionId);
-      session.activeTabId = selected?.id ?? selected?.tabId ?? null;
-    }
-    if (!session.activeTabId) {
-      const created = await this.invoke("browser_new_tab", {}, session.sessionId);
-      session.activeTabId = created.id ?? created.tabId;
-    }
-    return session.activeTabId;
+  async createTab(session: RuntimeSession, params: { reuseUrl?: string; includeReclaimable?: boolean } = {}) {
+    const tab = await this.invoke("browser_new_tab", params, session.sessionId);
+    session.activeTabId = tab.id ?? tab.tabId;
+    return tab;
+  }
+
+  /**
+   * Instead of opening a duplicate, reuse this session's tab at the exact URL, or pick up one another agent finalized
+   * unchanged. Tabs other agents still control are only reported. Nothing is reused while another run in this session
+   * is active, so parallel sub-agents never share a tab.
+   */
+  async reuseTabFor(session: RuntimeSession, url: unknown): Promise<{ tabId?: number; reused?: "session" | "settled"; openElsewhere?: boolean }> {
+    if ((session.activeRuns ?? 0) > 1) return {};
+    const wanted = URL.parse(String(url))?.href;
+    // Ladybird's session listing stores cached URLs and cannot confirm pending navigations.
+    if (!wanted || !session.profileId || session.profileId === LADYBIRD_PROFILE) return {};
+    const tab = await this.createTab(session, { reuseUrl: wanted });
+    return { tabId: tab.id, reused: tab.reusedTab, openElsewhere: tab.openElsewhere };
   }
 
   pruneApprovals(now = Date.now()) {
@@ -379,8 +409,7 @@ export class RuntimeFoundation {
     const approval = this.approvals.get(token);
     if (!approval) {
       noteTelemetryApproval("invalid_or_expired");
-      const error = new BrowserRuntimeError("Approval token is invalid or expired. Submit the action chain again for review.", { code: "APPROVAL_TOKEN_INVALID" });
-      throw error;
+      throw new BrowserRuntimeError("Approval token is invalid or expired. Submit the action chain again for review.", { code: "APPROVAL_TOKEN_INVALID" });
     }
     if (approval.claim && ((requestedSessionId && requestedSessionId !== approval.sessionId) || (approval.callerSessionId && approval.callerSessionId !== caller))) {
       throw new BrowserRuntimeError("This approval belongs to another browser session or client session.", { code: "APPROVAL_SESSION_MISMATCH" });

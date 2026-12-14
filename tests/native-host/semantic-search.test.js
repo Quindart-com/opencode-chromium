@@ -5,53 +5,52 @@ import path from "node:path";
 import { test } from "bun:test";
 import { deleteSemanticModel, handleSemanticHostMethod, rankPageUnits, semanticDataDir, setSemanticSettings } from "../../native-host/src/semantic-search.ts";
 
-test("persists semantic settings in configured local directory", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
+function withSemanticDirectory(run, { disableModel = false } = {}) {
+  return async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-test-"));
+    const overrides = { OPENCODE_BROWSER_SEMANTIC_DIR: dir };
+    if (disableModel) overrides.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL = "1";
+    const previous = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]));
+    Object.assign(process.env, overrides);
+    try {
+      await run(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  };
+}
 
-  try {
-    const status = setSemanticSettings({ enabled: true, modelId: "qwen3-0.6b-retrieval" });
+test("persists semantic settings in configured local directory", withSemanticDirectory((dir) => {
+  const status = setSemanticSettings({ enabled: true, modelId: "qwen3-0.6b-retrieval" });
 
-    assert.equal(semanticDataDir(), dir);
-    assert.equal(status.settings.enabled, true);
-    assert.equal(status.settings.version, 5);
-    assert.equal(status.settings.strategy, "semantic");
-    assert.equal(status.settings.modelId, "snowflake-arctic-embed-xs");
-    assert.equal(status.settings.deepModelId, "qwen3-0.6b-retrieval");
-    assert.equal(fs.existsSync(path.join(dir, "settings.json")), true);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-  }
-});
+  assert.equal(semanticDataDir(), dir);
+  assert.equal(status.settings.enabled, true);
+  assert.equal(status.settings.version, 5);
+  assert.equal(status.settings.strategy, "semantic");
+  assert.equal(status.settings.modelId, "snowflake-arctic-embed-xs");
+  assert.equal(status.settings.deepModelId, "qwen3-0.6b-retrieval");
+  assert.equal(fs.existsSync(path.join(dir, "settings.json")), true);
+}));
 
-test("lexical page-unit ranking works without loading a model", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
+test("lexical page-unit ranking works without loading a model", withSemanticDirectory(async () => {
+  setSemanticSettings({ enabled: false, modelId: "qwen3-0.6b-retrieval" });
 
-  try {
-    setSemanticSettings({ enabled: false, modelId: "qwen3-0.6b-retrieval" });
+  const result = await rankPageUnits({
+    query: "delete repository danger zone",
+    mode: "lexical",
+    units: [
+      { node_id: "node-1", kind: "button", text: "Save changes", interactive: true },
+      { node_id: "node-2", kind: "button", text: "Delete this repository", headingPath: ["Danger Zone"], interactive: true },
+    ],
+  });
 
-    const result = await rankPageUnits({
-      query: "delete repository danger zone",
-      mode: "lexical",
-      units: [
-        { node_id: "node-1", kind: "button", text: "Save changes", interactive: true },
-        { node_id: "node-2", kind: "button", text: "Delete this repository", headingPath: ["Danger Zone"], interactive: true },
-      ],
-    });
-
-    assert.equal(result.model.used, false);
-    assert.equal(result.results[0].node_id, "node-2");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-  }
-});
+  assert.equal(result.model.used, false);
+  assert.equal(result.results[0].node_id, "node-2");
+}));
 
 test("lexical ranking keeps tokenless and repeated-token queries stable", async () => {
   const units = [
@@ -81,37 +80,23 @@ test("lexical search prefers the requested control action and requires textual e
   assert.deepEqual(absent.results, []);
 });
 
-test("semantic is the default ranking strategy while lexical remains explicit", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const previousDisabled = process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-default-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
-  process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL = "1";
+test("semantic is the default ranking strategy while lexical remains explicit", withSemanticDirectory(async () => {
+  setSemanticSettings({ enabled: true });
+  const semantic = await rankPageUnits({
+    query: "workspace members",
+    units: [{ node_id: "node-1", text: "Workspace member permissions" }],
+  });
+  const lexical = await rankPageUnits({
+    query: "workspace members",
+    mode: "lexical",
+    units: [{ node_id: "node-1", text: "Workspace member permissions" }],
+  });
 
-  try {
-    setSemanticSettings({ enabled: true });
-    const semantic = await rankPageUnits({
-      query: "workspace members",
-      units: [{ node_id: "node-1", text: "Workspace member permissions" }],
-    });
-    const lexical = await rankPageUnits({
-      query: "workspace members",
-      mode: "lexical",
-      units: [{ node_id: "node-1", text: "Workspace member permissions" }],
-    });
-
-    assert.equal(semantic.searchStrategy, "semantic");
-    assert.equal(semantic.degraded, true);
-    assert.equal(lexical.searchStrategy, "lexical");
-    assert.equal(lexical.model.used, false);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-    if (previousDisabled === undefined) delete process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL;
-    else process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL = previousDisabled;
-  }
-});
+  assert.equal(semantic.searchStrategy, "semantic");
+  assert.equal(semantic.degraded, true);
+  assert.equal(lexical.searchStrategy, "lexical");
+  assert.equal(lexical.model.used, false);
+}, { disableModel: true }));
 
 test("semantic host method returns model metadata", async () => {
   const result = await handleSemanticHostMethod("semantic.listModels", {});
@@ -131,133 +116,76 @@ test("semantic host method returns model metadata", async () => {
   assert.ok(result.models[0].embedding.id);
 });
 
-test("any adaptive model can be selected as the active retrieval model while deep stays fixed", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const previousDisabled = process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-active-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
-  process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL = "1";
+test("any adaptive model can be selected as the active retrieval model while deep stays fixed", withSemanticDirectory(async () => {
+  const status = setSemanticSettings({ enabled: true, modelId: "snowflake-arctic-embed-m" });
+  assert.equal(status.settings.modelId, "snowflake-arctic-embed-m");
 
-  try {
-    const status = setSemanticSettings({ enabled: true, modelId: "snowflake-arctic-embed-m" });
-    assert.equal(status.settings.modelId, "snowflake-arctic-embed-m");
+  const ranked = await rankPageUnits({
+    query: "workspace members",
+    units: [{ node_id: "node-1", text: "Workspace member permissions" }],
+  });
+  assert.equal(ranked.model.id, "snowflake-arctic-embed-m");
 
-    const ranked = await rankPageUnits({
-      query: "workspace members",
-      units: [{ node_id: "node-1", text: "Workspace member permissions" }],
-    });
-    assert.equal(ranked.model.id, "snowflake-arctic-embed-m");
+  const rejected = setSemanticSettings({ enabled: true, modelId: "qwen3-0.6b-retrieval" });
+  assert.equal(rejected.settings.modelId, "snowflake-arctic-embed-m");
+}, { disableModel: true }));
 
-    const rejected = setSemanticSettings({ enabled: true, modelId: "qwen3-0.6b-retrieval" });
-    assert.equal(rejected.settings.modelId, "snowflake-arctic-embed-m");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-    if (previousDisabled === undefined) delete process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL;
-    else process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL = previousDisabled;
-  }
-});
+test("legacy model settings migrate to Snowflake-default retrieval while retaining Qwen for deep search", withSemanticDirectory(() => {
+  const status = setSemanticSettings({ enabled: true, modelId: "Xenova/bge-small-en-v1.5" });
 
-test("legacy model settings migrate to Snowflake-default retrieval while retaining Qwen for deep search", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
+  assert.equal(status.settings.modelId, "snowflake-arctic-embed-xs");
+  assert.equal(status.settings.deepModelId, "qwen3-0.6b-retrieval");
+  assert.equal(status.settings.strategy, "semantic");
+  assert.equal(status.settings.enabled, true);
+}));
 
-  try {
-    const status = setSemanticSettings({ enabled: true, modelId: "Xenova/bge-small-en-v1.5" });
+test("model failure degrades to useful lexical results", withSemanticDirectory(async () => {
+  setSemanticSettings({ enabled: true });
+  const result = await rankPageUnits({
+    query: "member access",
+    mode: "auto",
+    units: [
+      { node_id: "node-1", text: "Billing details" },
+      { node_id: "node-2", text: "Workspace member permission" },
+      { node_id: "node-3", text: "Workspace settings" },
+    ],
+  });
+  assert.equal(result.degraded, true);
+  assert.equal(result.mode, "lexical");
+  assert.equal(result.results[0].node_id, "node-2");
+}, { disableModel: true }));
 
-    assert.equal(status.settings.modelId, "snowflake-arctic-embed-xs");
-    assert.equal(status.settings.deepModelId, "qwen3-0.6b-retrieval");
-    assert.equal(status.settings.strategy, "semantic");
-    assert.equal(status.settings.enabled, true);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-  }
-});
+test("delete semantic model removes cached embedding and reranker directories", withSemanticDirectory(async (dir) => {
+  setSemanticSettings({ enabled: true, modelId: "qwen3-0.6b-retrieval" });
+  const embeddingDir = path.join(dir, "models", "onnx-community", "Qwen3-Embedding-0.6B-ONNX");
+  const rerankerDir = path.join(dir, "models", "onnx-community", "Qwen3-Reranker-0.6B-ONNX");
+  fs.mkdirSync(embeddingDir, { recursive: true });
+  fs.mkdirSync(rerankerDir, { recursive: true });
+  fs.writeFileSync(path.join(embeddingDir, "marker"), "x");
+  fs.writeFileSync(path.join(rerankerDir, "marker"), "x");
 
-test("model failure degrades to useful lexical results", async () => {
-  const previousDir = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const previousDisabled = process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
-  process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL = "1";
-  try {
-    setSemanticSettings({ enabled: true });
-    const result = await rankPageUnits({
-      query: "member access",
-      mode: "auto",
-      units: [
-        { node_id: "node-1", text: "Billing details" },
-        { node_id: "node-2", text: "Workspace member permission" },
-        { node_id: "node-3", text: "Workspace settings" },
-      ],
-    });
-    assert.equal(result.degraded, true);
-    assert.equal(result.mode, "lexical");
-    assert.equal(result.results[0].node_id, "node-2");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previousDir === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previousDir;
-    if (previousDisabled === undefined) delete process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL;
-    else process.env.OPENCODE_BROWSER_DISABLE_SEMANTIC_MODEL = previousDisabled;
-  }
-});
+  const status = await deleteSemanticModel("qwen3-0.6b-retrieval");
 
-test("delete semantic model removes cached embedding and reranker directories", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
+  assert.equal(fs.existsSync(embeddingDir), false);
+  assert.equal(fs.existsSync(rerankerDir), false);
+  assert.equal(status.deleted.length, 2);
+}));
 
-  try {
-    setSemanticSettings({ enabled: true, modelId: "qwen3-0.6b-retrieval" });
-    const embeddingDir = path.join(dir, "models", "onnx-community", "Qwen3-Embedding-0.6B-ONNX");
-    const rerankerDir = path.join(dir, "models", "onnx-community", "Qwen3-Reranker-0.6B-ONNX");
-    fs.mkdirSync(embeddingDir, { recursive: true });
-    fs.mkdirSync(rerankerDir, { recursive: true });
-    fs.writeFileSync(path.join(embeddingDir, "marker"), "x");
-    fs.writeFileSync(path.join(rerankerDir, "marker"), "x");
+test("semantic status and model listing never expose the raw cache path", withSemanticDirectory(async (dir) => {
+  setSemanticSettings({ enabled: true, modelId: "snowflake-arctic-embed-xs" });
 
-    const status = await deleteSemanticModel("qwen3-0.6b-retrieval");
+  const status = await handleSemanticHostMethod("semantic.status");
+  assert.equal(status.cacheDir, undefined);
+  assert.equal(status.cache?.kind, "local");
 
-    assert.equal(fs.existsSync(embeddingDir), false);
-    assert.equal(fs.existsSync(rerankerDir), false);
-    assert.equal(status.deleted.length, 2);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-  }
-});
+  const listing = await handleSemanticHostMethod("semantic.listModels");
+  assert.equal(listing.cacheDir, undefined);
+  assert.equal(listing.cache?.kind, "local");
 
-test("semantic status and model listing never expose the raw cache path", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
-
-  try {
-    setSemanticSettings({ enabled: true, modelId: "snowflake-arctic-embed-xs" });
-
-    const status = await handleSemanticHostMethod("semantic.status");
-    assert.equal(status.cacheDir, undefined);
-    assert.equal(status.cache?.kind, "local");
-
-    const listing = await handleSemanticHostMethod("semantic.listModels");
-    assert.equal(listing.cacheDir, undefined);
-    assert.equal(listing.cache?.kind, "local");
-
-    const diagnostics = await handleSemanticHostMethod("semantic.cacheDiagnostics");
-    assert.equal(typeof diagnostics.cacheDir, "string");
-    assert.equal(path.dirname(diagnostics.cacheDir), dir);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-  }
-});
+  const diagnostics = await handleSemanticHostMethod("semantic.cacheDiagnostics");
+  assert.equal(typeof diagnostics.cacheDir, "string");
+  assert.equal(path.dirname(diagnostics.cacheDir), dir);
+}));
 
 function embeddingGemma() {
   return handleSemanticHostMethod("semantic.listModels", {}).then((result) => result.models.find((model) => model.id === "embeddinggemma-300m"));
@@ -323,25 +251,15 @@ test("embedding profiles encode model, dtype, dimensions, and prompt version", a
   assert.notEqual(embeddingProfileFor(snowflake), embeddingProfileFor(gemma));
 });
 
-test("embedding dimension settings validate against the active model and persist", async () => {
-  const previous = process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-browser-semantic-dims-test-"));
-  process.env.OPENCODE_BROWSER_SEMANTIC_DIR = dir;
+test("embedding dimension settings validate against the active model and persist", withSemanticDirectory(async () => {
+  const accepted = setSemanticSettings({ enabled: true, modelId: "embeddinggemma-300m", embeddingDims: 512 });
+  assert.equal(accepted.settings.modelId, "embeddinggemma-300m");
+  assert.equal(accepted.settings.embeddingDims, 512);
 
-  try {
-    const accepted = setSemanticSettings({ enabled: true, modelId: "embeddinggemma-300m", embeddingDims: 512 });
-    assert.equal(accepted.settings.modelId, "embeddinggemma-300m");
-    assert.equal(accepted.settings.embeddingDims, 512);
+  const rejected = setSemanticSettings({ enabled: true, modelId: "embeddinggemma-300m", embeddingDims: 96 });
+  assert.equal(rejected.settings.embeddingDims, 512, "invalid dimensions must be rejected while retaining the previous value");
 
-    const rejected = setSemanticSettings({ enabled: true, modelId: "embeddinggemma-300m", embeddingDims: 96 });
-    assert.equal(rejected.settings.embeddingDims, 512, "invalid dimensions must be rejected while retaining the previous value");
-
-    const status = await handleSemanticHostMethod("semantic.status", {});
-    const gemma = status.models.find((model) => model.id === "embeddinggemma-300m");
-    assert.equal(gemma.dimensions, 512, "status must report the configured effective dimensions");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (previous === undefined) delete process.env.OPENCODE_BROWSER_SEMANTIC_DIR;
-    else process.env.OPENCODE_BROWSER_SEMANTIC_DIR = previous;
-  }
-});
+  const status = await handleSemanticHostMethod("semantic.status", {});
+  const gemma = status.models.find((model) => model.id === "embeddinggemma-300m");
+  assert.equal(gemma.dimensions, 512, "status must report the configured effective dimensions");
+}));

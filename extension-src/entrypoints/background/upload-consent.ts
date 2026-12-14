@@ -1,6 +1,7 @@
 import type { Browser } from "wxt/browser";
 import { record } from "../../../src/shared/values.ts";
-import type { UploadDependencies,UploadInfo,UploadMessage } from "./types.ts";
+import type { UploadMessage } from "./popup-schema.ts";
+import type { UploadDependencies,UploadInfo } from "./types.ts";
 
 type UploadDecision = "approved" | "declined" | "closed" | "timed_out" | "unavailable";
 interface PendingUpload extends UploadInfo {

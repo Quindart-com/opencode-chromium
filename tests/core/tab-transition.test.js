@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { setImmediate as flush } from "node:timers/promises";
+import { jest, test } from "bun:test";
 import { ArtifactStore } from "../../src/core/artifacts.ts";
 import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
 import { settleBrowserStep } from "../../src/core/settling.ts";
@@ -128,26 +129,39 @@ test("dom-quiet settling polls the mutation age instead of snapshotting the page
   assert.ok(calls.length >= 2 && calls.length <= 3, "waited for a complete quiet window without early probes");
 });
 
-for (const [label, step, minimumMs] of [
-  ["requested", { action: "click", settle: { condition: "dom-quiet" } }, 900],
-  ["automatic", { action: "click" }, 650],
+for (const [label, step, quietMs] of [
+  ["requested", { action: "click", settle: { condition: "dom-quiet" } }, 500],
+  ["automatic", { action: "click" }, 250],
 ]) test(`a mutation during the ${label} quiet window delays settlement`, async () => {
-  const started = performance.now();
-  let probes = 0;
+  const mutationAt = 200; // Inside both quiet windows.
+  const probes = [];
+  jest.useFakeTimers();
+  const started = Date.now();
   const runtime = {
     operationScope: { run: (_scope, task) => task() },
     resolveTarget: async () => ({}),
     invoke: async name => {
       assert.equal(name, "browser_dom_quiet");
-      probes++;
-      if (probes === 1) return { documentId: "d", revision: 1, lastMutationAgeMs: 900 };
-      return { documentId: "d", revision: 2, lastMutationAgeMs: Math.max(0, performance.now() - started - 400) };
+      const elapsed = Date.now() - started;
+      probes.push(elapsed);
+      return elapsed < mutationAt
+        ? { documentId: "d", revision: 1, lastMutationAgeMs: 900 + elapsed }
+        : { documentId: "d", revision: 2, lastMutationAgeMs: elapsed - mutationAt };
     },
   };
-  const result = await settleBrowserStep(runtime, step, 7, new Map(), { sessionId: "s" });
-  assert.deepEqual(result, { condition: "dom-quiet", settled: true });
-  assert.ok(performance.now() - started >= minimumMs, "the quiet window starts again after the mutation");
-  assert.ok(probes >= 3 && probes <= 4);
+  try {
+    const result = settleBrowserStep(runtime, step, 7, new Map(), { sessionId: "s" });
+    await flush(); // Let each async probe schedule its timer before advancing the clock.
+    jest.advanceTimersByTime(quietMs);
+    await flush();
+    jest.advanceTimersByTime(mutationAt - 1);
+    await flush();
+    assert.deepEqual(probes, [0, quietMs]);
+    jest.advanceTimersByTime(1);
+    await flush();
+    assert.deepEqual(probes, [0, quietMs, mutationAt + quietMs]);
+    assert.deepEqual(await result, { condition: "dom-quiet", settled: true });
+  } finally { jest.useRealTimers(); }
 });
 
 test("dom-quiet settling falls back to snapshots when the cheap probe is unavailable", async () => {

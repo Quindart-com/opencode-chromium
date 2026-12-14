@@ -1,47 +1,14 @@
 import { embedMemoryTexts } from "../../native-host/src/semantic-search.ts";
 import { openLocalMemoryStore } from "../memory/local-store.ts";
-import { formatBytes,record } from "../shared/values.ts";
+import { formatBytes,record,valueAfter } from "../shared/values.ts";
 
-function parseLimit(value: string | undefined, fallback = 50) {
+function parseCount(value: string | undefined, fallback: number, maximum: number, label: string) {
   if (value === undefined) return fallback;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) throw new Error("Limit must be an integer between 1 and 200.");
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > maximum) {
+    throw new Error(`${label} must be an integer between 1 and ${maximum}.`);
+  }
   return parsed;
-}
-
-function parseK(value: string | undefined) {
-  if (value === undefined) return 8;
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 20) throw new Error("k must be an integer between 1 and 20.");
-  return parsed;
-}
-
-function parseDays(value: string | undefined, fallback: number) {
-  if (value === undefined) return fallback;
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 365) throw new Error("Purge days must be an integer between 1 and 365.");
-  return parsed;
-}
-
-const USAGE: Record<string, string> = {
-  enable: "opencode-chromium memory enable [--json]",
-  disable: "opencode-chromium memory disable [--json]",
-  pause: "opencode-chromium memory pause [--json]",
-  resume: "opencode-chromium memory resume [--json]",
-  status: "opencode-chromium memory status [--json]",
-  list: "opencode-chromium memory list [limit] [--json]",
-  show: "opencode-chromium memory show <fingerprint|id> [--json]",
-  search: "opencode-chromium memory search \"<query>\" [--k 8] [--kind all|action|chain] [--hostname domain] [--json]",
-  chains: "opencode-chromium memory chains [list|show <id|fingerprint>] [--json]",
-  prune: "opencode-chromium memory prune [--days N] [--json]",
-  reindex: "opencode-chromium memory reindex [--json]",
-  config: "opencode-chromium memory config <get|set> <key> [value] [--json]",
-  stats: "opencode-chromium memory stats [--json]",
-  delete: "opencode-chromium memory delete --yes [--json]",
-};
-
-function commandUsage(command: string) {
-  return USAGE[command] ?? "opencode-chromium memory <command> [options]";
 }
 
 export async function runMemoryCommand(argv: string[]) {
@@ -52,28 +19,16 @@ export async function runMemoryCommand(argv: string[]) {
 
   try {
     switch (subcommand) {
-      case "enable": {
-        result = store.enable();
-        break;
-      }
-      case "disable": {
-        result = store.disable();
-        break;
-      }
-      case "pause": {
-        result = store.pause();
-        break;
-      }
-      case "resume": {
-        result = store.resume();
-        break;
-      }
+      case "enable":
+      case "disable":
+      case "pause":
+      case "resume":
       case "status": {
-        result = store.status();
+        result = store[subcommand]();
         break;
       }
       case "list": {
-        result = store.list({ limit: parseLimit(rest.find((value: string) => /^\d+$/.test(value))) });
+        result = store.list({ limit: parseCount(rest.find(value => /^\d+$/.test(value)), 50, 200, "Limit") });
         break;
       }
       case "show": {
@@ -86,14 +41,12 @@ export async function runMemoryCommand(argv: string[]) {
       case "search": {
         const query = rest.find((value: string) => !value.startsWith("--"));
         if (!query) throw new Error("memory search requires a query string.");
-        const kIndex = rest.indexOf("--k");
-        const kindIndex = rest.indexOf("--kind");
-        const hostIndex = rest.indexOf("--hostname");
+        const kind = valueAfter(rest, "--kind");
         result = await store.search({
           query,
-          limit: kIndex !== -1 ? parseK(rest[kIndex + 1]) : 8,
-          kind: kindIndex !== -1 && ["all", "action", "chain"].includes(rest[kindIndex + 1] ?? "") ? rest[kindIndex + 1] : "all",
-          hostname: hostIndex !== -1 ? rest[hostIndex + 1] : null,
+          limit: parseCount(valueAfter(rest, "--k"), 8, 20, "k"),
+          kind: kind && ["all", "action", "chain"].includes(kind) ? kind : "all",
+          hostname: rest.includes("--hostname") ? valueAfter(rest, "--hostname") : null,
         });
         break;
       }
@@ -103,13 +56,15 @@ export async function runMemoryCommand(argv: string[]) {
           const numeric = Number(target);
           result = Number.isInteger(numeric) && numeric > 0 ? store.chainShow(numeric) : store.chainShow(target);
         } else {
-          result = store.chainsList({ limit: parseLimit(rest.find((value: string) => /^\d+$/.test(value)), 20) });
+          result = store.chainsList({ limit: parseCount(rest.find(value => /^\d+$/.test(value)), 20, 200, "Limit") });
         }
         break;
       }
       case "prune": {
-        const daysIndex = rest.indexOf("--days");
-        result = store.prune({ days: daysIndex !== -1 ? parseDays(rest[daysIndex + 1], Number(store.meta.purge_days ?? 7)) : undefined });
+        const days = rest.includes("--days")
+          ? parseCount(valueAfter(rest, "--days"), Number(store.meta.purge_days ?? 7), 365, "Purge days")
+          : undefined;
+        result = store.prune({ days });
         break;
       }
       case "reindex": {
@@ -157,7 +112,7 @@ export async function runMemoryCommand(argv: string[]) {
         break;
       }
       case "help": {
-        console.log(commandUsage(subcommand));
+        console.log("opencode-chromium memory <command> [options]");
         return;
       }
       default: {
@@ -200,5 +155,3 @@ function prettyStatus(input: unknown, subcommand: string) {
   }
   return JSON.stringify(result, null, 2);
 }
-
-export { commandUsage as memoryHelp };

@@ -27,3 +27,8 @@ export const uploadMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("GET_UPLOAD_REQUEST"), token: z.string() }),
   z.object({ type: z.literal("RESOLVE_UPLOAD_REQUEST"), token: z.string(), allow: z.boolean() }),
 ]);
+export type UploadMessage = z.infer<typeof uploadMessageSchema>;
+
+export const uploadInfoSchema = z.object({ token: z.string(), files: z.array(z.object({
+  name: z.string(), size: z.number(), preview: z.optional(z.string()), path: z.string(),
+})) });

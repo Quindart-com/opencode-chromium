@@ -16,7 +16,7 @@ const osNames = { windows: "Windows", macos: "MacOS", linux: "Linux", other: und
 function analyticsDevice(dimensions: TelemetryDimensions) {
   return {
     browser: browserNames[dimensions.browser_family],
-    browser_version: dimensions.browser_version ?? (dimensions.browser_major > 0 ? String(dimensions.browser_major) : undefined),
+    browser_version: dimensions.browser_major > 0 ? String(dimensions.browser_major) : undefined,
     operating_system: osNames[dimensions.os_family],
   };
 }

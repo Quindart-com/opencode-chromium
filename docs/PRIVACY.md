@@ -25,35 +25,55 @@ in Settings.
 
 ## Shared site reads and task patterns
 
-The standard package includes the production shared registry. Settings has two
-switches for these features. Choices apply to the current browser profile and
-registry.
+**Site APIs** is off by default. Turning on Action Memory by itself leaves it
+off. Turn on Site APIs in Settings to show Generate APIs and enable public reads
+and contributions for the current browser profile and registry.
 
-- **Contribute task patterns** turns on when you turn on Action Memory, as noted
-  beside that switch, unless you already chose a setting. If Action Memory was
-  already on, it starts off. While Action Memory is recording, it shares the site
+- **Local operations.** Copying a prompt stays local. It includes the exact extension profile ID,
+  selected hostname and matching active tab ID. Local discovery and calls with
+  `localOnly:true` and local saves do not contact the catalog. Turning off Site APIs
+  removes saved drafts. Page reads may return signed-in content to the agent.
+
+- **Community recipes.** Shared discovery and calls send the hostname to Convex.
+  Enabling Site APIs authorizes the agent to submit verified definitions automatically.
+  Publication includes the hostname, names built from a fixed word list, and
+  selectors made of the site's own tags, classes, roles and test IDs, or a legacy
+  field mapping. Selectors with numeric or random-looking IDs or account-style
+  classes are refused. The host also compares unfamiliar selector words with links
+  and text on the page and refuses a match. That comparison stays on your device.
+  Use local-only generation for a private hostname. The current mapping is public
+  until replaced or revoked. Opting out stops future
+  sharing. It does not retract a published mapping. The registry keeps a hash of the
+  publishing profile's pseudonymous identity with each mapping so that profile can
+  update it. The hash differs for every site. A pending replacement records
+  a pseudonymous signing identity and can be confirmed for 24 hours. A page read
+  can return visible signed-in content to the connected agent. Page values, full
+  URLs, cookies and executable code are excluded from the recipe.
+
+- **Contributions.** While Action Memory is recording, the host shares the site
   and either the read category or a coarse usage count for successful agent reads
   on supported public routes. This helps prioritize and improve shared site reads.
   Contributions exclude full URLs, resource IDs, package names, page text and
-  credentials. Contribution records expire within about two weeks. Turning it off
+  credentials. Contribution records expire within about two weeks. Turning Site APIs off
   stops sharing and shared reads immediately. If offline, the native host keeps
   a signed withdrawal pending and retries at the original registry while the
   contribution is within its retention window. Changing the registry origin
   retires its grants when the host detects the change. Updates preserve
   opt-outs. Grants from older pilot builds require a fresh choice in Settings.
-- **Shared site reads** (off by default, available while task patterns are on)
-  let agents read public fields on supported sites through the OpenCode Browser
-  registry, hosted on Convex. A read sends the site, operation or requested
-  fields, and public resource parameters such as a story ID. The registry
-  executes verified reads against the provider's public API. Agents can also
-  request a ranked generation job and send a proposal using the operation IDs,
+- **Shared reads.** The local runtime asks the Convex registry for verified
+  recipes by hostname and caches them for up to one minute. The runtime
+  uses the controlled tab to select the resource and requests public JSON
+  directly from the provider without cookies or referrer. The provider sees
+  the resource identifier and connection information such as your IP address.
+  The registry receives no resource identifier or result from this read.
+  Agents can also request a ranked generation job and send a proposal using the operation IDs,
   fields and aliases offered by the registry. The registry validates the proposal
-  against independent public resources. Supported npm packages in the original
-  pilot are read directly from npm.
+  against independent public resources. For supported npm packages, the host
+  checks the field and reader revision with the registry, then requests the
+  package directly from npm.
 
 For proposals, the registry keeps a private receipt for up to two weeks with
-the submitting browser profile's pseudonymous signing identity, browser family,
-OS family, CPU architecture, extension and runtime versions, submission time,
+the submitting browser profile's pseudonymous signing identity, submission time,
 and verification result. Shared catalogs omit this information. The local
 runtime saves a pending proposal so it can resume after a disconnect. Disabling
 sharing clears the local queue and stops new submissions. A proposal the
@@ -102,7 +122,8 @@ no analytics. Help and release-note links open GitHub only when you select them.
   and coarse failure codes. They include decision model family and route, text or
   image mode, outcome and latency, and ranges for batch totals of provider-reported
   input tokens and cost when present. They include Action Memory enablement and
-  replay-size ranges, site-registry consent state, and catalog hits, misses and reads.
+  replay-size ranges, site-registry consent state, catalog hits, misses and reads, and
+  counts of saved page operation use and agent tab reuse.
   Disable this in **Settings → Anonymous diagnostics** at any time. This applies to
   existing installations as well as new ones. Firefox also respects its optional
   technical-data permission. No browsing content, URLs/domains, profile identifiers,

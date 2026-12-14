@@ -4,16 +4,17 @@ import http from "node:http";
 import path from "node:path";
 import { chromium } from "playwright";
 import { buildUpdatePage } from "./build-update-page.js";
+import { readLocaleMessages } from "./fixtures/extension-locales.js";
 
 const root = process.cwd(), extension = path.join(root, "extension");
 const screenshots = path.join(root, "reports", "onboarding-review");
 fs.mkdirSync(screenshots, { recursive: true });
 const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
 const state = { showReleaseNotes: true };
-const locales = Object.fromEntries(fs.readdirSync(path.join(extension, "_locales")).map(language => {
-  const catalog = JSON.parse(fs.readFileSync(path.join(extension, "_locales", language, "messages.json"), "utf8"));
-  return [language, Object.fromEntries(Object.entries(catalog).map(([key, value]) => [key, value.message]))];
-}));
+const localeRoot = path.join(extension, "_locales");
+const locales = Object.fromEntries(fs.readdirSync(localeRoot).map(language =>
+  [language, readLocaleMessages(path.join(localeRoot, language, "messages.json"))],
+));
 buildUpdatePage();
 const server = http.createServer(async (request, response) => {
   if (request.url?.startsWith("/updates/")) {

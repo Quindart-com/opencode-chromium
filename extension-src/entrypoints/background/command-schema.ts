@@ -17,7 +17,7 @@ const keepSchema = z.union([z.int(), z.object({
         status: z.optional(z.enum(["handoff", "deliverable"])),
     })]);
 export const commandParamsSchema = z.looseObject({
-    creationRequestId: z.optional(z.string()),
+    creationRequestId: z.optional(z.string()), reuseUrl: z.optional(z.string()), includeReclaimable: z.optional(z.boolean()),
     profile_id: z.optional(z.string()), claimToken: z.optional(z.string()),
     session_id: z.optional(z.string()), sessionId: z.optional(z.string()), turn_id: z.optional(z.string()), turnId: z.optional(z.string()),
     frameId: z.optional(z.string()), deadlineAt: z.optional(z.number()),
@@ -29,6 +29,7 @@ export const commandParamsSchema = z.looseObject({
     timeoutMs: z.optional(z.number()), timeout_ms: z.optional(z.number()), method: z.optional(z.string()),
     commandParams: z.optional(commandSchema), command_params: z.optional(commandSchema), steps: z.optional(z.array(stepSchema)),
     methods: z.optional(z.array(z.string())), methodPrefix: z.optional(z.string()), limit: z.optional(z.int()),
+    documentLoaderId: z.optional(z.string()),
     active: z.optional(z.boolean()), foreground: z.optional(z.boolean()), clear: z.optional(z.boolean()),
     label: z.optional(z.nullable(z.string())), name: z.optional(z.string()), query: z.optional(z.string()), from: z.optional(z.string()), to: z.optional(z.string()),
     bypassCache: z.optional(z.boolean()), keep: z.optional(z.array(keepSchema)), command: z.optional(z.unknown()),

@@ -316,10 +316,6 @@ function mouseButtons(button: string) {
   return 1;
 }
 
-function stringify(value: unknown) {
-  return JSON.stringify(value);
-}
-
 function compactConsoleValue(value: unknown) {
   if (value === undefined || value === null) return "";
   return String(value).replace(/\s+/g, " ").trim().slice(0, 1000);
@@ -435,5 +431,5 @@ async function ensureConsoleCapture(context: BrowserContext, tabId: number) {
   return !had;
 }
 
-  return { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionProfileRequest, extensionRequest, addProfileToTabResult, tabCacheKey, clearTabCache, clearSessionCache, ensureAttached, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify, compactConsoleValue, compactDialogEvents, compactConsoleEvents, runtimeEvaluate, agentContextId, ensureConsoleCapture, tabFacts, cursorEnabled };
+  return { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionProfileRequest, extensionRequest, addProfileToTabResult, tabCacheKey, clearTabCache, clearSessionCache, ensureAttached, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, compactConsoleValue, compactDialogEvents, compactConsoleEvents, runtimeEvaluate, agentContextId, ensureConsoleCapture, tabFacts, cursorEnabled };
 }

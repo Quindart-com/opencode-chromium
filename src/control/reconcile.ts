@@ -1,31 +1,21 @@
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
-import { FrameDecoder,writeFrame } from "../shared/node-framing.ts";
-import { readProfileRegistrations,removeProfileRegistrationFile,type ProfileRegistration } from "../shared/profile-registry.ts";
+import { requestFrame } from "../shared/node-framing.ts";
+import { readProfileRegistrations,type ProfileRegistration } from "../shared/profile-registry.ts";
 import { record } from "../shared/values.ts";
 import { controlToken } from "./auth.ts";
 import { participantActive,participants,processAlive,type ParticipantState } from "./leases.ts";
+import { removeOwnedProfileRegistration } from "./state.ts";
 
 export const ABANDONED_SESSION_GRACE_MS = 5 * 60 * 1000;
 export const OFFLINE_PROFILE_GRACE_MS = 15 * 60 * 1000;
 type RpcReply = { reachable: boolean; result: Record<string, unknown> | null };
 type RequestProfile = (profile: ProfileRegistration, method: string, params?: Record<string, unknown>) => Promise<RpcReply>;
 
-function requestProfile(profile: ProfileRegistration, method: string, params: Record<string, unknown> = {}): Promise<RpcReply> {
-  return new Promise(resolve => {
-    const socket = net.createConnection(profile.ipcPath);
-    let finished = false;
-    const finish = (reply: RpcReply) => { if (finished) return; finished = true; clearTimeout(timer); socket.destroy(); resolve(reply); };
-    const timer = setTimeout(() => finish({ reachable: false,result: null }), 2000);
-    const decoder = new FrameDecoder({ onMessage: value => {
-      const message = record(value);
-      finish({ reachable: true,result: message.error ? null : record(message.result) });
-    } });
-    socket.on("connect", () => { void writeFrame(socket, { jsonrpc: "2.0",id: 1,method,params }).catch(() => finish({ reachable: false,result: null })); });
-    socket.on("data", chunk => { try { decoder.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk); } catch { finish({ reachable: true,result: null }); } });
-    socket.on("error", () => finish({ reachable: false,result: null }));
-  });
+async function requestProfile(profile: ProfileRegistration, method: string, params: Record<string, unknown> = {}): Promise<RpcReply> {
+  const reply = await requestFrame(profile.ipcPath, { jsonrpc: "2.0", id: 1, method, params }, 2000);
+  const message = reply.kind === "message" ? record(reply.value) : null;
+  return { reachable: reply.kind !== "unreachable", result: message && !message.error ? record(message.result) : null };
 }
 
 function lastSeenAt(profile: ProfileRegistration) {
@@ -82,7 +72,7 @@ export async function reconcileRuntimeState(dir: string, options: {
   for (const profile of registrations) {
     if (profile.hostPid && processAlive(profile.hostPid) || now - lastSeenAt(profile) < profileGraceMs) continue;
     const reply = await request(profile, "runtime.activity");
-    if (!reply.reachable && profile.registrationPath) { removeProfileRegistrationFile(profile.registrationPath); removedProfiles++; }
+    if (!reply.reachable && profile.registrationPath && await removeOwnedProfileRegistration(profile)) removedProfiles++;
   }
   return { removedParticipants,releasedSessions,removedProfiles,deferredParticipants: candidates.length - removedParticipants };
 }

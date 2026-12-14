@@ -10,7 +10,7 @@ For a 1.x host, use `npx -y opencode-chromium@latest setup --all` in a terminal 
 
 An update is downloaded into a separate staging directory and checked for package identity, version, required entrypoints, and build integrity. With automatic updates enabled, the controller waits until requests and pending approvals have finished and the runtime has been quiet for at least 10 seconds. It then atomically publishes the verified release as the desired runtime. A staging or activation failure leaves the selected runtime in place. Failed downloads back off before retrying, and automatic checks pause while offline.
 
-New MCP connections and browser profiles select the desired release. Each initialized connection keeps its worker for its lifetime during automatic updates, and picks up the release on its next normal connection. This also preserves requests in transit on a native browser port. The controller reports existing and desired worker versions separately.
+After an extension reload, MCP checks for the returning profile on its regular 15-second heartbeat and tells the agent to refresh its tool list. Managed stdio connections also check for new runtime builds before requests and while idle. The controller keeps the connection open and switches workers only after calls, sessions and approvals finish and the new worker completes a compatible handshake. If startup fails, the old worker keeps serving requests. A change to the protocol or capabilities requires a new client connection. Existing processes pick up this controller on their next normal start.
 
 Browser compatibility is negotiated separately from package versions. Every published runtime declares the extension wire contracts it supports and must retain the immediately previous contract. A legacy extension that does not advertise a contract is treated as contract 1. The stable broker routes that browser profile to the desired release when compatible or to the retained fallback otherwise, so npm/CLI publication can safely precede Chrome Web Store approval. Raw version skew is informational and never disables browsing.
 
@@ -47,6 +47,8 @@ The live registry distinguishes a stable profile fingerprint, optional human lab
 
 Use `browser_session` to open, create, claim, release, and name tabs. Claiming an existing page requires the user's explicit request or permission. Reconnects invalidate stale tab handles, and one session cannot claim another profile's tabs. Call `browser_finalize` when finished. Deliverable tabs remain open in a blue review group; only an explicit handoff retains ownership in the active group.
 
+In Chromium, claiming a tab moves it into the session's green group. `release-tab` returns it to its original group or leaves it ungrouped if it started there. Moving a tab out of the green group ends agent control, including for handoffs. Reordering tabs within the group keeps them controlled. While the extension worker that finalized the tab is still running, use `browser_session` action `reclaim-tab` with the original session and profile to resume in an unchanged tab in its blue review group. Use the normal approved claim after a tab change or an extension worker restart.
+
 Agents should still call `browser_finalize`; automatic reconciliation is a crash/disconnect safety net, not a substitute for choosing deliverable versus handoff state. `control.reconcile` and the broker's periodic maintenance use the same idempotent checks, so repeated or concurrent recovery attempts do not take ownership from a live connection.
 
 ## Connection recovery
@@ -65,6 +67,7 @@ opencode-chromium harness reconnect opencode
 opencode-chromium harness reconnect dsh
 opencode-chromium harness reconnect claude-code
 opencode-chromium harness reconnect claude-desktop
+opencode-chromium harness reconnect antigravity
 ```
 
 Controls are restricted to trusted extension pages. Websites and browser-agent IPC callers cannot start local controller jobs.

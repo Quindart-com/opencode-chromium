@@ -2,6 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import process from "node:process";
+import { parseBrowserFlags } from "../src/cli/browsers.ts";
 
 const PROCESS_NAMES = {
   firefox: ["firefox.exe", "firefox", "Firefox"],
@@ -14,24 +15,6 @@ const PROCESS_NAMES = {
 
 function usage() {
   console.error("Usage: node scripts/chrome-is-running.js [--browser chrome|edge|brave|chromium|firefox|librewolf] [--check] [--json]");
-}
-
-function parseArgs(argv) {
-  const args = { browser: "chrome", json: false, check: false };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--json") args.json = true;
-    else if (arg === "--check") args.check = true;
-    else if (arg === "--browser") args.browser = argv[++i];
-    else if (arg === "-h" || arg === "--help") {
-      usage();
-      process.exit(0);
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  if (!PROCESS_NAMES[args.browser]) throw new Error(`Unsupported browser: ${args.browser}`);
-  return args;
 }
 
 function run(command, args) {
@@ -70,7 +53,8 @@ function getStatus(browser) {
 }
 
 try {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseBrowserFlags(process.argv.slice(2), usage, { "--check": "check" }, { check: false });
+  if (!PROCESS_NAMES[args.browser]) throw new Error(`Unsupported browser: ${args.browser}`);
   const status = getStatus(args.browser);
   if (args.json) console.log(JSON.stringify(status, null, 2));
   else console.log(status.running ? `${args.browser} is running` : `${args.browser} is not running`);

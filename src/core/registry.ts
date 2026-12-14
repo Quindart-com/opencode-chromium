@@ -71,10 +71,10 @@ const diagnosticSchema = z.object({
   url: z.string().max(500).optional(),
 });
 
-const readSource = z.enum(["page", "public"]).optional().describe("Read the displayed page by default. Use public with a query for a verified, current public value.");
+const readSource = z.enum(["page", "public"]).optional().describe("Default: displayed page. Use public with a query for verified live public data.");
 const observationMode = z.enum(["read", "search", "inspect", "visual", "extract", "events", "downloads", "screenshot", "raw-snapshot", "capabilities", "artifact", "diagnostic"]);
 const screenshotFields = {
-  fullPage: z.boolean().optional().describe("true captures the full scrollable page; false captures the visible viewport."),
+  fullPage: z.boolean().optional().describe("Include content outside the viewport."),
   format: z.enum(["png", "jpeg", "webp"]).optional(),
   quality: z.number().int().min(0).max(100).optional(),
 };
@@ -143,14 +143,15 @@ const resultSchema = z.object({
 export const runInputSchema = z.object({
         ...sessionFields,
         tab: z.object({
-          mode: z.enum(["current", "new", "claim"]).optional(),
+          mode: z.enum(["current", "new", "claim", "reclaim"]).optional(),
+          finalize: z.boolean().optional().describe("site.call only: finalize the session after a successful inline read."),
           tabId: z.number().int().positive().optional(),
         }).optional(),
         steps: z.array(stepSchema).max(20).optional(),
         inputMode: z.enum(["auto", "pointer", "dom"]).optional().describe("pointer = trusted mouse input; dom = in-page click; auto picks per tab."),
         cursor: z.boolean().optional().describe("false hides the cursor overlay."),
         approvalToken: z.string().optional(),
-        approvalDecision: z.literal("decline").optional().describe("Use with approvalToken to cancel after a user declines."),
+        approvalDecision: z.literal("decline").optional().describe("Cancel with approvalToken after user decline."),
         postObserve: observationSchema,
         returnMode: z.enum(["last", "all", "summary"]).optional(),
         maxChars: z.number().int().positive().optional(),
@@ -180,7 +181,7 @@ export type ObserveInput = z.output<typeof observeInputSchema>;
 
 export const sessionInputSchema = z.object({
         ...sessionFields,
-        action: z.enum(["open", "new-tab", "claim-tab", "release-tab", "name", "configure"]),
+        action: z.enum(["open", "new-tab", "claim-tab", "reclaim-tab", "release-tab", "name", "configure"]),
         tabId: z.number().int().positive().optional(),
         name: z.string().min(1).max(120).optional(),
         scope: z.enum(["session", "user"]).optional(),
@@ -192,9 +193,9 @@ export const finalizeInputSchema = z.object({
         ...sessionFields,
         keep: z.array(z.union([
           z.number().int().positive(),
-          z.object({ tabId: z.number().int().positive(), profileId: z.string().min(1).max(160).optional(), status: z.enum(["handoff", "deliverable"]).optional().describe("Default: deliverable, returned open. Explicit handoff retains session ownership.") }),
+          z.object({ tabId: z.number().int().positive(), profileId: z.string().min(1).max(160).optional(), status: z.enum(["handoff", "deliverable"]).optional().describe("Deliverable stays open by default. Handoff retains ownership.") }),
         ])).max(50).optional(),
-        keepEnvironment: z.boolean().optional().describe("Retain applied emulation overrides instead of clearing them."),
+        keepEnvironment: z.boolean().optional().describe("Keep emulation overrides."),
       });
 export type FinalizeInput = z.output<typeof finalizeInputSchema>;
 
@@ -245,19 +246,19 @@ function measuredTool<S extends z.ZodType>(
 export function createCoreRegistry(runtime: Pick<RuntimePort, "run" | "observe" | "session" | "finalize"> & TelemetryReporter) {
   return {
     browser_run: measuredTool(runtime, "browser_run", runInputSchema,
-      "Run an action chain with settle and post-observation. If authorization is blocked, ask Approve / Disapprove with the harness question tool.",
+      "Run steps. For saved Site APIs batch site.call steps with tab {tabId,mode,finalize:true}. Use claim for first access, reclaim for your unchanged finalized tab. For blocked authorization, ask Approve / Disapprove with the harness question tool.",
       { destructiveHint: true, openWorldHint: true },
       (args, context) => runtime.run(args, context)),
     browser_observe: measuredTool(runtime, "browser_observe", observeInputSchema,
-      "Read the displayed tab. Use mode read with a record ID or label as query. Use screenshot for visual evidence. Discover advanced inputs with pack schema in capabilities mode.",
+      "Read a tab with mode read and query by record ID or label. Use screenshot for visual evidence. Use capabilities with pack schema for advanced inputs.",
       { readOnlyHint: true, openWorldHint: true },
       (args, context) => runtime.observe(args, context)),
     browser_session: measuredTool(runtime, "browser_session", sessionInputSchema,
-      "Manage a named-profile session. scope=user lists eligible unowned tabs, including grouped tabs. claim-tab requests approval for the selected tab.",
+      "Manage a profile session. Use reclaim-tab for your unchanged finalized tab and claim-tab to request access to an existing tab.",
       { openWorldHint: true },
       (args, context) => runtime.session(args, context)),
     browser_finalize: measuredTool(runtime, "browser_finalize", finalizeInputSchema,
-      "Finish the session. Extension browsers leave review tabs open and keep explicit handoffs controlled. Ladybird closes its managed browser.",
+      "Finish the session. Review tabs stay open and handoffs retain ownership. Ladybird closes its managed browser.",
       { destructiveHint: true, openWorldHint: true },
       (args, context) => runtime.finalize(args, context)),
   };
@@ -278,6 +279,11 @@ export function createMemoryRegistry(runtime: Pick<RuntimePort, "memoryStatus" |
       { readOnlyHint: true, openWorldHint: true },
       (args, context) => runtime.memorySearch(args, context)),
   };
+}
+
+export function createToolRegistry(runtime: RuntimePort & TelemetryReporter, memory: () => boolean) {
+  const core = createCoreRegistry(runtime);
+  return { ...core, ...(memory() ? createMemoryRegistry(runtime) : {}) };
 }
 
 export { environmentSchema,observationSchema,resultSchema,settleSchema,stepSchema,targetSchema };

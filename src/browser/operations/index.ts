@@ -2,14 +2,12 @@ import { Buffer } from "node:buffer";
 import { z } from "zod";
 import { NETWORK_INSPECT_ARGS } from "../../core/network-capability.ts";
 import { candidateSchema } from "../../core/operation-results.ts";
-import type { Environment } from "../../core/registry.ts";
 import type { BrowserContext } from "../../core/tool-definition.ts";
 import type { CdpParams } from "../../shared/cdp.ts";
 import { SourceMapResolver } from "../../shared/source-maps.ts";
 import { record,requiredRecord } from "../../shared/values.ts";
 import { createDiscoveryOperations } from "../discovery.ts";
 import { createSiteOperations } from "../site-operations.ts";
-import { resolveBrowserProfile } from "../client.ts";
 import { createEnvironmentController } from "../environment.ts";
 import { type BrowserEvent } from "../events.ts";
 import { inspectNetworkEvents } from "../network.ts";
@@ -32,7 +30,7 @@ import { createOperationSessionRuntime } from "./session-runtime.ts";
 type SearchResult = z.infer<typeof candidateSchema>;
 
 const operationSession = createOperationSessionRuntime();
-const { selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS, screenshotMime, sessionKey, sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionProfileRequest, extensionRequest, addProfileToTabResult, tabCacheKey, clearTabCache, clearSessionCache, ensureAttached, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor, pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify, compactConsoleValue, compactDialogEvents, runtimeEvaluate, agentContextId, ensureConsoleCapture, tabFacts, cursorEnabled } = operationSession;
+const { sessionKey, resolveSessionProfileId, extensionProfileRequest, extensionRequest, tabCacheKey, cdp, enableCdpDomains, activate, moveCursor, pointCursor, inputGesture, compactConsoleValue, runtimeEvaluate, agentContextId, tabFacts, cursorEnabled } = operationSession;
 export const compactConsoleEvents = operationSession.compactConsoleEvents;
 function pageSearchLabel(result: SearchResult) {
   return compactConsoleValue(result.name || result.text || result.selector || result.kind).slice(0, 220) || null;
@@ -62,7 +60,6 @@ function compactPageSearchResult(result: SearchResult) {
 function compactModelUse(input: unknown) {
   const ranking = record(input);
   const model = record(ranking.model);
-  if (!model || typeof model !== "object") return null;
   return {
     enabled: ranking.enabled === true,
     used: model.used === true,
@@ -227,7 +224,7 @@ async function keepHiddenTabRendering(context: BrowserContext, tabId: number) {
   const state = await runtimeEvaluate(context, tabId, "document.visibilityState", { userGesture: false }).catch(() => "visible");
   if (state === "hidden") await keepTabRendering(context, tabId).catch(() => null);
 }
-const pointerInput = createPointerInput({ keepRendering: keepTabRendering, revealTab: (context: BrowserContext, tabId: number) => extensionRequest(context, "activateTab", { tabId, foreground: false, active: true }), engine: async (context: BrowserContext) => record(await extensionRequest(context, "getInfo")).engine as string | undefined, runtimeEvaluate, inputGesture, mouseStep, tabFacts, cursorEnabled, key: (context: BrowserContext, tabId: number) => `${sessionKey(context)}:${tabId}` });
+const pointerInput = createPointerInput({ keepRendering: keepTabRendering, revealTab: (context: BrowserContext, tabId: number) => extensionRequest(context, "activateTab", { tabId, foreground: false, active: true }), engine: async (context: BrowserContext) => record(await extensionRequest(context, "getInfo")).engine as string | undefined, runtimeEvaluate, agentContextId, inputGesture, mouseStep, tabFacts, cursorEnabled, key: (context: BrowserContext, tabId: number) => `${sessionKey(context)}:${tabId}` });
 const pageBackend = createPageBackend({ request: extensionRequest, evaluate: runtimeEvaluate, command: cdp, ready: waitForPageReady });
 const environmentController = createEnvironmentController({
   command: cdp,
@@ -265,7 +262,6 @@ async function grantClipboardPermission(context: BrowserContext, tabId: number) 
 
 function validClip(input: unknown) {
   const clip = record(input);
-  if (!clip || typeof clip !== "object") return null;
   const x = Number(clip.x);
   const y = Number(clip.y);
   const width = Number(clip.width);
@@ -344,8 +340,8 @@ function mergeVisualMapModelResult(mapInput: unknown, visualInput: unknown, orig
   };
 }
 
-const interactionRuntime = createInteractionRuntime({ cdp, runtimeEvaluate, pointCursor, moveCursor, inputGesture, stringify, activate, extensionRequest, finiteNumber, pageBackend, pointerInput, agentContextId });
-const { performClick, focusWithPointer, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickExpression, clickAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab } = interactionRuntime;
+const interactionRuntime = createInteractionRuntime({ cdp, runtimeEvaluate, pointCursor, moveCursor, inputGesture, activate, extensionRequest, finiteNumber, pageBackend, pointerInput, agentContextId });
+const { sleep } = interactionRuntime;
 async function waitForPageReady(context: BrowserContext, tabId: number, waitUntil: string = "domcontentloaded", timeoutMs: number = 15000) {
   if (waitUntil === "none") return { waitUntil, readyState: null };
   const expected = waitUntil === "load" ? ["complete"] : ["interactive", "complete"];
@@ -365,14 +361,6 @@ async function waitForPageReady(context: BrowserContext, tabId: number, waitUnti
 
   const suffix = lastError ? ` Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}` : "";
   throw new Error(`Timed out waiting for page ${waitUntil}; last readyState was ${lastState ?? "unknown"}.${suffix}`);
-}
-
-async function applyEnvironment(context: BrowserContext, tabId: number, env: Environment) {
-  await environmentController.apply(context, tabId, env);
-}
-
-async function resetEnvironment(context: BrowserContext, tabId: number) {
-  await environmentController.reset(context, tabId);
 }
 
 function fetchSourceMapFromPageExpression(scriptUrl: unknown) {
@@ -433,26 +421,17 @@ const networkInspectOperation = Object.assign(defineBrowserOperation({
         return cdp(context, args.tabId, "Network.getResponseBody", { requestId }, 10000, { profileId });
       },
     });
-    return stringify({ tabId: args.tabId, ...inspection });
+    return { tabId: args.tabId, ...inspection };
   },
 }), { capabilityOnly: true });
 
 export const createBrowserOperations = async () => {
   const dependencies = {
-    selectedProfilesBySession, usedProfilesBySession, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_BASE64_CHARS,
-    screenshotMime, sessionKey, sessionParams, markProfileUsed, resolveSessionProfileId,
-    targetProfileIdsForSession, extensionProfileRequest, extensionRequest, addProfileToTabResult, clearTabCache,
-    clearSessionCache, ensureAttached, executeCdpRequest, cdp, enableCdpDomains, activate, moveCursor,
-    pointCursor, resolveCursorPoint, inputGesture, enableInspection, mouseButtons, stringify,
-    compactDialogEvents, compactConsoleEvents, agentContextId, ensureConsoleCapture, cursorEnabled,
-    shapePageSearchRanking, cdpParamsFromArgs, navigateDataUrl, mouseStep, interpolatePath, runtimeEvaluate,
-    finiteNumber, performClick, focusWithPointer, environmentController, navigateHistory,
+    ...operationSession, ...interactionRuntime,
+    shapePageSearchRanking, cdpParamsFromArgs, navigateDataUrl, mouseStep, interpolatePath,
+    finiteNumber, environmentController, navigateHistory,
     grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult,
-    domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickExpression,
-    clickAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression,
-    focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint,
-    insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab, waitForPageReady, applyEnvironment,
-    resetEnvironment, fetchConsoleSourceMaps, keepHiddenTabRendering,
+    waitForPageReady, fetchConsoleSourceMaps, keepHiddenTabRendering,
   };
   const tools = {
     ...createSessionOperations(dependencies),
@@ -475,7 +454,8 @@ export const createBrowserOperations = async () => {
     const { url, incognito, pendingUrl } = record(result);
     if (typeof url !== "string") throw Error("SITE_TAB_UNAVAILABLE");
     return { profile: profileId, url, incognito: typeof incognito === "boolean" ? incognito : undefined, pending: Boolean(pendingUrl) };
-  }, profile => resolveBrowserProfile(profile));
+  }, (context, tabId, expression) =>
+    runtimeEvaluate(context, tabId, expression, { userGesture: false, world: "agent" }));
   for (const [name, definition] of Object.entries(siteOperations)) Object.defineProperty(tools, name, { value: definition });
   return { tool: tools };
 };

@@ -1,12 +1,13 @@
 import type { UsageReport } from "../../../src/shared/decision-catalog.ts";
+import type { ProviderSettings } from "../../../native-host/src/decisions/settings.ts";
+import type { MemoryStore } from "../../../native-host/src/memory/index.ts";
+import type { LoadState,SemanticModel as HostModel,SemanticSettings } from "../../../native-host/src/semantic-types.ts";
 import { browser } from "wxt/browser";
 import type { VersionStatus } from "../../version-status";
 export { formatBytes } from "../../../src/shared/values";
 
-export type DecisionSettings = {
-  provider: "off" | "jev" | "openai-decisions"; route: "typesafe" | "openrouter" | "openai";
-  textModel?: string; imageModelOverride?: string; model?: string | null; imageModel?: string | null;
-  shareText: boolean; shareImages: boolean; keyEnv: string; ready?: boolean; credentialConfigured?: boolean;
+export type DecisionSettings = ProviderSettings & {
+  model?: string | null; imageModel?: string | null; ready?: boolean; credentialConfigured?: boolean;
   credentialRoutes?: string[];
   usage?: UsageReport;
   efficiency?: { skipped: number; cacheHits: number; coalesced: number; budgetSkipped: number; called: number;
@@ -26,95 +27,40 @@ export type Profile = {
   profileLabel: string | null;
 };
 
-export type SemanticModel = {
-  id: string;
-  label: string;
-  description?: string;
+export type SemanticModel = Pick<HostModel, "id" | "label"> &
+  Partial<Pick<HostModel, "description" | "default" | "parameters" | "dimensions" | "contextLength">> &
+  Pick<HostModel["embedding"], "supportedDimensions" | "defaultDimensions" | "nativeDimensions"> & {
   role?: "adaptive" | "deep";
-  default?: boolean;
-  parameters?: string;
-  dimensions?: number;
-  contextLength?: string;
   embedding?: { id?: string };
   reranker?: { id?: string };
   benchmark?: { label?: string; value?: string | number };
   cache?: { cached?: boolean };
-  supportedDimensions?: number[];
-  defaultDimensions?: number;
-  nativeDimensions?: number;
   supportedDtypes?: string[];
 };
 
 export type SemanticState = {
-  settings?: {
-    enabled?: boolean;
-    modelId?: string;
-    deepModelId?: string;
-    embeddingDims?: number;
-    strategyPreference?: string;
-    agentResultCount?: number;
-    agentResultDetail?: string;
-  };
+  settings?: Partial<Omit<SemanticSettings, "version" | "strategy">>;
   models?: SemanticModel[];
   catalogStatus?: "builtin" | "custom" | "invalid_custom_catalog";
-  load?: {
-    state?: string;
-    modelId?: string;
-    progress?: number;
-    component?: string;
-    error?: string;
-  };
+  load?: { [K in "state" | "modelId" | "progress" | "component" | "error"]?: NonNullable<LoadState[K]> };
   cache?: { kind?: string };
 };
 
-export type MemoryStatus = {
+type HostMemoryStatus = ReturnType<MemoryStore["status"]>;
+type LegacyCount = "signatures" | "chains" | "failure_contexts" | "confirmed_total" | "failed_total";
+type RejectionDetail = "replay_rejections" | "replay_rejections_by_reason";
+
+export type MemoryStatus = Pick<HostMemoryStatus,
+  "enabled" | "memory_hits" | "quota_bytes" | "bytes_used" | "power_user" | "purge_days"> &
+  Partial<Pick<HostMemoryStatus, "observedAt" | "paused" | "embedding_attempts" | "embedding_failures" |
+    "embedding_queue_drops" | "last_embedding_error" | "last_reindex_at" | "embedding_profile">> & {
   supported?: boolean;
   capabilities?: { profileStatistics?: boolean };
-  observedAt?: string;
   health: string;
-  enabled: boolean;
-  paused?: boolean;
-  counts: {
-    signatures: number;
-    chains: number;
-    failure_contexts: number;
-    confirmed_total: number;
-    failed_total: number;
-    actions_v2?: number;
-    chains_v2?: number;
-    executions_v2?: number;
-    failed_executions_v2?: number;
-    negative_actions_v2?: number;
-    usage_events?: number;
-    unindexed_actions?: number;
-    unindexed_chains?: number;
-  };
-  memory_hits: number;
-  embedding_attempts?: number;
-  embedding_failures?: number;
-  embedding_queue_drops?: number;
-  last_embedding_error?: string | null;
-  last_reindex_at?: string | null;
-  embedding_profile?: string | null;
-  quota_bytes: number;
-  bytes_used: number;
-  power_user: boolean;
-  purge_days: number;
-  usage?: {
-    search_queries: number;
-    matches_returned: number;
-    replay_attempts: number;
-    replay_successes: number;
-    replay_failures: number;
-    /** Legacy name for the skipped-replay count. */
-    replay_fallbacks: number;
-    steps_reused: number;
-    replay_success_rate: number | null;
-    /** Absent on native hosts older than the reason-level replay metrics. */
-    replay_rejections?: number;
-    replay_rejections_by_reason?: Record<string, number>;
-  };
-  recent_daily?: Array<{ confirmed: number; failed: number }>;
+  counts: Pick<HostMemoryStatus["counts"], LegacyCount> & Partial<Omit<HostMemoryStatus["counts"], LegacyCount>>;
+  // Keep replay_fallbacks and allow older hosts without reason-level metrics.
+  usage?: Omit<HostMemoryStatus["usage"], RejectionDetail> & Partial<Pick<HostMemoryStatus["usage"], RejectionDetail>>;
+  recent_daily?: Pick<HostMemoryStatus["recent_daily"][number], "confirmed" | "failed">[];
 };
 
 export type MemoryProfiles = {

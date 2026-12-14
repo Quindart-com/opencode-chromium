@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import type { AgentBrowserRuntime } from "../../core/runtime.ts";
-import type { RuntimeTool } from "../../core/tool-definition.ts";
 import { record } from "../../shared/values.ts";
 import { artifactResultText,collectImageContent,sanitizeImages } from "../image-content.ts";
 
@@ -14,14 +13,15 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { markBrowserClientUsed,startBrowserClientPresence } from "../../browser/client-identity.ts";
-import { announceBrowserClient,resetBrowserClientConnections } from "../../browser/client.ts";
+import { announceBrowserClient,browserPresenceRefresh,resetBrowserClientConnections } from "../../browser/client.ts";
 import { startHarnessControl } from "../../control/harness-control.ts";
 import { artifactUriTemplate } from "../../core/artifacts.ts";
-import { createCoreRegistry,createMemoryRegistry } from "../../core/registry.ts";
+import { errorMessage } from "../../core/errors.ts";
+import { createToolRegistry } from "../../core/registry.ts";
 import { createAgentBrowserRuntime } from "../../core/runtime.ts";
 import { agentInputSchema } from "../../core/schema-adapters.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
-import { memoryEnabledForServer } from "../../memory/index.ts";
+import { memoryEnabledForServer } from "../../memory/config.ts";
 import { identifyHarness } from "../../shared/connections.ts";
 import { trackRuntime } from "../runtime-activity.ts";
 
@@ -29,14 +29,16 @@ export const SERVER_NAME = PLUGIN_NAME;
 export const SERVER_INSTRUCTIONS = [
   "Use the four browser tools for UI-only work, connector gaps, and visual verification; prefer structured connectors when available.",
   "Pass a user-named profile on the first useful call, batch find/action/settle/verification in browser_run, and reuse sessionId.",
-  "Read the displayed tab with browser_observe mode read. For an offscreen record, query its exact ID. For a live value linked from this page, follow the link and verify the new resource and value. For a requested current public value on a supported site, use read with source public and a task query. Use screenshot for visual evidence on an authorized page. Stop on access denial or a challenge.",
+  "Read the displayed tab with browser_observe mode read. Query exact IDs for offscreen records. Follow links to live values and verify the resource and value. On supported sites use read with source public and a task query for current public values. Use screenshot for authorized visual evidence. Stop on denial or a challenge.",
+  "Use numbered read targets as target.ref and node_id as target.nodeId. Nodes inherit observation.frameId unless they specify their own.",
   "When authorization is missing or automatic approval review rejects an action, use the harness question tool with Approve and Disapprove. Wait for the human answer, then resume the original authorization path after approval. Do not end the task or bypass a denial with another tool. An actual human refusal requires a new user instruction.",
   "Transport failures run a bounded CLI doctor and return recovery results. Follow those checks; if unresolved, run opencode-chromium doctor --repair-runtime --json before one targeted repair and verification. Never replay an uncertain mutation unchanged.",
   "Search is lexical first. Discover advanced options with browser_observe mode capabilities, pack schema, query set to a core tool name.",
   "For a specific tab's deeper network debugging, request browser_observe mode capabilities with pack network, then execute network.inspect inside browser_run; bodies are opt-in and approval-gated.",
   "Discover eligible existing tabs with browser_session action open and scope user. Claim only the existing tab the user authorized. Approve the returned claimTarget with its approvalToken.",
-  "Call browser_run with only approvalToken after approval. After a decline, send approvalToken and approvalDecision=decline. Finalize when finished to release tabs for review. Existing groups are preserved. Explicit handoffs retain ownership.",
+  "Call browser_run with only approvalToken after approval. On decline, also send approvalDecision=decline. release-tab restores the original group. Finalize finished tabs for reuse and reclaim-tab to resume. Explicit handoffs retain ownership. Opening a page already in an agent tab reuses it. Use reload for a fresh load.",
   "When enabled, local memory automatically reuses matching steps and verifies their targets during browser_run.",
+  "Saved Site API reads: one browser_run with tab {mode:'reclaim',tabId,finalize:true} for your unchanged finalized tab or mode:'claim' for first access. Batch site.call steps with returnMode:'all', limit up to 25. finalized:true completes cleanup. Retry failed reads on the controlled tab before finalizing.",
 ].join(" ");
 
 function rootDir() {
@@ -90,11 +92,6 @@ function equalSecret(first: string | undefined, second: string | undefined) {
   return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
 }
 
-function conciseText(result: unknown) {
-  return artifactResultText(result, sanitizeImagePayloads(result), 4000,
-    "Full output is available as the returned artifact resource.", contractMetadata());
-}
-
 interface ServerOptions { transport: string; host: string; port: number; authTokenEnv: string; allowedOrigins: string[]; blockedOrigins: string[]; help?: boolean }
 function mcpImageContent(result: unknown, runtime: Pick<AgentBrowserRuntime, "artifacts">) {
   return collectImageContent(result, runtime?.artifacts, (mimeType, data) => ({ type: "image" as const, data, mimeType }));
@@ -125,13 +122,10 @@ function mcpSchema(name: string, schema: z.ZodType) {
 }
 export async function registerCoreTools(server: McpServer, runtime: AgentBrowserRuntime, fallbackSessionId: string, { memory = false }: { memory?: boolean } = {}) {
   const activity = trackRuntime(runtime);
-  const registries: Record<string, RuntimeTool>[] = [createCoreRegistry(runtime)];
-  if (memory) registries.push(createMemoryRegistry(runtime));
-  for (const registry of registries) {
-    for (const [name, definition] of Object.entries(registry)) {
-      server.registerTool(name, {
-        description: definition.description,
-        inputSchema: mcpSchema(name, definition.inputSchema),
+  for (const [name, definition] of Object.entries(createToolRegistry(runtime, () => memory))) {
+    server.registerTool(name, {
+      description: definition.description,
+      inputSchema: mcpSchema(name, definition.inputSchema),
       annotations: definition.annotations,
     }, async (args: unknown) => activity.call(async () => {
       markBrowserClientUsed();
@@ -139,17 +133,21 @@ export async function registerCoreTools(server: McpServer, runtime: AgentBrowser
         const parsed = definition.inputSchema.parse(args ?? {});
         const result = definition.outputSchema.parse(await definition.execute(parsed, { sessionID: fallbackSessionId, sessionId: fallbackSessionId, agent: "mcp" }));
         const images = mcpImageContent(result, runtime);
+        const structuredContent = record(sanitizeImagePayloads(result));
         return {
-          content: [{ type: "text", text: conciseText(result) }, ...images],
-          structuredContent: record(sanitizeImagePayloads(result)),
+          content: [{ type: "text", text: artifactResultText(structuredContent, 4000, "Read artifact.uri for the full result.", record(parsed).profile) }, ...images],
+          structuredContent,
           isError: record(result).ok === false && record(result).status !== "approval_required",
         };
       } catch (error) {
-        const result = { ...contractMetadata(), ok: false, status: "invalid_request", sessionId: fallbackSessionId, error: { code: "INVALID_REQUEST", message: error instanceof Error ? error.message : String(error), retryable: false, uncertain: false } };
-        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: true };
+        const result = { ok: false, status: "invalid_request", sessionId: fallbackSessionId, error: { code: "INVALID_REQUEST", message: errorMessage(error), retryable: false, uncertain: false } };
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: { ...contractMetadata(), ...result, error: { ...result.error, message: error instanceof Error ? error.message : String(error) } },
+          isError: true,
+        };
       }
     }));
-  }
   }
 
   server.registerResource(
@@ -181,7 +179,8 @@ export async function createServer({ runtime, fallbackSessionId = `mcp-${randomU
   server.server.oninitialized = () => {
     const client = server.server.getClientVersion();
     if (client?.name === "managed-supervisor-probe") return;
-    stopPresence = startBrowserClientPresence(identifyHarness(client?.name), client?.version, "mcp", announceBrowserClient);
+    stopPresence = startBrowserClientPresence(identifyHarness(client?.name), client?.version, "mcp",
+      browserPresenceRefresh(() => server.server.sendToolListChanged()));
     void startHarnessControl({ harness: identifyHarness(client?.name), harnessVersion: client?.version, version: PLUGIN_VERSION,
       idle: () => trackRuntime(activeRuntime).reconnectIdle(), reload: async () => {
         resetBrowserClientConnections(); await announceBrowserClient(); await server.server.sendToolListChanged();
@@ -196,7 +195,13 @@ export async function serveStdio(options: ServerOptions, runtime: AgentBrowserRu
   const server = await createServer({ runtime, fallbackSessionId });
   const onclose = server.server.onclose;
   server.server.onclose = () => { onclose?.(); void runtime.close(); };
-  await server.connect(new StdioServerTransport());
+  const transport = new StdioServerTransport();
+  const send = transport.send.bind(transport);
+  transport.send = async message => {
+    await send(message);
+    if ("result" in message && Array.isArray(message.result.tools)) void runtime.legacyToolsPromise.catch(() => {});
+  };
+  await server.connect(transport);
   return server;
 }
 

@@ -109,3 +109,14 @@ test("repository stars use the signed-in account from the top-level extension po
   expect(calls).toEqual([["repositoryStar.confirm", {}]]);
   expect(confirmed).toBe(1);
 });
+
+test("the controller supplies installed Antigravity to the popup before it connects", async () => {
+  const antigravity = { harness: "antigravity", installed: true, configured: false, version: null };
+  const rpc = { request: async (method: string) => {
+    if (method === "control.capabilities") return { protocolVersion: 2, methods: ["control.harnesses"] };
+    return method === "control.harnesses" ? [antigravity] : { clients: [] };
+  } } as unknown as NativeRpc;
+  const dependencies = { rpc, extensionId: "fixture", idle: () => true };
+  expect(await connectionPanelMessage({ type: "GET_HARNESS_CONNECTIONS" }, { id: "fixture" }, dependencies))
+    .toEqual({ clients: [], controllerSupported: true, harnesses: [antigravity] });
+});

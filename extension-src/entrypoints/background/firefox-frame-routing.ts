@@ -1,14 +1,18 @@
-import { beforeDeadline } from "../../../src/shared/deadline.ts";
+import { deadlineError } from "../../../src/shared/deadline.ts";
 import { record } from "../../../src/shared/values.ts";
+import type { CdpDispatch, SendCdp } from "./frame-routing.ts";
 
-type Send = (tabId: number, method: string, params: object, timeoutMs?: number) => Promise<unknown>;
 export class FirefoxFrameRouting {
   private readonly objects = new Map<number, Map<string, string>>();
-  constructor(private readonly send: Send) {}
+  constructor(private readonly send: SendCdp) {}
   forget(tabId: number) { this.objects.delete(tabId); }
-  async command(tabId: number, method: string, input: object, frameId: string | undefined, checkUrl: (url: string) => void, timeoutMs: number): Promise<unknown> {
-    const deadlineAt = Date.now() + timeoutMs;
-    const send = (name: string, params: object) => beforeDeadline(() => this.send(tabId, name, params, Math.max(1, deadlineAt - Date.now())), deadlineAt, { tabId, method: name, phase: "Firefox frame command" });
+  async command(tabId: number, method: string, input: object, frameId: string | undefined, checkUrl: (url: string) => void, timing: number | CdpDispatch): Promise<unknown> {
+    const options = typeof timing === "number" ? { deadlineAt: Date.now() + timing } : timing;
+    const { deadlineAt, ownerId } = options;
+    const send = (name: string, params: object, dispatch: CdpDispatch = { deadlineAt, ownerId }) => {
+      if (deadlineAt <= Date.now()) throw deadlineError({ tabId, method: name, phase: "Firefox frame command", executionState: "not_started" });
+      return this.send(tabId, name, params, dispatch);
+    };
     const params = { ...record(input) };
     delete params.agentFrameId;
     const qualified = typeof params.contextId === "string" && params.contextId.startsWith("firefox-frame:") ? decodeURIComponent(params.contextId.slice(14)) : undefined;
@@ -29,7 +33,7 @@ export class FirefoxFrameRouting {
       params.agentFrameId = selected;
       if (qualified) delete params.contextId;
     }
-    const result = await send(method, params);
+    const result = await send(method, params, options);
     const objectId = record(record(result).result).objectId;
     if (typeof objectId === "string") {
       const objects = this.objects.get(tabId) ?? new Map<string, string>();

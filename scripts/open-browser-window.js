@@ -9,41 +9,15 @@ const ABOUT_BLANK_URL = "about:blank";
 const USER_DATA_ENV = "OPENCODE_BROWSER_USER_DATA_DIR";
 const PREFERENCES_ENV = "OPENCODE_BROWSER_PREFERENCES_PATH";
 
-import { BROWSERS, executableCandidates as browserExecutables, browserUserDataRoot, chromiumProfileDirectories, firefoxProfiles } from "../src/cli/browsers.ts";
+import { BROWSERS, executableCandidates as browserExecutables, chromiumProfileDirectories, parseBrowserFlags, scriptUserDataRoot, firefoxProfiles } from "../src/cli/browsers.ts";
 
 function usage() {
   console.error("Usage: node scripts/open-browser-window.js [--browser chrome|edge|brave|chromium|firefox|librewolf] [--url <url>] [--dry-run] [--json]");
   console.error(`Optional env: ${USER_DATA_ENV}, ${PREFERENCES_ENV}`);
 }
 
-function parseArgs(argv) {
-  const args = { browser: "chrome", url: ABOUT_BLANK_URL, dryRun: false, json: false };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--browser") args.browser = argv[++i];
-    else if (arg === "--profile") args.profile = argv[++i];
-    else if (arg === "--port") args.port = Number(argv[++i]);
-    else if (arg === "--url") args.url = argv[++i];
-    else if (arg === "--dry-run") args.dryRun = true;
-    else if (arg === "--json") args.json = true;
-    else if (arg === "-h" || arg === "--help") {
-      usage();
-      process.exit(0);
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  if (!BROWSERS[args.browser]) throw new Error(`Unsupported browser: ${args.browser}`);
-  return args;
-}
-
 function resolveExecutable(browser) {
   return browserExecutables(browser).find((candidate) => fs.existsSync(candidate)) ?? null;
-}
-
-function userDataRoot(browser) {
-  if (process.env[USER_DATA_ENV]) return path.resolve(process.env[USER_DATA_ENV]);
-  return browserUserDataRoot(browser);
 }
 
 function compareProfiles(first, second) {
@@ -89,11 +63,12 @@ function launch(command, args) {
 }
 
 try {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseBrowserFlags(process.argv.slice(2), usage, { "--profile": ["profile"], "--port": ["port", Number], "--url": ["url"], "--dry-run": "dryRun" }, { url: ABOUT_BLANK_URL, dryRun: false });
+  if (!BROWSERS[args.browser]) throw new Error(`Unsupported browser: ${args.browser}`);
   const browser = BROWSERS[args.browser];
   const executablePath = resolveExecutable(args.browser);
   if (!executablePath) throw new Error(`${browser.name} executable was not found`);
-  const root = userDataRoot(args.browser);
+  const root = scriptUserDataRoot(args.browser);
   const profileDirectory = browser.engine === "gecko" ? (args.profile ? path.resolve(args.profile) : firefoxProfiles(root)[0]?.path) : (args.profile ?? resolveProfileDirectory(root));
   if (!profileDirectory) throw new Error("No Firefox profile found; specify --profile /absolute/profile/path");
   let command = launchCommand(args.browser, executablePath, profileDirectory, args.url);

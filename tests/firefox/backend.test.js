@@ -1,5 +1,47 @@
 import { test, expect } from "bun:test";
-import { FirefoxBackend, firefoxEngineVersion, remoteValue, validateEndpoint } from "../../native-host/src/firefox/backend.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { FirefoxBackend, createFirefoxHost, firefoxConfigPath, firefoxEngineVersion, remoteValue, validateEndpoint } from "../../native-host/src/firefox/backend.ts";
+
+test("concurrent first host requests share one Firefox BiDi session", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "firefox-host-"));
+  const previousRuntime = process.env.OPENCODE_BROWSER_RUNTIME_DIR;
+  process.env.OPENCODE_BROWSER_RUNTIME_DIR = root;
+  let sessions = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request, server) { if (!server.upgrade(request)) return new Response("Expected WebSocket", { status: 400 }); },
+    websocket: { message(socket, text) {
+      const { id, method } = JSON.parse(text);
+      if (method === "session.new" && ++sessions > 1) {
+        socket.send(JSON.stringify({ id, type: "error", error: "session not created", message: "Already connected" }));
+      } else {
+        const result = method === "session.new" ? { sessionId: "fixture", capabilities: { browserName: "firefox", browserVersion: "144.0" } } : {};
+        socket.send(JSON.stringify({ id, type: "success", result }));
+      }
+    } },
+  });
+  const host = createFirefoxHost({ getProfile: () => ({ profileId: "fixture", browserName: "Firefox" }), onEvent() {} });
+  try {
+    const config = firefoxConfigPath("fixture");
+    fs.mkdirSync(path.dirname(config));
+    fs.writeFileSync(config, JSON.stringify({ endpoint: `ws://127.0.0.1:${server.port}/session` }));
+    const calls = await Promise.allSettled([
+      host("firefox.downloadCapabilities", {}),
+      host("firefox.downloadCapabilities", {}),
+    ]);
+    expect(sessions).toBe(1);
+    expect(calls).toEqual(Array(2).fill({ status: "fulfilled", value: { started: true, completed: true } }));
+  } finally {
+    try { await host.close(); } finally {
+      await server.stop(true);
+      if (previousRuntime === undefined) delete process.env.OPENCODE_BROWSER_RUNTIME_DIR;
+      else process.env.OPENCODE_BROWSER_RUNTIME_DIR = previousRuntime;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
 
 test("BiDi accepts supported Gecko engines independently of fork product versions", () => {
   const userAgent = "Mozilla/5.0 (X11; Linux x86_64; rv:160.0) Gecko/20100101 Firefox/160.0";

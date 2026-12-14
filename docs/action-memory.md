@@ -17,7 +17,7 @@ opencode-chromium memory status     # inspect state and success statistics
 opencode-chromium memory pause      # pause capture, keep the store
 opencode-chromium memory resume     # resume capture
 opencode-chromium memory disable    # stop capture, keep the store
-opencode-chromium memory delete --yes  # destroy the store (and its WAL)
+opencode-chromium memory delete --yes  # destroy the store, sidecars and migration backups
 ```
 
 `enable` initializes the SQLite store and verifies read/write before enabling
@@ -46,9 +46,31 @@ full URLs or URL paths, and accessibility trees.
 
 ## Contributing task patterns
 
-While Action Memory is recording, successful agent reads on supported public routes can share the site and a coarse usage count or read category. The registry uses them to prioritize which verified public APIs to add. Full URLs, page text, typed values and the rest of the memory store stay on your machine. The sharing note beside the Action Memory switch explains when contributions turn on. If Action Memory was already on, contributions start off. Change the setting anytime under **Contribute task patterns**. Turning it off withdraws recent contributions and turns off shared site reads. See the [privacy policy](PRIVACY.md).
+Action Memory alone keeps sharing off. Turning on **Site APIs** in Settings shows **Generate APIs** and enables public reads and contributions for this profile. Copying the prompt stays local and works without Action Memory.
 
-An eligible read can return a ranked API job hint to the current browser agent. The agent uses `site.generationJob` and `site.propose` to design and submit a public read from the supplied operations, fields and task aliases. The registry verifies the design on independent resources before serving it to other installations. Each submission has a receipt. Use `site.submission` on a controlled public tab for that site to resume it or check the result. An eligible read can also resume it automatically.
+While Action Memory is recording and Site APIs is on, successful agent reads on supported public routes can contribute the site and a coarse usage count or read category. The registry uses these signals to prioritize public APIs. Contributions exclude full URLs, page text and typed values. Turning Site APIs off stops reads and contributions and queues withdrawal of recent contributions. See the [privacy policy](PRIVACY.md).
+
+### Named page operations
+
+Enable Site APIs and use **Copy agent prompt** on a supported HTTPS page. Paste the prompt into an agent with the current browser tools. No saved actions are required. If the site capability pack lacks `site.discover`, reconnect the agent's browser MCP server to the new runtime.
+
+1. Claim the existing tab once and keep its session, profile and tab ID until the task is done. The page can use the browser's normal signed-in session. Never extract cookies or credentials. A Site API run with no controlled tab or with `tab.mode="new"` stops before creating a tab.
+2. For site-wide generation, explore representative list and detail views using safe same-host links in the same tab. Repeat steps 2 through 4 on each distinct view before navigating. Use `site.discover` with `inspect:true` for a page-specific handle. Reuse working definitions. Use `within` with `localOnly:true` for extra row inspection. Keep the original shared handle.
+3. Test locally with `site.test`, for example `{"validateOnly":true,"operation":{"name":"listItems","mode":"list","rows":"li.item","columns":[{"name":"label","select":"b"}]}}`. This returns counts and any fields that prevent sharing without returning page values. Repair selectors or names locally. Use `:self` for a row's text, `optional:true` for a missing cell, `one` for a single record, or `count` with empty columns.
+4. Submit the verified `operations` array with `site.share` and the shared handle on the same page within two minutes. The Site APIs setting authorizes publication. The client checks the page and definition again before sending. Convex independently validates the submission.
+5. Call `site.call` with `{"name":"listItems","params":{"query":"blue","offset":0,"limit":5}}`. Use `field` and `equals` together for exact matches. Results cover at most 300 visible rows already loaded in the document. Check `clipped` for partial results. `skipped` counts rows left out because a required cell was missing.
+
+For private hosts, custom identifiers, or an explicit local-only request, use `localOnly:true` for discovery and calls, then `site.save` with a local handle. Drafts are scoped to the profile, site and consent grant.
+
+Batch related `site.call` steps in one `browser_run` with `returnMode:"all"`. Lists default to 10 rows and cap each page at 25. Use `offset` for subsequent pages. Short lists briefly wait for more rows. Counts describe the loaded document.
+
+For a standalone read, pass `tab:{mode:"claim",tabId,finalize:true}` with the steps and follow the approval flow. Repeat with `mode:"reclaim"` on the unchanged finalized tab in the same session and profile. Use `mode:"current"` while controlled. The finalize flag ends the whole session, so omit it during ongoing work. If the response says `finalized:true`, cleanup is complete. Otherwise handle errors or retrieve truncated results before finalizing once. If reclaim fails, request a fresh claim for the same authorized tab.
+
+The browser profile that published the live version can fix or extend it, and each update goes live at once. Anyone else's change needs the same proposal from a second signing key within 24 hours. Report `awaiting_confirmation` as pending and continue with local saves on other views. The same profile cannot confirm its own proposal.
+
+Shared operation and column names use a list of common words. Shared selectors can use the site's own tags, classes, roles and `data-testid` values. Numeric IDs, random-looking identifiers and account-style classes are refused. The client also refuses a selector that matches a name in the page's links or text. Legacy mappings use `site.design`, `site.publish` and `site.page`.
+
+**Provider-backed reads** are separate. An eligible read can return a ranked API job hint to the current browser agent. The agent uses `site.generationJob` and `site.propose` to design and submit a public read from the supplied operations, fields and task aliases. The registry verifies the design on independent resources before serving it to other installations. Each local runtime runs the verified recipe locally against the resource on its controlled tab. Each submission has a receipt. Use `site.submission` on a controlled public tab for that site to resume it or check the result. An eligible read can also resume it automatically.
 
 ## Success and failure semantics
 
@@ -85,6 +107,11 @@ bounded semantic recall. Typed values and URLs always come from the caller's own
 request, never from stored memory, and stale targets fall back to normal
 exploration - never a hard failure. A corrective run records a fresh chain
 generation (`replaced_by` lineage).
+
+Browser-session recall uses the selected profile's recipes and action history.
+Older chain records lack trustworthy ownership for every step. They stay on
+disk as history while replay, semantic search, and recipe suggestions use
+new captures.
 
 Recall has two stages, and the first needs no model call:
 
@@ -173,8 +200,8 @@ the OpenCode plugin register three read-only tools:
 - `memory_status` — state, model, embedding profile, quota, purge settings,
   counts, replay metrics, embedding health, and a `recent_daily` 14-day
   series built from timestamped usage events;
-- `memory_query` — a bounded provenance slice with optional capability,
-  hostname, session, and id filters;
+- `memory_query` — a bounded slice of the selected profile's action metadata
+  with optional capability (the high-level action), hostname, session, and ID filters;
 - `memory_search` — top-k semantic retrieval of actions or chains.
 
 Agents cannot enable, pause, delete, or change retention through these tools.

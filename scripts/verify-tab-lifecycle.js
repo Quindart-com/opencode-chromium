@@ -36,15 +36,15 @@ try {
   const call = async (name, args = {}) => { const result = await raw(name, args); assert.equal(result.ok, true, JSON.stringify(result)); return result; };
   const tabInfo = tabId => worker.evaluate(id => chrome.tabs.get(id), tabId);
   const groupInfo = groupId => worker.evaluate(id => chrome.tabGroups.get(id), groupId);
-  const userTab = page => worker.evaluate(async url => {
-    const tab = await chrome.tabs.create({ url, active: false });
+  const userTab = (page, windowId) => worker.evaluate(async ({ url, windowId }) => {
+    const tab = await chrome.tabs.create({ url, windowId, active: false });
     for (let attempt = 0; attempt < 80; attempt++) {
       const current = await chrome.tabs.get(tab.id);
       if (current.url === url && current.status === "complete") return tab.id;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     throw new Error("Fixture tab did not load");
-  }, `${origin}/?page=${page}`);
+  }, { url: `${origin}/?page=${page}`, windowId });
   const makeGroup = tabIds => worker.evaluate(ids => chrome.tabs.group({ tabIds: ids }), tabIds);
   const candidates = async () => (await call("browser_session", { action: "open", scope: "user" })).result.tabs.map(tab => tab.id);
   const rejectClaim = async (tabId, message) => {
@@ -101,10 +101,13 @@ try {
   assert.ok(available.includes(userId));
   assert.ok(available.includes(changedId));
   assert.ok(available.includes(groupedId));
-  for (const id of [restrictedId, otherId, ownedUngroupedId]) assert.ok(!available.includes(id));
+  assert.ok(available.includes(ownedUngroupedId));
+  for (const id of [restrictedId, otherId]) assert.ok(!available.includes(id));
   await rejectClaim(restrictedId, /internal/);
   await rejectClaim(otherId, /controlled/);
-  await rejectClaim(ownedUngroupedId, /controlled/);
+  assert.ok(!(await call("browser_session", { sessionId: otherSessionId, action: "open" })).result.tabs.some(tab => tab.id === ownedUngroupedId));
+  await claim(ownedUngroupedId);
+  await call("browser_session", { action: "release-tab", tabId: ownedUngroupedId });
   const stale = await raw("browser_run", { tab: { mode: "claim", tabId: changedId }, steps: [{ action: "reload" }] });
   await makeGroup([changedId]);
   assert.equal((await approve(stale)).error.code, "TAB_CLAIM_CHANGED");
@@ -112,6 +115,9 @@ try {
   const groupedBefore = identity(await tabInfo(groupedId));
   const runClaim = await approve(await raw("browser_run", { tab: { mode: "claim", tabId: groupedId }, memoryMode: "off", steps: [{ action: "hover", target: { selector: "#ready" } }] }));
   assert.equal(runClaim.ok, true, JSON.stringify(runClaim));
+  const claimGroup = (await tabInfo(groupedId)).groupId;
+  assert.notEqual(claimGroup, protectedGroup);
+  assert.equal((await groupInfo(claimGroup)).color, "green");
   await call("browser_session", { action: "release-tab", tabId: groupedId });
   assert.equal((await tabInfo(groupedId)).groupId, protectedGroup);
   assert.deepEqual(identity(await tabInfo(groupedId)), groupedBefore);
@@ -219,6 +225,10 @@ try {
   assert.equal((await groupInfo((await tabInfo(otherId)).groupId)).color, "green");
   const afterReview = await candidates();
   for (const id of reviewIds) assert.ok(afterReview.includes(id));
+  await call("browser_session", { action: "reclaim-tab", tabId: reviewIds[1] });
+  assert.equal((await groupInfo((await tabInfo(reviewIds[1])).groupId)).color, "green");
+  await call("browser_session", { action: "release-tab", tabId: reviewIds[1] });
+  assert.equal((await tabInfo(reviewIds[1])).groupId, reviewGroup);
   const reclaimSession = "review-reclaim";
   await claim(userId, { sessionId: reclaimSession });
   await rejectClaim(userId, /controlled/);
@@ -236,18 +246,17 @@ try {
 
   const handoff = (await call("browser_session", { action: "new-tab" })).activeTabId;
   const defaultKeep = (await call("browser_session", { action: "new-tab" })).activeTabId;
-  const numericKeep = (await call("browser_session", { action: "new-tab" })).activeTabId;
   const activeGroup = (await tabInfo(handoff)).groupId;
   const secondWindow = await worker.evaluate(url => chrome.windows.create({ url, focused: false }), `${origin}/?page=personal-window`);
   const secondPersonalId = secondWindow.tabs[0].id;
   const secondGroup = await worker.evaluate(({ id, windowId }) => chrome.tabs.group({ tabIds: [id], createProperties: { windowId } }), { id: secondPersonalId, windowId: secondWindow.id });
-  // Move one owned tab to a second window; review must stay there even when
-  // another window is current. Keep a personal user group active in that window.
-  await worker.evaluate(async ({ tabId, windowId }) => {
-    await chrome.tabs.move(tabId, { windowId, index: -1 });
-  }, { tabId: numericKeep, windowId: secondWindow.id });
+  // Claim in place because headless focus can fall back to the first window,
+  // and moving a single owned tab out of its green group releases ownership.
+  const numericKeep = await userTab("numeric-keep", secondWindow.id);
+  await claim(numericKeep);
   await worker.evaluate(async id => { await chrome.tabs.update(id, { active: true }); }, secondPersonalId);
   const secondBefore = identity(await tabInfo(secondPersonalId));
+  const secondGroupBefore = await groupInfo(secondGroup);
   await call("browser_finalize", { keep: [{ tabId: handoff, status: "handoff" }, { tabId: defaultKeep }, numericKeep] });
   assert.equal((await groupInfo(activeGroup)).color, "green");
   assert.equal((await tabInfo(handoff)).groupId, activeGroup);
@@ -256,7 +265,8 @@ try {
   assert.equal((await tabInfo(numericKeep)).windowId, secondWindow.id);
   assert.equal((await groupInfo((await tabInfo(numericKeep)).groupId)).color, "blue");
   assert.deepEqual(identity(await tabInfo(secondPersonalId)), secondBefore);
-  assert.equal((await tabInfo(secondPersonalId)).groupId, secondGroup);
+  assert.equal((await tabInfo(secondPersonalId)).active, true);
+  assert.deepEqual(await groupInfo(secondGroup), secondGroupBefore);
   assert.equal((await groupInfo(keepGroup)).color, "blue");
   const retained = (await call("browser_session", { action: "open" })).result.tabs;
   assert.deepEqual(retained.map(tab => tab.id), [handoff]);

@@ -1,21 +1,30 @@
 import type { Browser } from "wxt/browser";
-import { beforeDeadline } from "../../../src/shared/deadline.ts";
+import { VERIFIED_MOUSE_PRESS } from "../../../src/shared/cdp.ts";
+import { beforeDeadline, deadlineError } from "../../../src/shared/deadline.ts";
+import { frameCommandError } from "../../../src/shared/execution-state.ts";
 import { frameGeometryFunction } from "../../../src/shared/frame-geometry.ts";
 import { record } from "../../../src/shared/values.ts";
 
 type Route = { frameId: string; parentId: string | null; url: string; sessionId?: string; contextId?: number };
-type Send = (tabId: number, method: string, params: object, timeoutMs?: number, sessionId?: string) => Promise<unknown>;
+export type CdpDispatch = {
+  deadlineAt: number;
+  ownerId?: string;
+  onDispatch?: (params: Record<string, unknown>, task: Promise<unknown>) => void;
+  verifyCurrent?: () => void;
+};
+export type SendCdp = (tabId: number, method: string, params: object, timing?: number | CdpDispatch, sessionId?: string) => Promise<unknown>;
 const AGENT_WORLD = "opencode-agent";
-function fail(code: string, message: string): never { throw Object.assign(new Error(message), { code, uncertain: false, executionState: "not_started" }); }
+function fail(code: string, message: string): never { throw frameCommandError(code, message); }
 
 /** Only child iframe sessions rooted in an already-owned tab enter this router. */
 export class FrameRouting {
   private readonly sessions = new Map<number, Map<string, Promise<unknown>>>();
   private readonly frames = new Map<number, Map<string, Route>>();
   private readonly objects = new Map<number, Map<string, string>>();
-  constructor(private readonly send: Send) {}
-  private request(tabId: number, method: string, params: object, deadlineAt: number, sessionId?: string) {
-    return beforeDeadline(() => this.send(tabId, method, params, Math.max(1, deadlineAt - Date.now()), sessionId), deadlineAt, { tabId, method, phase: "frame command" });
+  constructor(private readonly send: SendCdp) {}
+  private request(tabId: number, method: string, params: object, deadlineAt: number, sessionId?: string, dispatch: CdpDispatch = { deadlineAt }) {
+    if (deadlineAt <= Date.now()) throw deadlineError({ tabId, method, phase: "frame command", executionState: "not_started" });
+    return this.send(tabId, method, params, dispatch, sessionId);
   }
 
   async enable(tabId: number, sessionId?: string, deadlineAt = Date.now() + 5000) {
@@ -25,7 +34,7 @@ export class FrameRouting {
     }
     await this.request(tabId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe", exclude: false }] }, deadlineAt, sessionId);
   }
-  private readonly agentWorlds = new Map<number, Set<number>>();
+  private readonly agentWorlds = new Map<number, { generation: number; contexts: Map<number, number> }>();
   forget(tabId: number) { this.frames.delete(tabId); this.sessions.delete(tabId); this.objects.delete(tabId); this.agentWorlds.delete(tabId); }
   event(source: Browser.debugger.Debuggee, method: string, input: object | undefined) {
     const tabId = source.tabId;
@@ -44,7 +53,8 @@ export class FrameRouting {
     }
     if (method === "Page.frameNavigated" || method === "Runtime.executionContextsCleared" || method === "Runtime.executionContextDestroyed") {
       for (const route of this.frames.get(tabId)?.values() ?? []) route.contextId = undefined;
-      if (method !== "Page.frameNavigated" || !record(params.frame).parentId) this.agentWorlds.delete(tabId);
+      const worlds = this.agentWorlds.get(tabId);
+      if (worlds && (method !== "Page.frameNavigated" || !record(params.frame).parentId)) worlds.generation++;
     }
   }
   async tree(tabId: number, deadlineAt = Date.now() + 10000) {
@@ -100,27 +110,36 @@ export class FrameRouting {
     }
     return route.contextId;
   }
-  async command(tabId: number, method: string, input: object, frameId: string | undefined, checkUrl: (url: string) => void, timeoutMs: number): Promise<unknown> {
-    const deadlineAt = Date.now() + timeoutMs;
+  async command(tabId: number, method: string, input: object, frameId: string | undefined, checkUrl: (url: string) => void, timing: number | CdpDispatch): Promise<unknown> {
+    const options = typeof timing === "number" ? { deadlineAt: Date.now() + timing } : timing;
+    const { deadlineAt } = options;
     const params = { ...record(input) };
     const qualified = typeof params.contextId === "string" && params.contextId.startsWith("frame-context:") ? params.contextId.split(":") : null;
     const mainFrame = !frameId || frameId === "main";
     // The runtime's own isolated helper world for the top-level document. Only
     // contexts this router created for that world may be addressed directly.
     if (mainFrame && method === "Page.createIsolatedWorld" && params.worldName === AGENT_WORLD && typeof params.frameId === "string") {
-      const root = String(record(record(record(await this.request(tabId, "Page.getFrameTree", {}, deadlineAt)).frameTree).frame).id ?? "");
-      if (root && root === params.frameId) {
-        const result = record(await this.request(tabId, method, { frameId: root, worldName: AGENT_WORLD, grantUniveralAccess: false }, deadlineAt));
-        if (typeof result.executionContextId === "number") {
-          const worlds = this.agentWorlds.get(tabId) ?? new Set<number>();
-          worlds.add(result.executionContextId); this.agentWorlds.set(tabId, worlds);
-        }
+      const setup = { deadlineAt, ownerId: options.ownerId };
+      const root = String(record(record(record(await this.request(tabId, "Page.getFrameTree", {}, deadlineAt, undefined, setup)).frameTree).frame).id ?? "");
+      if (root && (params.frameId === "main" || root === params.frameId)) {
+        const worlds = this.agentWorlds.get(tabId) ?? { generation: 0, contexts: new Map<number, number>() };
+        this.agentWorlds.set(tabId, worlds);
+        const { generation } = worlds;
+        const result = record(await this.request(tabId, method, { frameId: root, worldName: AGENT_WORLD, grantUniveralAccess: false }, deadlineAt, undefined, setup));
+        if (typeof result.executionContextId === "number") worlds.contexts.set(result.executionContextId, generation);
         return result;
       }
     }
-    const agentContext = mainFrame && typeof params.contextId === "number" && this.agentWorlds.get(tabId)?.has(params.contextId) === true &&
-      params.uniqueContextId === undefined && params.executionContextId === undefined;
-    if (!agentContext && (params.contextId !== undefined && !qualified || params.uniqueContextId !== undefined || params.executionContextId !== undefined) && (!frameId || frameId === "main")) fail("UNSUPPORTED_FRAME", "Use a discovered frameId to select an owned execution context.");
+    const worlds = this.agentWorlds.get(tabId);
+    const generation = mainFrame && typeof params.contextId === "number" && params.uniqueContextId === undefined && params.executionContextId === undefined
+      ? worlds?.contexts.get(params.contextId) : undefined;
+    const verifyWorld = () => {
+      if (generation !== undefined && (this.agentWorlds.get(tabId) !== worlds || generation !== worlds?.generation))
+        fail("STALE_CONTEXT", "The helper world expired before dispatch.");
+    };
+    verifyWorld();
+    if (method === VERIFIED_MOUSE_PRESS && generation === undefined) fail("STALE_TARGET", "The isolated click target expired. Observe the tab again.");
+    if (mainFrame && generation === undefined && (params.contextId !== undefined && !qualified || params.uniqueContextId !== undefined || params.executionContextId !== undefined)) fail("UNSUPPORTED_FRAME", "Use a discovered frameId to select an owned execution context.");
     const selected = frameId ?? (method === "Page.createIsolatedWorld" && typeof params.frameId === "string" ? params.frameId : qualified ? decodeURIComponent(qualified[1] ?? "") : typeof params.objectId === "string" ? this.objects.get(tabId)?.get(params.objectId) : undefined);
     if (method === "Page.getFrameTree") return this.tree(tabId, deadlineAt);
     const remember = (result: unknown) => {
@@ -129,7 +148,10 @@ export class FrameRouting {
       if (method === "Runtime.releaseObject" && typeof params.objectId === "string") this.objects.get(tabId)?.delete(params.objectId);
       return result;
     };
-    if (!selected || selected === "main") return remember(await this.request(tabId, method, params, deadlineAt));
+    const dispatchOptions = method === VERIFIED_MOUSE_PRESS ? { ...options, verifyCurrent: verifyWorld } : options;
+    const dispatch = (routed: Record<string, unknown>, sessionId?: string) =>
+      this.request(tabId, method, routed, deadlineAt, sessionId, dispatchOptions);
+    if (!selected || selected === "main") return remember(await dispatch(params));
     const route = await this.route(tabId, selected, deadlineAt);
     for (let ancestor: Route | undefined = route; ancestor; ancestor = ancestor.parentId ? this.frames.get(tabId)?.get(ancestor.parentId) : undefined) if (ancestor.url !== "about:srcdoc") checkUrl(ancestor.url);
     if (method === "Page.createIsolatedWorld") return { executionContextId: `frame-context:${encodeURIComponent(selected)}:${await this.world(tabId, route, deadlineAt)}` };
@@ -143,10 +165,10 @@ export class FrameRouting {
     if (method === "Runtime.callFunctionOn" && !params.objectId) params.executionContextId = await this.world(tabId, route, deadlineAt);
     if (method.startsWith("Input.dispatchMouse") && typeof params.x === "number" && typeof params.y === "number") {
       const point = await this.point(tabId, route, { x: params.x, y: params.y }, checkUrl, deadlineAt);
-      return this.request(tabId, method, { ...params, ...point }, deadlineAt);
+      return dispatch({ ...params, ...point });
     }
     // Keyboard input is sent to the owning tab after focus was established in the selected frame.
-    return remember(await this.request(tabId, method, params, deadlineAt, method.startsWith("Input.") ? undefined : route.sessionId));
+    return remember(await dispatch(params, method.startsWith("Input.") ? undefined : route.sessionId));
   }
   private async point(tabId: number, initial: Route, point: { x: number; y: number }, checkUrl: (url: string) => void, deadlineAt: number) {
     let current = initial;

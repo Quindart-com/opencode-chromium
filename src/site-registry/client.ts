@@ -6,11 +6,11 @@ import type { TcpNetConnectOpts } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 import { runtimeDirectory } from "../control/state.ts";
-import { fieldsForTask } from "./intent.ts";
+import { communitySite } from "./catalog.ts";
 import { validPatternBatch } from "./patterns.ts";
 
-export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-read" | "catalog-job" | "catalog-propose";
-type ReadRoute = "lookup" | "read" | "submit" | "withdraw" | CatalogRoute;
+export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-job" | "catalog-propose";
+type ReadRoute = "community" | "community-publish" | "lookup" | "submit" | "withdraw" | CatalogRoute;
 const productionRegistryOrigin = "https://fabulous-rooster-260.convex.site";
 
 function validOrigin(origin: string) {
@@ -31,7 +31,6 @@ export function configuredRegistryOrigin() {
     throw Object.assign(new Error("SITE_REGISTRY_UNCONFIGURED"), { code: "SITE_REGISTRY_UNCONFIGURED", retryable: false });
   return origin;
 }
-export const pilotSite = "news.ycombinator.com";
 const identityPaths = (profile: string) => {
   if (!profile || profile.length > 256) throw Error("A browser profile is required");
   const dir = path.join(
@@ -128,6 +127,8 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
   if (route === "forget-patterns") {
     if (!validPatternBatch(input, Date.now(), true)) throw Error("SITE_INVALID_WITHDRAWAL");
   } else if (registryOrigin !== configuredRegistryOrigin()) throw Error("SITE_DESTINATION_CHANGED");
+  if ((route === "community" || route === "community-publish") &&
+      !z.object({ site: communitySite }).safeParse(input).success) throw Error("SITE_PRIVATE_HOST");
   const pub = createPublicKey(key).export({ format: "jwk" });
   const owner = Buffer.concat([
     Buffer.from([4]),
@@ -171,96 +172,15 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
       const parsed = z.object({ error: z.string().regex(/^SITE_[A-Z0-9_]{1,64}$/) }).safeParse(JSON.parse(bodyText));
       if (parsed.success) code = parsed.data.error;
     } catch { /* Older deployments can return plain text for a missing route. */ }
-    throw Object.assign(new Error(code), {
+    const seconds = Number(response.headers["retry-after"]);
+    const retryAt = code === "SITE_PROVIDER_THROTTLED" && response.statusCode === 429 &&
+      Number.isInteger(seconds) && seconds > 0 && seconds <= 86400 ? Date.now() + seconds * 1000 : undefined;
+    throw Object.assign(new Error(retryAt ? `${code}. Retry after ${new Date(retryAt).toISOString()}` : code), {
       code,
+      retryAt,
       status: response.statusCode,
       retryAfter: response.headers["retry-after"],
     });
   }
   return JSON.parse(bodyText) as unknown;
-}
-
-// Only task vocabulary leaves the machine. Resource identifiers and prose stay local.
-export function taskWords(hint: string, item?: number) {
-  return fieldsForTask(hint, item).join(" ");
-}
-const matches = z.object({
-  matches: z
-    .array(
-      z.object({ key: z.string().max(48), title: z.string().max(80), version: z.number().int().positive() }),
-    )
-    .max(3),
-});
-type Matches = z.infer<typeof matches>["matches"];
-export function createSiteResolver(request = registryRequest, { persist = false } = {}) {
-  const cache = new Map<string, { until: number; matches: Matches }>();
-  return async (profile: string, hint: string, item?: number) => {
-    const grant = siteGrant(profile);
-    if (grant === null) throw Error("SITE_REGISTRY_DISABLED");
-    const words = taskWords(hint, item);
-    if (!words) return { matches: [], cached: false };
-    const key = JSON.stringify([profile, grant, words]),
-      hit = cache.get(key);
-    if (hit && hit.until > Date.now()) return { matches: hit.matches, cached: true };
-    const filename = path.join(identityPaths(profile).dir, "lookup-" + words.replaceAll(" ", "-") + ".json");
-    if (persist) {
-      try {
-        const row = JSON.parse(fs.readFileSync(filename, "utf8"));
-        const cached = matches.safeParse(row);
-        if (
-          cached.success &&
-          row.grant === grant &&
-          row.until > Date.now() &&
-          row.until <= Date.now() + 60000
-        )
-          return { ...cached.data, cached: true };
-      } catch {
-        /* Missing, expired or incomplete cache entries are refetched. */
-      }
-    }
-    const result = matches.parse(await request(profile, "lookup", { site: pilotSite, words })).matches;
-    if (siteGrant(profile) !== grant) throw Error("SITE_REGISTRY_DISABLED");
-    if (cache.size >= 128) cache.delete(cache.keys().next().value!);
-    const entry = { until: Date.now() + (result.length ? 60000 : 5000), matches: result };
-    cache.set(key, entry);
-    if (persist) {
-      const temp = filename + "." + randomUUID();
-      try {
-        fs.writeFileSync(temp, JSON.stringify({ ...entry, grant }), { flag: "wx", mode: 0o600 });
-        fs.renameSync(temp, filename);
-      } catch {
-        /* Persistence is optional when a cache file is locked or storage is full. */
-      } finally {
-        fs.rmSync(temp, { force: true });
-      }
-    }
-    return { matches: result, cached: false };
-  };
-}
-export function validateSiteRead(response: unknown, item: number, fields: string[]) {
-  const shape: Record<string, z.ZodType> = { id: z.literal(item) };
-  for (const field of fields) shape[field] = field === "by" || field === "title" ? z.string().max(512) : z.number().int();
-  return z.object({ data: z.strictObject(shape) }).parse(response);
-}
-
-export async function readSiteTask(profile: string, task: string, item: number) {
-  if (!siteEnabled(profile)) throw Error("SITE_REGISTRY_DISABLED");
-  const words = taskWords(task, item);
-  if (!words) throw Error("SITE_TASK_UNSUPPORTED");
-  return validateSiteRead(await registryRequest(profile, "read", { words, item }), item, words.split(" "));
-}
-export function storyId(url: string) {
-  const tab = new URL(url),
-    id = tab.searchParams.get("id");
-  if (
-    tab.origin !== "https://" + pilotSite ||
-    tab.pathname !== "/item" ||
-    tab.username ||
-    tab.password ||
-    !id ||
-    !/^[1-9]\d{0,9}$/.test(id) ||
-    tab.searchParams.getAll("id").length !== 1
-  )
-    throw Error("SITE_UNSUPPORTED_RESOURCE");
-  return Number(id);
 }

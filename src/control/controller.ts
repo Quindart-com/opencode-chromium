@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { harnessAvailability } from "../management/harnesses.ts";
 import { CONTROL_METHODS,type ComponentVersion,type ControlCapabilities,type ControlStatus } from "../shared/control-protocol.ts";
 import { CONTROL_PROTOCOL_VERSION } from "../shared/product.ts";
 import { desiredRuntime } from "../shared/runtime-config.ts";
@@ -25,6 +26,7 @@ export function createController({ dir, online }: { dir: string; online?: () => 
   const jobs = createControlJobs({ dir });
   const updater = createRuntimeUpdater({ dir, online });
   const capabilities: ControlCapabilities = { protocolVersion: CONTROL_PROTOCOL_VERSION,methods: CONTROL_METHODS,activation: "blue-green",majorUpgradeApproval: true,rollback: true };
+  let inventory: { rows: Promise<ReturnType<typeof harnessAvailability>>; until: number } | undefined;
 
   function status(params: Record<string, unknown> = {}): ControlStatus {
     const activation = parseRuntimeActivation(JSON.parse(fs.readFileSync(path.join(dir, "runtime.json"), "utf8")) as unknown);
@@ -50,6 +52,13 @@ export function createController({ dir, online }: { dir: string; online?: () => 
 
   async function handle(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     if (method === "control.capabilities") return capabilities;
+    if (method === "control.harnesses") {
+      if (!inventory || inventory.until <= Date.now()) {
+        const rows = import("../management/harnesses.ts").then(module => module.harnessAvailability());
+        inventory = { rows, until: Date.now() + 30_000 };
+      }
+      return inventory.rows;
+    }
     if (method === "control.status") return status(params);
     if (method === "control.update") return jobs.start("update", { approvedMajor: params.approvedMajor === true });
     if (method === "control.job") return jobs.status(typeof params.id === "string" ? params.id : undefined);

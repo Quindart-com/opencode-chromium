@@ -20,9 +20,11 @@ export function runRecoveryDoctor(profileId?: string | null): Promise<Report> {
       env: { ...process.env, OPENCODE_BROWSER_SKIP_RECOVERY: "1" } }, (_error, stdout) => {
       let report: Record<string, unknown> = {};
       try { report = record(JSON.parse(stdout)); } catch { /* Failed diagnostics retain the original operation error. */ }
+      const next = Array.isArray(report.checks) ? report.checks.map(record).find(check => check.ok === false && typeof check.next === "string" && check.next)?.next : undefined;
+      const repair = typeof next === "string" ? next : "Run the doctor command in a permitted local terminal, inspect its checks, repair the identified layer, then verify once.";
       resolve({ attempted: true, command: RECOVERY_COMMAND, healthy: report.ok === true,
         repaired: typeof report.removed === "number" ? report.removed : 0,
-        next: report.ok === true ? "Connection responds. Inspect the original session before retrying an uncertain action." : "Run the doctor command in a permitted local terminal, inspect its checks, repair the identified layer, then verify once. Do not repeat the failed mutation unchanged." });
+        next: report.ok === true ? "Connection responds. Inspect the original session before retrying an uncertain action." : `${repair} Do not repeat the failed mutation unchanged.` });
     });
   });
   if (checks.size >= 32) checks.delete(checks.keys().next().value!);
@@ -34,9 +36,11 @@ export function sessionTabs(value: unknown): Record<string, unknown>[] | null {
   const tabs = record(value).tabs;
   return Array.isArray(tabs) && tabs.every(tab => Number.isSafeInteger(record(tab).id)) ? tabs.map(record) : null;
 }
-export function reconciledTab(before: Record<string, unknown>[], after: Record<string, unknown>[], creationRequestId: string) {
+export function reconciledTab(before: Record<string, unknown>[], after: Record<string, unknown>[], creationRequestId: string, reuseUrl?: string) {
   const ids = new Set(before.map(tab => tab.id));
   const added = after.filter(tab => !ids.has(tab.id));
-  const matching = added.filter(tab => tab.creationRequestId === creationRequestId && tab.origin === "agent" && tab.url === "about:blank");
+  const matching = added.filter(tab => tab.creationRequestId === creationRequestId && (
+    (tab.origin === "agent" && tab.url === "about:blank") ||
+    (reuseUrl && tab.origin === "user" && typeof tab.url === "string" && URL.parse(tab.url)?.href === reuseUrl)));
   return matching.length === 1 ? matching[0] : null;
 }

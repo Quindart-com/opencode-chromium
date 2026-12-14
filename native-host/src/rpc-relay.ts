@@ -8,6 +8,8 @@ type RpcSocket = Pick<Writable, "write" | "on" | "destroy">;
 export interface RelayState { startedAt: string; ipcPath?: string; profile: (ProfileRegistration & { uploadConsentVersion?: number }) | null; nativeHostVersion?: string; lastExtensionMessageAt?: string }
 type PendingRequest = { socket: RpcSocket; clientId: RpcId; timeout: ReturnType<typeof setTimeout>; leave?: () => void; disconnected?: boolean };
 type ExtensionWriter = (message: object) => unknown | Promise<unknown>;
+type LocalHandler = (method: string, params: Record<string, unknown>, fromExtension: boolean) => unknown | Promise<unknown>;
+type ProfileHandler = (profile: ProfileHello) => void | Promise<void>;
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_RELAY_TIMEOUT_MS = 30000;
@@ -50,10 +52,10 @@ export class RpcRelay {
   #pendingBySocket = new Map<RpcSocket, Set<number>>();
   #nextRequestId = 1;
   #state: RelayState;
-  #onProfile: ((profile: ProfileHello) => void) | undefined;
-  #localHandler: ((method: string, params: Record<string, unknown>) => unknown | Promise<unknown>) | undefined;
+  #onProfile: ProfileHandler | undefined;
+  #localHandler: LocalHandler | undefined;
   #hostPending = new Map<number, { resolve(value: unknown): void; reject(error: unknown): void; timer: ReturnType<typeof setTimeout> }>();
-  constructor({ extensionWriter, state, onProfile, localHandler, admit, canDisconnect = () => true, connectionDetails = () => ({}) }: { extensionWriter: ExtensionWriter; state: RelayState; onProfile?(profile: ProfileHello): void; localHandler?(method: string, params: Record<string, unknown>): unknown | Promise<unknown>; admit?(): Promise<() => void>; canDisconnect?(): boolean; connectionDetails?(): Record<string, unknown> }) {
+  constructor({ extensionWriter, state, onProfile, localHandler, admit, canDisconnect = () => true, connectionDetails = () => ({}) }: { extensionWriter: ExtensionWriter; state: RelayState; onProfile?: ProfileHandler; localHandler?: LocalHandler; admit?(): Promise<() => void>; canDisconnect?(): boolean; connectionDetails?(): Record<string, unknown> }) {
     this.#extensionWriter = extensionWriter;
     this.#state = state;
     this.#onProfile = onProfile;
@@ -193,7 +195,7 @@ export class RpcRelay {
     }
 
     if (message?.method && message.id !== undefined) {
-      const local = await this.#handleLocalMethod(message.method, message.params ?? {});
+      const local = await this.#handleLocalMethod(message.method, message.params ?? {}, false);
       if (local.handled) {
         await writeFrame(socket, local.error ? {
           jsonrpc: JSON_RPC_VERSION,
@@ -233,10 +235,10 @@ export class RpcRelay {
     await this.#extensionWriter(message);
   }
 
-  async #handleLocalMethod(method: string, params: Record<string, unknown>) {
+  async #handleLocalMethod(method: string, params: Record<string, unknown>, fromExtension: boolean) {
     if (!this.#localHandler) return { handled: false };
     try {
-      const result = await this.#localHandler(method, params);
+      const result = await this.#localHandler(method, params, fromExtension);
       return result === undefined ? { handled: false } : { handled: true, result };
     } catch (error) {
       const fields = record(error);
@@ -304,7 +306,7 @@ export class RpcRelay {
       return;
     }
 
-    this.#onProfile?.(profile);
+    await this.#onProfile?.(profile);
     if (message.id !== undefined) {
       await this.#extensionWriter({ jsonrpc: JSON_RPC_VERSION, id: message.id, result: { registered: true, ...this.#versions() } });
     }
@@ -361,7 +363,7 @@ export class RpcRelay {
       return;
     }
 
-    const local = await this.#handleLocalMethod(message.method, message.params ?? {});
+    const local = await this.#handleLocalMethod(message.method, message.params ?? {}, true);
     if (local.handled) {
       await this.#extensionWriter(local.error ? {
         jsonrpc: JSON_RPC_VERSION,
