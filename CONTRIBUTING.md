@@ -65,7 +65,11 @@ Changes to extension permissions, native messaging, file upload behavior, clipbo
 
 ## Releases
 
-`package.json` is the only manually managed release version. Use `npm version <version> --no-git-tag-version`; the version lifecycle synchronizes Codex's required literal manifest version. The build also synchronizes it, and CI checks for drift before building. Extension manifests derive their version from the package. Add the complete release notes at `docs/releases/<version>.md`. Run the complete release gate before merging:
+`package.json` owns the release version. Run `npm version <version> --no-git-tag-version` and commit the updated `.codex-plugin/plugin.json` and `server.json` alongside it. The build also synchronizes these files, and CI checks for drift before building. Extension manifests derive their version from the package.
+
+After verifying the public npm tarball, the release workflow publishes `server.json` to the official MCP Registry using GitHub OIDC. Keep the exact GitHub organization spelling in both `mcpName` and the registry name. If registry publication fails, rerun the failed job on the same release commit. An identical active version is safe to retry.
+
+Add the complete release notes at `docs/releases/<version>.md`. Run the complete release gate before merging:
 
 ```bash
 bun run build

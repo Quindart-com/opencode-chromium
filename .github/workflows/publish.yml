@@ -47,7 +47,7 @@ jobs:
     if: needs.release-metadata.outputs.should_release == 'true'
     needs: release-metadata
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     outputs:
       chrome_sha256: ${{ steps.archives.outputs.chrome_sha256 }}
       firefox_sha256: ${{ steps.archives.outputs.firefox_sha256 }}
@@ -148,12 +148,12 @@ jobs:
 
       - name: Verify public npm artifact integrity
         shell: bash
-        timeout-minutes: 8
+        timeout-minutes: 20
         env:
           VERSION: ${{ needs.release-metadata.outputs.version }}
         run: |
           # npm can accept a publish before the version is visible to public readers.
-          for attempt in {1..30}; do
+          for attempt in {1..75}; do
             if actual=$(npm view "opencode-chromium@$VERSION" dist.integrity \
               --prefer-online --fetch-retries=0 --fetch-timeout=5000) && [[ -n "$actual" ]]; then
               if [[ "$actual" == "$INTEGRITY" ]]; then exit 0; fi
@@ -161,10 +161,37 @@ jobs:
               printf 'Expected %s\nReceived %s\n' "$INTEGRITY" "$actual" >&2
               exit 1
             fi
-            if (( attempt < 30 )); then sleep 10; fi
+            if (( attempt < 75 )); then sleep 10; fi
           done
-          echo "::error::npm did not return a public integrity for opencode-chromium@$VERSION after 30 attempts."
+          echo "::error::npm did not return a public integrity for opencode-chromium@$VERSION after 75 attempts."
           exit 1
+
+  mcp-registry:
+    name: Publish to the official MCP Registry
+    if: needs.release-metadata.outputs.should_release == 'true'
+    needs: [release-metadata, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify publisher and publish the tested version
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/modelcontextprotocol/registry/releases/download/v1.8.33/mcp-publisher_linux_amd64.tar.gz -o publisher.tar.gz
+          echo '826bc9bcb14468966d32860c3009b1f47457ada2a07315d33e7a48efebb423d2  publisher.tar.gz' | sha256sum -c -
+          tar xzf publisher.tar.gz mcp-publisher
+          manifest="$GITHUB_WORKSPACE/server.json"
+          ./mcp-publisher validate "$manifest"
+          ./mcp-publisher wait-for-npm --timeout 5m "$manifest"
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing "$manifest"
 
   github-release:
     name: Create GitHub release
