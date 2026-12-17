@@ -16,11 +16,11 @@ runs:
       env:
         PLAYWRIGHT_VERSION: ${{ steps.playwright.outputs.version }}
       run: |
-        if [[ "$PLAYWRIGHT_VERSION" != 1.65.2 ]]; then
+        if [[ "$PLAYWRIGHT_VERSION" != 1.66.0 ]]; then
           echo '::error::Update the Chromium revision and SHA-256 checksums for the new Playwright version.'
           exit 1
         fi
-        base=https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64
+        base=https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64
         archives="$RUNNER_TEMP/playwright-chromium-archives"
         mkdir -p "$archives"
         cd "$archives"
@@ -30,10 +30,10 @@ runs:
           fi
         done
         sha256sum --check --strict <<'CHECKSUMS'
-        370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596  chrome-linux64.zip
-        77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458  chrome-headless-shell-linux64.zip
+        ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88  chrome-linux64.zip
+        0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b  chrome-headless-shell-linux64.zip
         CHECKSUMS
         browsers=$(mktemp -d "$RUNNER_TEMP/playwright-chromium.XXXXXX")
-        unzip -q chrome-linux64.zip -d "$browsers/chromium-1255"
-        unzip -q chrome-headless-shell-linux64.zip -d "$browsers/chromium_headless_shell-1255"
+        unzip -q chrome-linux64.zip -d "$browsers/chromium-1259"
+        unzip -q chrome-headless-shell-linux64.zip -d "$browsers/chromium_headless_shell-1259"
         echo "PLAYWRIGHT_BROWSERS_PATH=$browsers" >> "$GITHUB_ENV"
