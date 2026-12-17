@@ -44,6 +44,12 @@ jobs:
           hdiutil attach ladybird.dmg -mountpoint "$PWD/ladybird-mount" -nobrowse -readonly
           trap 'hdiutil detach "$PWD/ladybird-mount"' EXIT
           ditto ladybird-mount/Ladybird.app "Ladybird Test/Ladybird.app"
-          export LADYBIRD_TEST_DRIVER="$PWD/Ladybird Test/Ladybird.app/Contents/MacOS/WebDriver"
-          test -x "$LADYBIRD_TEST_DRIVER"
+          app="$PWD/Ladybird Test/Ladybird.app/Contents"
+          export LADYBIRD_TEST_DRIVER
+          LADYBIRD_TEST_DRIVER=$(find "$app" -type f \( -name ladybird-driver -o -name WebDriver \) -print -quit)
+          if [[ ! -x "$LADYBIRD_TEST_DRIVER" ]]; then
+            echo "::error::No executable Ladybird driver found in the macOS bundle"
+            ls -la "$app/MacOS"
+            exit 1
+          fi
           node "$GITHUB_WORKSPACE/scripts/verify-ladybird.js"
