@@ -39,8 +39,8 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           mkdir ladybird-mount "Ladybird Test"
-          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://download.ladybird.org/macos/2026.47.7/ladybird-2026.47.7-macOS-arm64.dmg -o ladybird.dmg
-          echo 'd3647babc442aca475354b19158045cd5b5f40f4be92fe55762be8eb90727ed8  ladybird.dmg' | shasum -a 256 --check
+          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://download.ladybird.org/macos/2026.51.1/ladybird-2026.51.1-macOS-arm64.dmg -o ladybird.dmg
+          echo '7a7834b15ea0b2f65c9be26799f580efdae5d62b362d45bcf95695a949612b09  ladybird.dmg' | shasum -a 256 --check
           hdiutil attach ladybird.dmg -mountpoint "$PWD/ladybird-mount" -nobrowse -readonly
           trap 'hdiutil detach "$PWD/ladybird-mount"' EXIT
           ditto ladybird-mount/Ladybird.app "Ladybird Test/Ladybird.app"
