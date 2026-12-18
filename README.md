@@ -6,6 +6,7 @@
 <a href="https://www.npmjs.com/package/opencode-chromium"><img alt="npm downloads" src="https://img.shields.io/npm/dw/opencode-chromium?color=2563eb"></a>
 <a href="https://github.com/Quindart-com/opencode-chromium/discussions"><img alt="Community" src="https://img.shields.io/badge/community-discussions-2563eb?logo=github"></a>
 <a href="https://glama.ai/mcp/servers/Quindart-com/opencode-chromium"><img alt="Glama MCP server listing" src="https://glama.ai/mcp/servers/Quindart-com/opencode-chromium/badges/score.svg"></a>
+<a href="https://serverdex.io/server/io-github-quindart-com-opencode-chromium?utm_source=badge"><img alt="Opencode Chromium — listed on Serverdex" src="https://serverdex.io/brand/badge.svg" width="123" height="40" loading="lazy"></a>
 <a href="https://mcpservers.org/servers/quindart-com/opencode-chromium"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
 </p>
 <p align="center">
