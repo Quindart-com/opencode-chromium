@@ -11,6 +11,7 @@ const DOM_QUIET_MS = 500;
 // The automatic wait after an action only needs the page's immediate reaction. An explicitly
 // requested quiet window keeps the longer interval.
 const IMPLICIT_QUIET_MS = 250;
+const IMPLICIT_CHANGING_LIMIT_MS = 1000;
 export async function settleBrowserStep(runtime: RuntimePort, step: Step, tabId: number, prior: Map<string, unknown>, session: RuntimeSession) {
   const spec = step.settle ?? (automatic.has(step.action) ? { condition: "dom-quiet" as const } : null);
   if (!spec) return null;
@@ -21,6 +22,7 @@ export async function settleBrowserStep(runtime: RuntimePort, step: Step, tabId:
   const quietMs = step.settle ? DOM_QUIET_MS : IMPLICIT_QUIET_MS;
   return runtime.operationScope.run({ frameId: target.frameId ?? nodeFrameId(target.nodeId), deadlineAt }, async () => {
     let signature = "", changedAt = started, cheap = true, observedChanges = 0;
+    let lastObservedState: "present" | "absent" | "text_mismatch" | "unknown" = "unknown";
     do {
       let passed: boolean;
       let pollAfterMs = 100;
@@ -41,11 +43,13 @@ export async function settleBrowserStep(runtime: RuntimePort, step: Step, tabId:
           }
           // Live tickers can change indefinitely. End the implicit wait with an explicit
           // unsettled result. An explicitly requested quiet window keeps its full budget.
-          if (!step.settle && observedChanges >= 2 && now - started >= 1000 && age < quietMs)
+          const liveCheckMs = !step.settle && observedChanges >= 2 && age < quietMs
+            ? IMPLICIT_CHANGING_LIMIT_MS - (now - started) : Infinity;
+          if (liveCheckMs <= 0)
             return { condition: spec.condition, settled: false, reason: "page_still_changing" };
           const remaining = quietMs - Math.min(now - changedAt, age);
           passed = remaining <= 0;
-          pollAfterMs = Math.max(1, Math.ceil(remaining));
+          pollAfterMs = Math.max(1, Math.ceil(Math.min(remaining, liveCheckMs)));
         } else {
           cheap = false;
           const snapshot = record(await runtime.invoke("browser_dom_snapshot", { tabId }, session.sessionId));
@@ -55,28 +59,47 @@ export async function settleBrowserStep(runtime: RuntimePort, step: Step, tabId:
           const state = record(observation);
           passed = Date.now() - changedAt >= quietMs && (typeof state.lastMutationAgeMs !== "number" || state.lastMutationAgeMs >= quietMs);
         }
-      } else if (spec.condition === "exists" || spec.condition === "not-exists") {
-        if (target.selector) {
-          const value = await runtime.invoke("browser_locator_count", { tabId, selector: target.selector }, session.sessionId);
-          passed = spec.condition === "exists" ? value.count > 0 : value.count === 0;
-        } else if (target.nodeId) {
-          try { await runtime.invoke("browser_page_inspect", { tabId, nodeId: target.nodeId }, session.sessionId); passed = spec.condition === "exists"; }
-          catch (error) { if (!/STALE_TARGET|detached|not found|Unknown DOM node/i.test(String(error))) throw error; passed = spec.condition === "not-exists"; }
-        } else throw new Error(`settle condition "${spec.condition}" requires a target selector or nodeId`);
       } else {
-        if (!target.selector) throw new Error('settle condition "contains" requires a target selector');
         try {
-          const value = await runtime.invoke("browser_locator_text", { tabId, selector: target.selector }, session.sessionId);
-          passed = value.text.includes(spec.value ?? "");
+          if (spec.condition === "exists" || spec.condition === "not-exists") {
+            if (target.selector) {
+              const value = await runtime.invoke("browser_locator_count", { tabId, selector: target.selector }, session.sessionId);
+              lastObservedState = value.count > 0 ? "present" : "absent";
+            } else if (target.nodeId) {
+              try {
+                await runtime.invoke("browser_page_inspect", { tabId, nodeId: target.nodeId }, session.sessionId);
+                lastObservedState = "present";
+              } catch (error) {
+                const code = record(error).code;
+                if (code !== "STALE_TARGET" && code !== "NODE_NOT_FOUND" &&
+                  (code !== undefined || !/STALE_TARGET|detached|not found|Unknown DOM node/i.test(String(error)))) throw error;
+                lastObservedState = "absent";
+              }
+            } else throw new Error(`settle condition "${spec.condition}" requires a target selector or nodeId`);
+            passed = lastObservedState === (spec.condition === "exists" ? "present" : "absent");
+          } else {
+            if (!target.selector) throw new Error('settle condition "contains" requires a target selector');
+            try {
+              const value = await runtime.invoke("browser_locator_text", { tabId, selector: target.selector }, session.sessionId);
+              passed = value.text.includes(spec.value ?? "");
+              lastObservedState = "text_mismatch";
+            } catch (error) {
+              if (record(error).code !== "TARGET_NOT_FOUND") throw error;
+              lastObservedState = "absent";
+              passed = false;
+            }
+          }
         } catch (error) {
-          if (record(error).code !== "TARGET_NOT_FOUND") throw error;
-          passed = false;
+          if (record(error).code === "TIMEOUT" && Date.now() >= deadlineAt) break;
+          throw error;
         }
       }
       if (passed) return { condition: spec.condition, settled: true };
       await new Promise(resolve => setTimeout(resolve, Math.min(pollAfterMs, Math.max(0, deadlineAt - Date.now()))));
     } while (Date.now() < deadlineAt);
     if (spec.condition === "dom-quiet") return { condition: spec.condition, settled: false, timedOut: true };
-    throw new BrowserRuntimeError(`Settle condition timed out: ${spec.condition}`, { code: "SETTLE_TIMEOUT", retryable: false, uncertain: false });
+    throw new BrowserRuntimeError(`Settle condition "${spec.condition}" timed out.`, {
+      code: "SETTLE_TIMEOUT", details: { condition: spec.condition, lastObservedState },
+    });
   });
 }

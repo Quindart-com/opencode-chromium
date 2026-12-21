@@ -124,7 +124,7 @@ Search and [Action Memory](docs/action-memory.md) run on your machine. Use **Set
 | Setting | Default | What it does |
 | --- | --- | --- |
 | [Cloud decision assistance](docs/DECISION-PROVIDERS.md) | Off | Lets Jev or Luna help choose a page control. Screenshot sharing requires separate permission. |
-| [Site APIs](docs/action-memory.md#named-page-operations) | Off | Enables public reads and sharing of verified site operations. With Action Memory recording, successful reads can also contribute usage counts. |
+| [Site APIs](docs/action-memory.md#named-page-operations) | Off | Enables public reads and submits saved site definitions for maintainer review. With Action Memory recording, successful reads can also contribute usage counts. |
 | [Anonymous diagnostics](docs/telemetry.md) | On where permitted | Sends reliability counters through Cloudflare Zaraz to Google Analytics. Firefox also requires the optional technical-data permission. |
 
 [Privacy policy](docs/PRIVACY.md) · [Security model](docs/security.md)

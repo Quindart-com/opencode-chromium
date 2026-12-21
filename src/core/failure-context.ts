@@ -1,6 +1,6 @@
 import { authorizationForError } from "../shared/authorization.ts";
 import { record } from "../shared/values.ts";
-import { classifyError,errorFlags,errorRecoveryFields } from "./errors.ts";
+import { classifyError,errorFlags,errorRecoveryFields,hideValidationReason } from "./errors.ts";
 
 // A failure has to say what went wrong and what to try next, and little else:
 // the code, a bounded message, and one actionable hint. Provider messages can be
@@ -17,13 +17,15 @@ const FAILURE_HINTS: Record<string, string> = {
   FRAME_TARGET_REQUIRED: "Discover frames with frames.list and pass target.frameId.",
   INVALID_REQUEST: "Check the step arguments with the selected profile and tab, then retry once.",
   STALE_TARGET: "Re-read the page and use a fresh nodeId, selector, or coordinates.",
-  SITE_PRIVATE_DEFINITION: "Use common words for operation and column names. Pick selectors without IDs, build hashes or account names, or keep this recipe local with site.save.",
-  SITE_PRIVATE_HOST: "Use localOnly:true on this hostname. It cannot be shared.",
+  SITE_PRIVATE_DEFINITION: "Use common names and site selectors. Remove account names, IDs and page values, then run site.test again.",
+  SITE_PRIVATE_HOST: "Site APIs require a public HTTPS hostname. Use ordinary browser tools on this page.",
   SITE_PAGE_CHANGED: "Check the current view. Use site.discover and site.test to repair stale selectors, or site.design for legacy fields.",
-  SITE_OPERATION_MISSING: "Use site.discover with the same localOnly setting to list available operations.",
+  SITE_OPERATION_MISSING: "Use site.discover to see operations available on the current page.",
   DEBUGGER_DETACHED: "Check the selected profile and session. The browser disconnected the debugger. Stop if the user cancelled it.",
-  SITE_STALE_REVISION: "Fetch the current mapping with site.design before submitting changes.",
-  SITE_UPDATE_PENDING: "Use site.design to review the pending mapping. Only confirm it if it matches this page.",
+  SITE_STALE_REVISION: "Use site.discover with inspect:true to refresh the mapping, then validate the operation again.",
+  SITE_UPDATE_PENDING: "A draft awaits maintainer review. Existing approved operations remain available.",
+  SITE_WRITE_APPROVAL_REQUIRED: "Use browser_run with one site.call for the concrete edit plan and follow the approval prompt.",
+  SITE_WRITE_IN_PROGRESS: "Wait for the current edit batch. Verify uncertain results on the page before retrying.",
   SITE_PROVIDER_THROTTLED: "Wait for the provider's retry time before requesting another public read.",
   TIMEOUT: "The browser did not answer in time. Check health and dialogs; the action may have run.",
   BROWSER_OPERATION_FAILED: "Re-read the page before retrying; do not repeat the same step unchanged.",
@@ -84,12 +86,12 @@ export function errorDetails(error: unknown) {
   const { code, message, interrupted } = classifyError(error, fields,
     /disconnect|closed target|(?:session|connection|socket|host).+(?:closed|ended)|websocket/i);
   const authorization = authorizationForError(code);
-  return {
+  return hideValidationReason({
     code,
     message: clip(message, FAILURE_MESSAGE_LIMIT),
     hint: fields.recovery ? "Read recovery results from the automatic CLI doctor. If unhealthy, run opencode-chromium doctor --repair-runtime --json and repair the reported layer; inspect uncertain actions before retrying." : failureHint(code),
     ...errorFlags(fields, interrupted),
     ...(authorization ? { authorization } : {}),
     ...errorRecoveryFields(fields),
-  };
+  });
 }

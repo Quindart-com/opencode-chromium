@@ -217,7 +217,14 @@ try {
     field.addEventListener("click", () => document.querySelector("#other-name").focus(), { once: true });
   });
   const redirected = await raw("browser_run", { memoryMode: "off", inputMode: "dom", steps: [{ ...fillName, value: "Second name" }] });
-  assert.equal(redirected.results[0].error?.code, "TARGET_NOT_FOCUSABLE", JSON.stringify(redirected));
+  assert.equal(redirected.ok, false, JSON.stringify(redirected));
+  const { code, executionState, uncertain, retryable } = redirected.results[0].error;
+  assert.deepEqual({ code, executionState, uncertain, retryable }, {
+    code: "INPUT_VERIFICATION_FAILED", executionState: "unknown", uncertain: true, retryable: false,
+  });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "other-name");
+  assert.equal(await page.locator("#display-name").inputValue(), displayName);
+  assert.equal(await page.locator("#other-name").inputValue(), "Other name");
   assert.deepEqual(await page.evaluate(() => window.preferenceJournal), expectedJournal);
   checked("background fill by read ref commits the intended value and stops on redirected focus");
 

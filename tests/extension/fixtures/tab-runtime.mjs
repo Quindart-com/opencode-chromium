@@ -140,10 +140,13 @@ export function createAuditBrowser(engine = "chrome", evaluate) {
           tabs.delete(id);
           onRemoved.emit(id);
         },
-        sendMessage: async () => {},
+        sendMessage: async (id, state) => {
+          effects.push({ method: "cursor", id, visible: state.visible });
+          await pauseIfRequested(state.visible ? "cursor.show" : "cursor.hide");
+        },
         get: async id => {
           reads.tab++;
-          if (!tabs.has(id)) throw new Error("No synthetic tab");
+          if (!tabs.has(id)) throw new Error(`No tab with id: ${id}.`);
           const barrier = pendingReads.get(id);
           if (barrier && barrier.skip-- === 0) {
             pendingReads.delete(id);
@@ -191,9 +194,11 @@ export function createAuditBrowser(engine = "chrome", evaluate) {
           if (patch.color === "blue") await pauseIfRequested("reviewGrouping");
         },
       },
+      scripting: { executeScript: async () => { await pauseIfRequested("script"); return []; } },
       debugger: {
         onEvent: debuggerEvent, onDetach: debuggerDetach,
         attach: async ({ tabId }) => {
+          await pauseIfRequested("attach");
           attached.add(tabId);
           effects.push({ method: "attach", id: tabId });
         },
@@ -204,6 +209,10 @@ export function createAuditBrowser(engine = "chrome", evaluate) {
         },
         sendCommand: ({ tabId }, method, params, done) => {
           effects.push({ method, id: tabId });
+          if (pendingOperations.has(method)) {
+            void pauseIfRequested(method).then(() => done({}));
+            return;
+          }
           if (evaluate && method === "Page.getFrameTree") return done({ frameTree: { frame: { id: "main" } } });
           if (evaluate && method === "Page.createIsolatedWorld") return done({ executionContextId: 7 });
           if (evaluate && method === "Runtime.evaluate") return done(evaluate(params));
@@ -226,14 +235,13 @@ export function createAuditBrowser(engine = "chrome", evaluate) {
       },
     };
     if (engine === "firefox") {
-      auditBrowser.scripting = { executeScript: async () => [] };
       delete auditBrowser.tabGroups;
       delete auditBrowser.tabs.group;
       delete auditBrowser.tabs.ungroup;
     }
     runInNewContext(engine === "firefox" ? await bundle(engine) : chromium, {
       auditBrowser, addEventListener() {}, navigator: { userAgent: "Chrome/1", onLine: true },
-      crypto, URL, URLSearchParams, setTimeout, clearTimeout, console,
+      crypto, URL, URLSearchParams, TextEncoder, setTimeout, clearTimeout, console,
     }, { filename: "synthetic-extension.js" });
     await connected.promise;
     call = (method, session_id, params = {}) => {

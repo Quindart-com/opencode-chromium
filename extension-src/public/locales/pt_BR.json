@@ -1,7 +1,7 @@
 {
   "siteApisUpdateRequired": "Atualize o runtime para gerenciar as APIs de sites.",
   "generateApisTitle": "Gerar APIs",
-  "generateApisHelp": "Cole no agente para testar e compartilhar a API.",
+  "generateApisHelp": "Cole no agente para testar e enviar as definições para revisão.",
   "apiPromptSites": "Sites para gerar APIs",
   "apiPromptCopy": "Copiar prompt",
   "apiPromptCopied": "Copiado. Cole no seu agente.",
@@ -47,7 +47,8 @@
   "diagnosticsLoadFail": "Reconecte a ponte do navegador para carregar as configurações de diagnóstico.",
   "diagnosticsSaveFail": "Não foi possível salvar as configurações de diagnóstico. Tente novamente.",
   "siteApis": "APIs de sites",
-  "siteApisDescription": "Leia dados públicos e publique automaticamente as definições de API verificadas por site. A gravação de ações compartilha a categoria ou o número de leituras.",
+  "siteApiAvailable": "API do site disponível",
+  "siteApisDescription": "Leia dados públicos e publique automaticamente as definições de API verificadas por site. A gravação de ações compartilha a categoria ou o número de leituras. Ao abrir o painel, o registro é consultado pelo nome de host HTTPS público da aba ativa.",
   "siteSettingsSaveFail": "Não foi possível salvar o ajuste de APIs de sites. Tente novamente.",
   "diagnosticsBrowserPermission": "Permita o compartilhamento de dados técnicos no Firefox para ativar os diagnósticos.",
   "extensionName": "opencode-chromium",

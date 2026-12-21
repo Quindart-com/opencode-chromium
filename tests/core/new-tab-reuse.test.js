@@ -38,7 +38,7 @@ const steps = [{ action: "navigate", url: "https://console.example.test/admin/gr
 
 test("site operations never allocate tabs, even on missing selection, mixed chains and retries", async () => {
   const { runtime, requests, executed, close } = runtimeWithTabs([]);
-  const site = { action: "capability", capability: "site.discover", input: { localOnly: true } };
+  const site = { action: "capability", capability: "site.discover", input: {} };
   const run = (tab, chain = [site]) => runtime.run({ sessionId: "s", tab, steps: chain });
   try {
     for (const tab of [undefined, { mode: "current" }, { mode: "new" }]) {

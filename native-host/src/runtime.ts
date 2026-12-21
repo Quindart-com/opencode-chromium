@@ -10,7 +10,9 @@ import { errorMessage } from "../../src/core/errors.ts";
 import { instanceIpcPath,isUnixSocketPath } from "../../src/shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 import { PRODUCT } from "../../src/shared/product.ts";
-import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
+import { configureSite, siteEnabled, siteGrant } from "../../src/site-registry/client.ts";
+import { communitySite } from "../../src/site-registry/catalog.ts";
+import { requestOperationCatalog } from "../../src/site-registry/operation-catalog.ts";
 import { normalizeProfileRegistration,readProfileRegistrations } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
@@ -39,7 +41,7 @@ const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVer
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
 let pendingProfileRegistration = Promise.resolve();
-const telemetry = createTelemetry({ environment: () => state.profile,
+const telemetry = createTelemetry({ environment: () => state.profile, hostVersion: nativeHostVersion,
   allowed: async () => {
     // Chromium has no browser-level diagnostics grant. Firefox must confirm its
     // current permission for each upload, so a disconnected Firefox fails closed.
@@ -53,7 +55,8 @@ let semantic: Promise<typeof import("./semantic-search.ts")> | undefined;
 function loadSemantic() {
   return semantic ??= import("./semantic-search.ts").then(search => {
     search.configureEmbeddingDiagnostics(sample => telemetry.record(runtimeSample("embedding", nativeHostVersion, {
-      ...sample, ...(sample.embedding_error ? { outcome: "failure", error_code: "OTHER" } : {}),
+      ...sample, ...(sample.embedding_error ? { outcome: "failure",
+        error_code: sample.embedding_error === "load_failed" ? "EMBEDDING_LOAD_FAILED" : "EMBEDDING_INFERENCE_FAILED" } : {}),
     })));
     return search;
   });
@@ -176,6 +179,15 @@ const relay: RpcRelay = new RpcRelay({
     if (method === "repositoryStar.confirm") {
       const { createRepositoryStar } = await import("./repository-star.ts");
       return createRepositoryStar().confirm();
+    }
+    if (method === "siteSettings.available") {
+      const profile = activeProfileId;
+      const input = z.strictObject({ site: communitySite }).safeParse(params);
+      const grant = fromExtension && profile && patterns?.grant(profile) ? siteGrant(profile) : null;
+      if (!profile || !grant || !input.success) return false;
+      const current = await requestOperationCatalog(profile, grant, input.data.site, { timeoutMs: 2000 });
+      return activeProfileId === profile && siteGrant(profile) === grant && Boolean(patterns?.grant(profile)) &&
+        Boolean(current.operations?.length || (current.pendingToken && current.pending?.length));
     }
     if (["siteSettings.status", "siteSettings.configureApis", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;
@@ -376,6 +388,7 @@ let shutdownStarted = false;
 function shutdownHost(reason: string|undefined, exitCode = 0) {
   if (shutdownStarted) return;
   shutdownStarted = true;
+  telemetry.beginShutdown();
   hostActivity.close();
   log(reason ?? "Native host shutting down");
   clearInterval(patternTimer);

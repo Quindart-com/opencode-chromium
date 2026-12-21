@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -154,6 +155,27 @@ test("model failure degrades to useful lexical results", withSemanticDirectory(a
   assert.equal(result.mode, "lexical");
   assert.equal(result.results[0].node_id, "node-2");
 }, { disableModel: true }));
+
+test("model preparation handles cache setup failure without an unhandled rejection", withSemanticDirectory((dir) => {
+  fs.writeFileSync(path.join(dir, "models"), "blocks cache directory creation");
+  const runtime = new URL("../../native-host/src/semantic-runtime.ts", import.meta.url);
+  const result = spawnSync(process.execPath, ["-e", `
+    import assert from "node:assert/strict";
+    import { setImmediate } from "node:timers/promises";
+    import { configureEmbeddingDiagnostics, loadState, prepareSemanticModelLocal } from ${JSON.stringify(runtime.href)};
+    const unhandled = [];
+    const observations = [];
+    configureEmbeddingDiagnostics(sample => observations.push(sample));
+    process.on("unhandledRejection", error => unhandled.push(error));
+    await assert.rejects(prepareSemanticModelLocal("snowflake-arctic-embed-xs"), { code: "EEXIST" });
+    await setImmediate();
+    assert.equal(loadState.state, "error");
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(observations.map(sample => [sample.embedding_error, sample.embedding_reason]), [["load_failed", "cache"]]);
+  `], { env: { ...process.env, AGENT_BROWSER_SEMANTIC_DIR: dir }, encoding: "utf8", timeout: 15000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+}));
 
 test("delete semantic model removes cached embedding and reranker directories", withSemanticDirectory(async (dir) => {
   setSemanticSettings({ enabled: true, modelId: "qwen3-0.6b-retrieval" });

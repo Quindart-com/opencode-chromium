@@ -1,17 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { funnelOperationSchema,telemetryBatchSchema,telemetryEnvironment,telemetrySampleSchema,type RuntimeTelemetryOperation,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
+import { funnelOperationSchema,legacyTelemetryDimensions,telemetryBatchSchema,telemetryEnvironment,telemetryExtensionVersion,telemetrySampleSchema,telemetryVersion,type RuntimeTelemetryOperation,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
 import { record } from "../../../src/shared/values.ts";
 import { firstRunAgeDays,funnelPath,pendingSetup,setupMilestones,withFunnelClaim,type FunnelMilestone } from "../../../src/telemetry/funnel.ts";
 import { setTelemetryPreference,telemetryDirectory,telemetryPreference } from "../../../src/telemetry/settings.ts";
 import { telemetryReceiverPaths, type TelemetryTransport } from "../../../src/shared/telemetry-receivers.ts";
 import { zarazPayload } from "./zaraz.ts";
 
+type Environment = { browserName?: string | null; browserVersion?: string | null; extensionVersion?: string | null };
 type Options = {
   directory?: string; endpoint?: string | null; fetcher?: typeof fetch;
+  hostVersion?: string;
   transport?: TelemetryTransport;
-  environment(): { browserName?: string | null; browserVersion?: string | null } | null;
+  environment(): Environment | null;
   allowed(): Promise<boolean>;
 };
 type DecisionUsage = { input_tokens?: number; cost?: number };
@@ -55,7 +57,7 @@ export function runtimeSample(operation: RuntimeTelemetryOperation, release: str
   fields: Partial<Omit<TelemetrySample, "tool" | "operation" | "release">> = {}): TelemetrySample {
   const unclean = operation === "unclean_exit";
   return { tool: "runtime", operation, release, outcome: unclean ? "unclean_exit" : "success",
-    error_code: unclean ? "OTHER" : "NONE", duration_bucket: "lt_100ms", adapter: "unknown",
+    error_code: unclean ? "HOST_EXIT_UNOBSERVED" : "NONE", duration_bucket: "lt_100ms", adapter: "unknown",
     recovery: "none", replay: "none", retry_count: 0, ...fields };
 }
 
@@ -70,7 +72,9 @@ export function createTelemetry(options: Options) {
   const pendingFunnel = new Map<FunnelMilestone, TelemetryDimensions>();
   const completed = new Set<FunnelMilestone>();
   let generation = "", timer: ReturnType<typeof setInterval> | undefined, sending: Promise<void> | undefined;
-  let controller: AbortController | undefined, marker: string | undefined, closed = false, starting = false;
+  let controller: AbortController | undefined, marker: string | undefined, markerData: Record<string, unknown> | undefined;
+  let closed = false, starting = false, shuttingDown = false;
+  const hostVersion = telemetryVersion(options.hostVersion);
   const preference = () => telemetryPreference(directory);
   function synchronize() {
     const current = preference();
@@ -78,13 +82,14 @@ export function createTelemetry(options: Options) {
     generation = current.generation;
     return current.enabled;
   }
-  function decorate(sample: TelemetrySample, environment: Parameters<typeof telemetryEnvironment>[0]): TelemetryDimensions {
+  function decorate(sample: TelemetrySample, environment: Environment, reporterVersion = hostVersion): TelemetryDimensions {
     return { ...sample, ...telemetryEnvironment(environment),
+      host_version: reporterVersion, extension_version: telemetryExtensionVersion(environment.extensionVersion),
       os_family: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform === "linux" ? "linux" : "other" };
   }
   function funnelDimensions(input: TelemetrySample) {
     const sample = telemetrySampleSchema.safeParse(input), environment = options.environment();
-    if (sample.success && environment) return decorate(sample.data, { browserName: environment.browserName });
+    if (sample.success && environment) return decorate(sample.data, { browserName: environment.browserName, extensionVersion: environment.extensionVersion });
   }
   function scheduleFlush() {
     timer ??= setInterval(() => { void flush(); }, 300000);
@@ -97,7 +102,7 @@ export function createTelemetry(options: Options) {
     pendingFunnel.set(key, dimensions);
     scheduleFlush();
   }
-  function recordSample(input: unknown, previousEnvironment?: { browserName?: string | null; browserVersion?: string | null }, usage?: DecisionUsage, fromTool = false) {
+  function recordSample(input: unknown, previousEnvironment?: Environment, usage?: DecisionUsage, fromTool = false) {
     if (closed || !endpoint || !synchronize()) return;
     const sample = telemetrySampleSchema.safeParse(input);
     if (!sample.success || funnelOperationSchema.options.some(operation => operation === sample.data.operation) ||
@@ -106,9 +111,9 @@ export function createTelemetry(options: Options) {
     if (!environment) return;
     if (fromTool && sample.data.tool.startsWith("browser_") && sample.data.outcome === "success" &&
       !completed.has("first_tool_call") && !pendingFunnel.has("first_tool_call")) {
-      recordFunnel("first_tool_call", runtimeSample("first_tool_call", sample.data.release, { adapter: sample.data.adapter }));
+      recordFunnel("first_tool_call", runtimeSample("first_tool_call", sample.data.release, { adapter: sample.data.adapter, plugin_version: sample.data.plugin_version }));
     }
-    const dimensions = decorate(sample.data, environment);
+    const dimensions = decorate(sample.data, environment, previousEnvironment ? sample.data.release : hostVersion);
     const key = JSON.stringify(dimensions);
     let counter = counters.get(key);
     if (!counter) {
@@ -134,17 +139,25 @@ export function createTelemetry(options: Options) {
   }
   async function send(endpoint: string, events: BatchEvent[]) {
     const body = telemetryBatchSchema.parse({ schema_version: 1, events });
+    const sentGeneration = generation;
     controller = new AbortController();
     // Allow the initial DNS and TLS connection to complete on slower networks.
     const timeout = setTimeout(() => controller?.abort(), 4000);
     const watch = setInterval(() => { synchronize(); }, 250);
     timeout.unref(); watch.unref();
     try {
-      const payload = transport === "zaraz" ? zarazPayload(body, endpoint) : body;
-      const response = await fetcher(endpoint, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "OpenCodeBrowserDiagnostics/1" }, body: JSON.stringify(payload),
-        signal: controller.signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
-      await response.body?.cancel().catch(() => {});
-      return response.ok;
+      const signal = controller.signal;
+      async function post(payload: unknown) {
+        const response = await fetcher(endpoint, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "OpenCodeBrowserDiagnostics/1" },
+          body: JSON.stringify(payload), signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
+        await response.body?.cancel().catch(() => {});
+        return response;
+      }
+      const response = await post(transport === "zaraz" ? zarazPayload(body, endpoint) : body);
+      if (transport !== "collector" || response.status !== 400 || signal.aborted) return response.ok;
+      const legacy = { ...body, events: body.events.map(event => ({ ...event, dimensions: legacyTelemetryDimensions(event.dimensions) })) };
+      if (JSON.stringify(legacy) === JSON.stringify(body) || !await authorized(sentGeneration) || signal.aborted) return false;
+      return (await post(legacy)).ok;
     } catch { return false; }
     finally {
       clearTimeout(timeout); clearInterval(watch); controller = undefined;
@@ -162,8 +175,8 @@ export function createTelemetry(options: Options) {
       } else {
         const setup = file ? pendingSetup(file, sentGeneration) : undefined;
         const dimensions = setup ? funnelDimensions(runtimeSample("setup_completed", setup.release, {
-          adapter: "cli", harness_target: setup.harness_target,
-          ...(key === "setup_failed" ? { outcome: "failure", error_code: "OTHER" } : {}),
+          adapter: "cli", harness_target: setup.harness_target, plugin_version: setup.release,
+          ...(key === "setup_failed" ? { outcome: "failure", error_code: setup.error_code ?? "OTHER", setup_stage: setup.setup_stage } : {}),
         })) : pendingFunnel.get(key);
         if (!dimensions || !await authorized(sentGeneration) || !synchronize() || generation !== sentGeneration ||
           !await send(endpoint, [{ dimensions, count: 1 }])) return;
@@ -197,10 +210,10 @@ export function createTelemetry(options: Options) {
     return sending;
   }
   async function start(release: string) {
-    if (marker || starting || closed || !endpoint || !synchronize()) return;
+    if (marker || starting || closed || shuttingDown || !endpoint || !synchronize()) return;
     starting = true;
     try {
-      if (!await options.allowed().catch(() => false) || closed || !synchronize()) return;
+      if (!await options.allowed().catch(() => false) || closed || shuttingDown || !synchronize()) return;
       const markers = path.join(directory, "running");
       fs.mkdirSync(markers, { recursive: true, mode: 0o700 });
       for (const name of fs.readdirSync(markers).slice(0, 200)) {
@@ -216,15 +229,22 @@ export function createTelemetry(options: Options) {
         try { fs.renameSync(file, claimed); } catch { continue; }
         fs.unlinkSync(claimed);
         if (data.generation !== generation) continue;
-        recordSample(runtimeSample("unclean_exit", typeof data.release === "string" ? data.release : release),
+        const previousVersion = telemetryVersion(data.release);
+        if (!previousVersion) continue;
+        recordSample(runtimeSample("unclean_exit", previousVersion, {
+          exit_phase: data.phase === "running" || data.phase === "shutdown_started" ? data.phase : "unknown",
+        }),
           { browserName: ["chromium", "firefox", "edge", "opera"].includes(String(data.browserFamily)) ? String(data.browserFamily) : "unknown",
+            extensionVersion: telemetryExtensionVersion(data.extensionVersion),
             browserVersion: typeof data.browserVersion === "string" ? data.browserVersion :
               Number.isInteger(data.browserMajor) && Number(data.browserMajor) > 0 && Number(data.browserMajor) <= 9999 ? String(data.browserMajor) : null });
       }
       const environment = options.environment();
       const { browser_family, browser_major } = telemetryEnvironment(environment);
       const file = path.join(markers, `${process.pid}-${randomUUID()}.json`);
-      fs.writeFileSync(file, JSON.stringify({ release, generation, browserFamily: browser_family, browserMajor: browser_major }), { mode: 0o600 });
+      markerData = { release, generation, browserFamily: browser_family, browserMajor: browser_major,
+        extensionVersion: telemetryExtensionVersion(environment?.extensionVersion), phase: "running" };
+      fs.writeFileSync(file, JSON.stringify(markerData), { mode: 0o600 });
       marker = file;
       recordSample(runtimeSample("host_start", release));
       recordFunnel("extension_connected", runtimeSample("extension_connected", release));
@@ -243,6 +263,16 @@ export function createTelemetry(options: Options) {
     setTelemetryPreference(enabled, directory); synchronize();
     return status();
   }
+  function beginShutdown() {
+    shuttingDown = true;
+    if (!marker || !markerData || !synchronize()) return;
+    const next = marker + ".shutdown";
+    try {
+      fs.writeFileSync(next, JSON.stringify({ ...markerData, phase: "shutdown_started" }), { mode: 0o600 });
+      fs.renameSync(next, marker);
+    } catch { /* An interrupted marker update leaves the original phase available. */ }
+    finally { try { fs.rmSync(next, { force: true }); } catch { /* Best effort. */ } }
+  }
   async function close() {
     closed = true;
     if (timer) clearInterval(timer);
@@ -251,7 +281,7 @@ export function createTelemetry(options: Options) {
     await flush(); counters.clear(); pendingFunnel.clear();
   }
   return { record: (input: unknown) => recordSample(input), recordDecision: (input: TelemetrySample, usage?: DecisionUsage) => recordSample(input, undefined, usage),
-    flush, start, close, status, configure,
+    flush, start, beginShutdown, close, status, configure,
     handle(method: string, params: Record<string, unknown> = {}) {
       if (method === "telemetry.status") return status();
       if (method === "telemetry.configure") return configure(params.enabled as boolean);

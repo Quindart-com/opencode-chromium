@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { CallMeasurement } from "../core/telemetry.ts";
-import { approvalStateSchema,dispatchStateSchema,telemetryDimensionsSchema,telemetryEnvironment,telemetrySampleSchema,telemetryStageSchema } from "../shared/telemetry-schema.ts";
+import { approvalStateSchema,dispatchStateSchema,telemetryDimensionsSchema,telemetryEnvironment,telemetryExtensionVersion,telemetrySampleSchema,telemetryStageSchema,type TelemetrySample } from "../shared/telemetry-schema.ts";
 import { telemetryDirectory,telemetryPreference } from "./settings.ts";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -86,12 +86,14 @@ export function createLocalDiagnostics(directory: string) {
     return writing;
   }
 
-  function record(sample: unknown, measurement: CallMeasurement, input: unknown, result: unknown, environment?: Parameters<typeof telemetryEnvironment>[0]) {
+  function record(sample: TelemetrySample, measurement: CallMeasurement, input: unknown, result: unknown,
+    environment?: (NonNullable<Parameters<typeof telemetryEnvironment>[0]> & { extensionVersion?: string | null }) | null) {
     const preference = telemetryPreference(directory);
     if (!preference.enabled || queue.length >= MAX_QUEUE_ROWS) return;
     const { browser_family, browser_major } = telemetryEnvironment(environment);
     const event = eventSchema.safeParse({
-      sample, browser_family, browser_major, at: measurement.at, duration_ms: Math.round(measurement.elapsedMs),
+      sample: { ...sample, extension_version: telemetryExtensionVersion(environment?.extensionVersion) ?? sample.extension_version },
+      browser_family, browser_major, at: measurement.at, duration_ms: Math.round(measurement.elapsedMs),
       request_json_bytes: jsonBytes(input), response_json_bytes: jsonBytes(result),
       dispatch: measurement.dispatch, approval: measurement.approval, stages_ms: measurement.stagesMs,
     });
@@ -130,9 +132,10 @@ export async function summarizeLocalDiagnostics(directory = telemetryDirectory()
       if (!parsed.success) continue;
       const [generation, event] = parsed.data;
       if (generation !== preference.generation || event.at < Date.now() - RETENTION_MS) continue;
-      const { tool, operation, outcome, error_code, adapter, release, failure_stage, retry_count } = event.sample;
+      const { duration_bucket: _duration, retry_count, ...sample } = event.sample;
+      const { outcome } = sample;
       totals[outcome]++;
-      const dimensions = { tool, operation, outcome, error_code, adapter, release, failure_stage,
+      const dimensions = { ...sample,
         approval: event.approval, browser_family: event.browser_family, browser_major: event.browser_major };
       const key = JSON.stringify(dimensions);
       const group = groups.get(key) ?? { dimensions, calls: 0, first: event.at, last: event.at, durationMs: 0, requestBytes: 0,

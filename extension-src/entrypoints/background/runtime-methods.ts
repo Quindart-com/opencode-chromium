@@ -1,6 +1,6 @@
 import { browser as chrome } from "wxt/browser";
 import { z } from "zod/mini";
-import { beforeDeadline } from "../../../src/shared/deadline.ts";
+import { beforeDeadline, deadlineError } from "../../../src/shared/deadline.ts";
 import { record } from "../../../src/shared/values.ts";
 import { recordStoreReviewSession } from "../../store-review.ts";
 import type { CommandParams } from "./command-schema.ts";
@@ -69,18 +69,30 @@ function sessionForTurn(params: CommandParams, id = requiredSessionId(params)) {
     updateTurn(session, params);
     return session;
 }
-registerControlled("attach", (params, tabId, sessionId) => attachTab(tabId, sessionId, params.deadlineAt));
-registerControlled("detach", (_params, tabId) => detachTab(tabId));
+rpc.register("attach", async params => {
+    const tabId = tabIdFromParams(params);
+    const { sessionId } = await ensureControlledTab(params, tabId, true, undefined, "dispatch");
+    return attachTab(tabId, sessionId, params.deadlineAt);
+});
+registerControlled("detach", async (_params, tabId) => {
+    const finish = reserveCleanup(tabId);
+    try { return await detachTab(tabId); }
+    finally { finish(); }
+});
 rpc.register("executeCdp", executeCdp);
 rpc.register("uploadPolicy", async () => ({ version: 1 }));
 rpc.register("inputGesture", executeInputGesture);
 rpc.register("activateTab", async (params) => {
     const tabId = tabIdFromParams(params);
     const sessionId = requiredSessionId(params);
-    await verifyControlledTab(sessionId, tabId);
+    const activation = resolveTabActivation(params);
+    if (activation.active || IS_FIREFOX) await verifyControlledTab(sessionId, tabId);
     return commandHealth.run(tabId, async () => {
-        await ensureControlledTab(params, tabId);
-        const { tab, activationError } = await focusTab(tabId, resolveTabActivation(params), async () => {
+        const owner = await ensureControlledTab(params, tabId);
+        // Passive activation only records the logical selection. Its ownership
+        // check already fetched the live Chromium tab inside the command lock.
+        if (!activation.active && owner.tab) return normalizeTab(owner.tab);
+        const { tab, activationError } = await focusTab(tabId, activation, async () => {
             const live = IS_FIREFOX ? await getTab(tabId) : undefined;
             return (await verifyControlledTab(sessionId, tabId, live)).tab ?? await getTab(tabId);
         });
@@ -117,7 +129,7 @@ registerControlled("clearCdpEvents", (_params, tabId) => {
     return {};
 });
 registerControlled("trace.begin", (_params, tabId) => {
-    traceBuffers.set(tabId, { chunks: [], complete: false, overflowed: false, eventCount: 0, startedAt: nowIso(), endTime: null });
+    traceBuffers.set(tabId, { chunks: [], serializedBytes: 0, complete: false, overflowed: false, eventCount: 0, startedAt: nowIso(), endTime: null });
     return { started: true, tabId };
 });
 registerControlled("trace.collect", (params, tabId) => {
@@ -218,8 +230,9 @@ rpc.register("getTabs", async (params) => {
     const busyTabIds: number[] = [];
     for (const tabId of [...session.tabIds]) {
         try {
-            const tab = await getTab(tabId);
-            await verifyControlledTab(id, tabId, tab);
+            const firefoxTab = IS_FIREFOX ? await getTab(tabId) : undefined;
+            const owner = await verifyControlledTab(id, tabId, firefoxTab);
+            const tab = owner.tab ?? await getTab(tabId);
             if (isBrowserInternalUrl(tab.url))
                 continue;
             try {
@@ -312,11 +325,14 @@ rpc.register("releaseTab", params => withSessionGrouping(requiredSessionId(param
 }, params.deadlineAt));
 rpc.register("reloadTab", async (params) => {
     const tabId = tabIdFromParams(params);
+    const deadlineAt = params.deadlineAt ?? Date.now() + 10000;
     return commandHealth.run(tabId, async () => {
-        await ensureControlledTab(params, tabId);
+        await beforeDeadline(() => ensureControlledTab(params, tabId), deadlineAt,
+            { tabId, method: "reloadTab", phase: "authorization", executionState: "not_started" });
+        if (deadlineAt <= Date.now()) throw deadlineError({ tabId, method: "reloadTab", phase: "authorization", executionState: "not_started" });
         await chrome.tabs.reload(tabId, { bypassCache: Boolean(params.bypassCache) });
         return {};
-    }, params.deadlineAt, "reloadTab");
+    }, deadlineAt, "reloadTab", 25);
 });
 rpc.register("finalizeTabs", params => withSessionGrouping(requiredSessionId(params), async () => {
     const id = requiredSessionId(params);
@@ -339,15 +355,16 @@ rpc.register("finalizeTabs", params => withSessionGrouping(requiredSessionId(par
         await untrackTab(id, tabId);
       } });
     if (!IS_FIREFOX) {
-        for (const tab of result.tabs) {
-            if (!session.tabIds.has(tab.tabId)) continue;
-            try { await verifyControlledTab(id, tab.tabId); }
+        await Promise.all(result.tabs.map(async tab => {
+            if (!session.tabIds.has(tab.tabId)) return;
+            try { await beforeDeadline(() => verifyControlledTab(id, tab.tabId), params.deadlineAt ?? Date.now() + 3500,
+                { tabId: tab.tabId, method: "finalize", phase: "verify retained tab", executionState: "not_started" }); }
             catch (error) {
-                if (record(error).code !== "TAB_OWNERSHIP_REVOKED") continue;
+                if (record(error).code !== "TAB_OWNERSHIP_REVOKED") return;
                 Object.assign(tab, { status: "revoked", reason: "The tab left the session's green group during finalization." });
                 result.partial = true;
             }
-        }
+        }));
     }
     if (!session.tabIds.size && sessions.get(id) === session) sessions.delete(id);
     if (!result.partial && result.tabs.some(tab => tab.status === "released")) void recordStoreReviewSession();
@@ -383,8 +400,7 @@ rpc.register("turnEnded", async (params) => {
         }
         try {
             await Promise.resolve().then(() => detachTab(tabId)).catch(() => { reasons.push("DETACH_FAILED"); });
-            await beforeDeadline(() => hideCursor(tabId), Date.now() + 500, { tabId, phase: "cursor cleanup" })
-                .catch(() => { reasons.push("CURSOR_CLEANUP_FAILED"); });
+            await hideCursor(tabId).catch(() => { reasons.push("CURSOR_CLEANUP_FAILED"); });
         } finally { finish(); }
     }
     session.currentTurnId = null;

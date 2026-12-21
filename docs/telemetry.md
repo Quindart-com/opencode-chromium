@@ -15,10 +15,18 @@ The native host batches counters in memory, normally once every five minutes and
 | `outcome` | Success, partial, failure, timeout, approval required, authorization required, or unclean exit |
 | `error_code` | An allowlisted code; every unrecognized value becomes `OTHER` |
 | `failure_stage` | When available, the profile, action, settle, observe, cleanup, or adapter stage |
+| `failure_reason` | Bounded argument validation category, or the explicit wait condition and last observed state. It carries no field name or page value. |
 | `duration_bucket` | Under 100 ms, 500 ms, 2 s, 10 s, 30 s, or at least 30 s |
-| `retry_count` | Actual automatic read-operation retries, capped at 20 per tool call |
+| `retry_count` | Automatic retries recorded by the runtime, capped at 20 per tool call |
 | `recovery`, `replay` | Bounded recovery / action-memory outcome categories |
 | `release` | The plugin or host version. Install and update events use the extension version. |
+| `plugin_version`, `extension_version`, `host_version` | Separate versions when known. An unclean exit uses the previous process's versions from its local marker. |
+| `site_stage`, `site_status`, `site_destination` | Discovery, validation, saving, calling, legacy reads or submissions, or a mix of stages within one tool call. Status distinguishes rejected validation, a definition awaiting review, readable results, dry-run results, and observed write outcomes. Save and submission calls target the `registry`. |
+| `site_batch_size`, `site_batch_completed`, `site_batch_unresolved` | Coarse counts for requested, completed, and unresolved batch items. Write completeness is based on site call results. A dry run can report unresolved items and leaves completed mutations unset. |
+| `approval_state`, `approval_reason` | A requested, resumed (`granted`), declined or invalid/expired approval. A bounded reason from the stored request distinguishes a website mutation batch, a submit-capable key press and other approval categories. Invalid tokens can be categorized as expired, already used or unknown. |
+| `diagnostic_stage`, `command_phase`, `command`, `blocker_age_bucket` | When available, performance recording, collection, artifact access or analysis, plus the bounded command phase, kind and blocker age reported with a failure. |
+| `search_result`, `search_selection` | Empty, one or multiple returned candidates, including observable lexical fallback. Selection records a ranked candidate, explicit index, ambiguous selection or missing candidate when the runtime resolves a target from results. |
+| `exit_phase` | Last local marker state for an unclean exit. Values are `running`, `shutdown_started` and `unknown`. |
 | `browser_family`, `browser_major`, `os_family` | Browser family and major version, plus OS family |
 | `observation_mode`, `post_observation_mode` | Allowlisted modes of explicit observations and post-run observations |
 | `decision_provider`, `decision_route` | Provider family (`jev`, `luna`, `none`) and route (`jev`, `luna_openai`, `luna_openrouter`, `none`) |
@@ -26,20 +34,23 @@ The native host batches counters in memory, normally once every five minutes and
 | `decision_tokens_bucket`, `decision_cost_bucket` | Provider-reported input tokens and cost, summed in memory for each queued counter before bucketing. Absent when the provider reported no value. |
 | `embedding_enabled`, `embedding_source`, `embedding_model` | Effective embedding enablement for page search or memory, with a fixed model list and `other` for custom models |
 | `embedding_size_bucket`, `embedding_error` | Embedding inputs per inference batch in coarse size ranges, with `load_failed` and `inference_failed` as the only reported error codes. Inference and load failures use the standard latency buckets. |
+| `embedding_reason` | Evidence available for an embedding failure, grouped as cache, download, runtime, inference or unknown |
 | `memory_enabled`, `memory_steps_bucket` | Action Memory enablement and the range of reused steps in a replay attempt |
 | `operation` values for tabs | `tab_reuse` in the same session, `tab_pickup` of another agent's finished tab, and `tab_reclaim` for a one-call saved read |
 | `registry_consent` | Effective state of shared reads and task-pattern contribution at profile registration, diagnostics re-enable or preference changes |
-| `catalog_usage` | A catalog resolution hit, resolution miss or successful verified read. For saved page operations: `page_hit` or `page_miss` on discovery, `page_read`, `page_save` for a local draft, and `page_share` or `page_share_pending` for a submission. A tool may perform more than one catalog operation. |
-| `harness_target` | The selected setup harness, `multiple` for a group, or `browser_only` |
+| `catalog_usage` | A catalog resolution hit, resolution miss or successful verified read. Saved definitions can produce `page_hit` or `page_miss` on discovery, `page_read` on use, and `page_share` or `page_share_pending` on submission. `page_save` remains valid for historical local drafts. |
+| `harness_target`, `setup_stage` | The selected setup harness, `multiple` for a group, or `browser_only`. Failed applied setups can identify runtime preparation, harness configuration, native-host planning or registration, applying changes, restart or marketplace. |
 | `install_age_bucket` | `d7_plus` or `d30_plus` for a return at least 7 or 30 days after the first observed run |
 
-The embedding allowlist is `snowflake-arctic-embed-xs`, `snowflake-arctic-embed-m`, `embeddinggemma-300m`, and `qwen3-0.6b-retrieval`. Size buckets are `zero`, `one`, `2_5`, `6_16`, and `gte_17`. Memory replay steps and embedding input sizes use the same ranges. Cached vectors do not count as inference. Enablement snapshots count observations of settings, which can occur multiple times for one installation.
+The embedding allowlist is `snowflake-arctic-embed-xs`, `snowflake-arctic-embed-m`, `embeddinggemma-300m`, and `qwen3-0.6b-retrieval`. Size buckets are `zero`, `one`, `2_5`, `6_16`, and `gte_17`. Site batches, memory replay steps and embedding input sizes use the same ranges. Cached vectors do not count as inference. Enablement snapshots count observations of settings, which can occur multiple times for one installation.
+
+A failed `site.test` validation counts as a failure even when the enclosing tool returns normally. A successful trace capture whose inline analysis fails counts as partial. A write batch counts verified and already-present items as complete. Verification describes the state observed in the browser during the call. The approval categories measure runtime requests and valid token resumptions. Expiry and reuse distinctions rely on local memory of up to 128 retired token digests for five minutes. The runtime cannot observe whether the caller asked a human, obtained a separate decision, or delegated the work. Search result and selection counts measure tool behavior. Ground truth about the intended target comes from a benchmark or an independent verification.
 
 Decision input-token ranges are `zero`, `lt_1k`, `lt_10k`, `lt_100k`, and `gte_100k`. Provider-reported cost ranges in USD are `zero`, `lt_0_01`, `lt_0_10`, `lt_1`, and `gte_1`. Nonzero ranges start at the previous upper bound. Exact token totals and spend stay in memory for diagnostics, and only ranges are sent. The feature counts include decision requests made during browsing and exclude connection tests.
 
 No browsed URLs or domains, page text, page titles, screenshots, DOM, clipboard contents, form values, selectors, search queries, credentials, profile names or IDs, session IDs, account IDs, paths, raw error messages, stacks, or tool arguments are included. Records use a strict allowlist schema in the native host. Unknown fields are rejected rather than forwarded. There is no session replay, autocapture, persistent analytics ID, fingerprint, or background browsing monitor.
 
-The native host records its start after browser registration. It leaves a local running marker with the release, browser family/version and local preference generation. A later host can count a dead process once as an **unclean exit**, which can indicate a crash, forced termination or shutdown. Live concurrent hosts are ignored. Local PIDs and generation tokens stay on the device. Remote tool outcome coverage begins once a host can be selected. Extension installs and updates are best effort while the extension can reach the native host.
+The native host records its start after browser registration and updates its local running marker when its shutdown handler begins. A later host can count a dead process once as an **unclean exit** if the process left its marker behind. An older marker has unknown phase. The last recorded phase cannot identify the cause of exit. Live concurrent hosts are ignored. Local PIDs and generation tokens stay on the device. Remote tool outcome coverage begins once a host can be selected. Extension installs and updates are best effort while the extension can reach the native host.
 
 ## Delivery
 
@@ -76,7 +87,7 @@ The first permitted host start establishes the local first-run time. Timestamp a
 
 The host holds an exclusive local claim during each delivery and records completion only after a 2xx response. A failed request releases the claim for another permitted attempt. The first host to receive a 2xx wins attribution. Setup uses the saved target and release with that host's browser family. Connection, tool and return events use the first observation queued by the winning host. An interrupted acknowledgement can cause a duplicate on retry. Acknowledged setup failures free their slot for a later failure. Counts cover participating runtime directories.
 
-The two event names and batch version stay the same. Zaraz actions with explicit mappings need the two new parameters. The standalone collector's strict allowlist must be updated before shipping clients that use that transport. Older collectors return HTTP 400 for the separate funnel batch and can continue accepting ordinary diagnostics.
+Both event names and batch version 1 are preserved. Update standalone collectors to receive the new dimensions and codes. On HTTP 400 from a strict collector, the host can retry once with the older parameter shape and codes. Tool samples with new fields need a native host that understands those fields. Zaraz receives the full bounded counters through the existing track properties.
 
 ## Reports to prioritize
 
@@ -87,6 +98,7 @@ The two event names and batch version stay the same. Zaraz actions with explicit
 - For embedding usage, sum occurrences for `operation=embedding` with `embedding_size_bucket` present. Include load failures when comparing reliability and group by `embedding_source` and `embedding_model`.
 - For decision call counts, sum occurrences for `operation=decision` with `decision_input` present, grouped by `decision_route` and `decision_result`. Chart the distribution of token and cost buckets by route. A bucket describes all matching requests in that counter within the outgoing batch.
 - For adoption, sum occurrences by `tool`, `observation_mode` and `post_observation_mode`. Use `memory_enabled` and `embedding_enabled` to compare settings snapshots, `memory_steps_bucket` for replay, and `catalog_usage` for catalog hit and miss counts.
+- Group Site API outcomes by `site_stage`, `site_status` and `error_code`, and use the three batch ranges for workload and completion distributions. A `pending` save reports that the definition is awaiting registry review, including when the definition was already pending. Compare approval requests by `approval_reason` and resumed approvals by `approval_state`.
 
 ### GA4 custom definitions
 
@@ -105,6 +117,16 @@ Create event-scoped custom dimensions with these exact event parameter names. Re
 | Setup and retention funnel | `harness_target`, `install_age_bucket`. Reuse `operation` and `outcome`. |
 
 Register `occurrences` and `retry_count` as event-scoped custom metrics with the **Standard** unit. `occurrences` is the frequency to sum. `retry_count` is the per-occurrence retry count and needs occurrence weighting for totals. Decision token and cost ranges are dimensions. [GA4 custom definitions](https://support.google.com/analytics/answer/14240153) · [GA4 custom metrics](https://support.google.com/analytics/answer/14239619)
+
+Start with these 15 additional event-scoped definitions. In Zaraz, map each selected custom GA4 action field to a track property of the same name.
+
+| GA4 action | New dimensions |
+| --- | --- |
+| Both diagnostics events | `plugin_version`, `extension_version`, `host_version` |
+| `opencode_tool_outcome` | `site_stage`, `site_status`, `site_batch_size`, `site_batch_completed`, `site_batch_unresolved`, `approval_state`, `approval_reason`, `diagnostic_stage`, `command_phase`, `search_result` |
+| `opencode_runtime_health` | `setup_stage`, `embedding_reason` |
+
+For the tool action, the 13 new fields plus `tool`, `operation`, `outcome`, `error_code`, `failure_stage`, `release`, `occurrences`, `retry_count`, `edge_country` and `edge_region` use 23 parameter slots. Count existing mappings and any reserved parameters when configuring the action. Keep the runtime action within the same 25-parameter ceiling for each event. The standalone collector gives core outcomes, counts and stage fields precedence if a record exceeds that ceiling. Raw collector batches and Zaraz track properties retain the complete allowlisted record.
 
 ### Local diagnostics summary
 

@@ -203,10 +203,11 @@ export function createTabLifecycle({
     };
     const tabChangeEpoch = (tabId: number) => tabChanges.get(tabId) ?? 0;
     const tabPlacementEpoch = (tabId: number) => placementChanges.get(tabId) ?? 0;
+    const forgetTabChanges = (tabId: number) => { tabChanges.delete(tabId); placementChanges.delete(tabId); };
     async function recordReview(sessionId: string, session: ExtensionSession, tabId: number, profileId: string, epoch: number) {
         const tab = await readSessionGroupTab(chrome, session, tabId, "blue");
         const groupId = session.tabGroups?.get(tabId)?.id;
-        if (tabChangeEpoch(tabId) !== epoch) return;
+        if (!session.tabIds.has(tabId) || tabChangeEpoch(tabId) !== epoch) return;
         if (!tab?.url || groupId === undefined || tab.status === "loading" ||
             (tab.pendingUrl && tab.url !== tab.pendingUrl) || isBrowserInternalUrl(tab.url)) return;
         finalizedTabs.set(tabId, { tabId, sessionId, profileId, url: tab.url, windowId: tab.windowId, groupId, urlPolicy: session.urlPolicy });
@@ -245,5 +246,5 @@ export function createTabLifecycle({
             });
         });
     }
-    return { trackTab, trackCreatedTab, untrackTab, ungroupTab, revokeIfUngrouped, verifyReservedTab, tabAttached, invalidateReview, recordReview, withSessionGrouping, noteTabChange, tabChangeEpoch, tabPlacementEpoch, watchGroupColours };
+    return { trackTab, trackCreatedTab, untrackTab, ungroupTab, revokeIfUngrouped, verifyReservedTab, tabAttached, invalidateReview, recordReview, withSessionGrouping, noteTabChange, tabChangeEpoch, tabPlacementEpoch, forgetTabChanges, watchGroupColours };
 }

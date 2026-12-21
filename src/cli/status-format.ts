@@ -1,6 +1,6 @@
 import type { runtimeStatus } from "./runtime-link.ts";
 
-export function formatRuntimeStatus(status: ReturnType<typeof runtimeStatus>) {
+export function formatRuntimeStatus(status: Awaited<ReturnType<typeof runtimeStatus>>) {
   const lines = [];
   const mark = (ok: boolean) => ok ? "ok" : "DRIFT";
   lines.push(`runtime dir    ${status.runtimeDir}`);

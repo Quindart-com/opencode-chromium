@@ -148,7 +148,10 @@ export class FrameRouting {
       if (method === "Runtime.releaseObject" && typeof params.objectId === "string") this.objects.get(tabId)?.delete(params.objectId);
       return result;
     };
-    const dispatchOptions = method === VERIFIED_MOUSE_PRESS ? { ...options, verifyCurrent: verifyWorld } : options;
+    const dispatchOptions = method === VERIFIED_MOUSE_PRESS ? { ...options, verifyCurrent: () => {
+      options.verifyCurrent?.();
+      verifyWorld();
+    } } : options;
     const dispatch = (routed: Record<string, unknown>, sessionId?: string) =>
       this.request(tabId, method, routed, deadlineAt, sessionId, dispatchOptions);
     if (!selected || selected === "main") return remember(await dispatch(params));

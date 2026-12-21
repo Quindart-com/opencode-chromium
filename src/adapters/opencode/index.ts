@@ -39,7 +39,7 @@ function imageAttachments(result: unknown, runtime: Pick<AgentBrowserRuntime, "a
 function sanitizeImagePayloads(value: unknown): unknown { return sanitizeImages(value, "attachment"); }
 
 function concise(sanitized: unknown, args: unknown) {
-  return artifactResultText(sanitized, 4096, "Read artifact.uri for the full result.", record(args).profile);
+  return artifactResultText(sanitized, 4096, "Read artifact.uri for the full result.", args);
 }
 
 function executeTool(runtime: AgentBrowserRuntime, name: string, definition: RuntimeTool, args: unknown, context: BrowserContext, agent: string) {

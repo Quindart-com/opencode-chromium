@@ -162,6 +162,27 @@ test("agent text drops only exact repeats and keeps every distinct value", async
   assert.equal(agentText({ result: { url: url.slice(0, -1), view } }).result.url, url.slice(0, -1));
 });
 
+test("MCP keeps the session ID in structured replies and failed calls", async () => {
+  const runtime = fakeRuntime();
+  const tools = new Map();
+  await registerCoreTools({
+    registerTool(name, _schema, handler) { tools.set(name, handler); },
+    registerResource() {},
+  }, runtime, "s");
+  const run = tools.get("browser_run");
+  for (const [requested, returned] of [[undefined, "s"], ["s", undefined], ["another", "s"]]) {
+    const result = await run({ sessionId: requested });
+    assert.equal(result.structuredContent.sessionId, "s");
+    assert.equal(JSON.parse(result.content[0].text).sessionId, returned);
+  }
+  const error = { code: "STALE_TARGET", message: "Read the current page", retryable: false, uncertain: false };
+  runtime.run = async () => ({ ok: false, status: "partial", sessionId: "s", error });
+  const result = await run({ sessionId: "s" });
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.structuredContent.error, error);
+  assert.equal(JSON.parse(result.content[0].text).sessionId, "s");
+});
+
 test("compact observation text inherits only identical context and keeps structured fields", async () => {
   const runtime = fakeRuntime();
   const uri = "browser://sessions/s/artifacts/abc";

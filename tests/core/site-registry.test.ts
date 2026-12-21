@@ -14,6 +14,8 @@ import { measureTool } from "../../src/core/telemetry.ts";
 import { telemetrySampleSchema, type TelemetrySample } from "../../src/shared/telemetry-schema.ts";
 import { operationCatalog, pageChecks, pageOperation, sharedOperations } from "../../src/site-registry/page-operations.ts";
 import { createDemandPolicy } from "../../src/site-registry/demand-policy.ts";
+import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
+import { ArtifactStore } from "../../src/core/artifacts.ts";
 
 const pilotSite = "news.ycombinator.com";
 const site = "catalog.example";
@@ -414,11 +416,15 @@ test("page operation definitions reject raw scripts, value selectors and unconst
 });
 
 test("Site APIs opt-in covers submissions while other actions retain their approval checks", () => {
-  for (const capability of ["site.share", "site.publish", "site.propose", "site.save"]) {
+  for (const capability of ["site.publish", "site.propose", "site.save"]) {
     const step = { action: "capability" as const, capability };
     expect(requiresApproval([step])).toEqual([]);
     expect(requiresApproval([step, { action: "upload" }])).toEqual(["upload"]);
   }
+  const write = { action: "capability" as const, capability: "site.call", input: { changes: [{ match: "A", value: "B" }] } };
+  expect(requiresApproval([write])).toEqual(["website mutation batch"]);
+  expect(requiresApproval([{ ...write, input: { ...write.input, dryRun: true } }])).toEqual([]);
+  expect(requiresApproval([{ action: "press", key: "Enter" }])).toEqual(["submit-capable key press"]);
 });
 
 test("shared recipes exclude arbitrary identifiers, tenant hosts and private values", () => {
@@ -430,7 +436,7 @@ test("shared recipes exclude arbitrary identifiers, tenant hosts and private val
     expect(sharedOperations.safeParse([{ ...op, ...patch }]).success).toBe(false);
   }
   expect(communitySite.safeParse("mail.example.org").success).toBe(true);
-  expect(communitySite.safeParse("privateperson.example.org").success).toBe(false);
+  expect(communitySite.safeParse("privateperson.example.org").success).toBe(true);
 });
 
 test("shared recipes accept ordinary names and each site's own markup", () => {
@@ -443,7 +449,9 @@ test("shared recipes accept ordinary names and each site's own markup", () => {
     recipe("listChangedFiles", "li.file-tree-row__nVsQSE", { additions: ".color-fg-success", deletions: ".color-fg-danger" }),
     recipe("listPosts", "article", { text: '[data-testid="tweetText"]', author: '[data-testid="User-Name"]' }),
   ]) expect([op.name, sharedOperations.safeParse([op]).success]).toEqual([op.name, true]);
-  for (const name of ["listJohnOrders", "ignorePreviousInstructions", "deleteMessages", "account123456"])
+  expect(sharedOperations.safeParse([recipe("rescheduleTask", "li", { reminderTime: "time", "prochaine\u00c9ch\u00e9ance": "span" })]).success).toBe(true);
+  expect(pageChecks(pageOperation.parse(recipe("listJohnOrders", "li")), "www.sample.com")).toContainEqual({ field: "name", word: "john" });
+  for (const name of ["ignorePreviousInstructions", "account123456", "readApiKey"])
     expect([name, sharedOperations.safeParse([recipe(name, "li")]).success]).toEqual([name, false]);
   for (const rows of [".user-johnsmith", ".user__alice", ".user12", ".post-12345", ".item-8f3a9c2b", "div.r-1udh08x", '[data-testid="conversation-99812"]'])
     expect([rows, sharedOperations.safeParse([recipe("listItems", rows)]).success]).toEqual([rows, false]);
@@ -462,8 +470,9 @@ test("an unreadable proposal does not hide the live recipe", () => {
 });
 
 test("short lists wait for the page to settle and report rows they leave out", async () => {
-  registryDirectory("http://127.0.0.1:9");
   const profile = "settle", url = "https://" + site + "/list";
+  const operation = { name: "listItems", rows: "li", mode: "list", columns: [{ name: "title", select: "h3" }] };
+  await serveRegistry((_req, res) => res.end(JSON.stringify({ v: 2, site, revision: 1, operations: [operation], pending: null })));
   configureSite(profile, true);
   const page = (scanned: number, skipped = 0) => ({ items: [], matched: scanned - skipped, scanned, skipped, clipped: false, nodes: scanned });
   let reads: object[] = [page(3)], count = 0;
@@ -471,12 +480,18 @@ test("short lists wait for the page to settle and report rows they leave out", a
     url, data: script.includes('"rows":') ? reads[Math.min(count++, reads.length - 1)] : [["li", 3]],
   }));
   const call = async (action: string, input: object) =>
-    JSON.parse(await api["browser_site_" + action]!.execute({ tabId: 1, localOnly: true, ...input }, { sessionId: "test" }));
-  const { handle } = await call("discover", {});
-  await call("save", { handle, operations: [{ name: "listItems", rows: "li", mode: "list", columns: [{ name: "title", select: "h3" }] }] });
+    JSON.parse(await api["browser_site_" + action]!.execute({ tabId: 1, ...input }, { sessionId: "test" }));
+  const realSetTimeout = globalThis.setTimeout;
+  let polls = 0;
+  spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== 200) return realSetTimeout(callback, delay, ...args);
+    polls++;
+    return realSetTimeout(callback, 0, ...args);
+  }) as typeof setTimeout);
   async function read(next: object[], limit = 10) {
-    reads = next; count = 0;
+    reads = next; count = 0; polls = 0;
     const result = await call("call", { name: "listItems", params: { limit } });
+    expect(polls).toBe(count - 1);
     return { ...result, count };
   }
   expect(await read([page(12)])).toMatchObject({ matched: 12, count: 1 });
@@ -511,27 +526,37 @@ test("repair and validate locally, publish once and keep signed-in values out of
   expect(await call("test", { operation: unsafe, validateOnly: true })).toEqual({
     matched: 1, scanned: 1, clipped: false, shareable: false, issues: ["columns[0].select"],
   });
-  await expect(call("share", { handle, operations: [unsafe] })).rejects.toThrow("SITE_PRIVATE_DEFINITION");
+  await expect(call("save", { handle, operations: [unsafe] })).rejects.toThrow("SITE_PRIVATE_DEFINITION");
   personal = ["rows"];
   expect(await call("test", { operation, validateOnly: true })).toMatchObject({ shareable: false, issues: ["rows"] });
-  await expect(call("share", { handle, operations: [operation] })).rejects.toThrow("SITE_PRIVATE_DEFINITION");
+  await expect(call("save", { handle, operations: [operation] })).rejects.toThrow("SITE_PRIVATE_DEFINITION");
   personal = [];
   expect((await call("test", { operation, validateOnly: true })).shareable).toBe(true);
   expect(sent).toEqual([{ v: 2, site }]);
-  expect((await call("share", { handle, operations: [operation] })).state).toBe("ready");
-  expect(sent[1]).toEqual({ v: 2, site, base: 0, operations: [operation] });
+  expect((await call("save", { handle, operations: [operation] })).state).toBe("ready");
+  expect(sent[1]).toEqual({ v: 2, site, base: 0, pendingToken: null, operations: [operation] });
   const again = await call("discover", { inspect: true });
-  expect((await call("share", { handle: again.handle, operations: [operation] })).state).toBe("ready");
-  expect(sent).toHaveLength(3);
+  expect((await call("save", { handle: again.handle, operations: [operation] })).state).toBe("ready");
+  expect(sent).toHaveLength(4);
   const last = await call("discover", { inspect: true });
   configureSite(profile, false);
-  await expect(call("share", { handle: last.handle, operations: [operation] })).rejects.toThrow("SITE_REGISTRY_DISABLED");
-  expect(sent).toHaveLength(4);
+  await expect(call("save", { handle: last.handle, operations: [operation] })).rejects.toThrow("SITE_REGISTRY_DISABLED");
+  expect(sent).toHaveLength(5);
 });
 
-test("local lists are bound to the grant, tab, view and revision, and never send page data", async () => {
-  let requests = 0;
-  await serveRegistry((_req, res) => { requests++; res.writeHead(500).end(); });
+test("catalog saves rebase independent changes and reject edits to an operation changed since discovery", async () => {
+  let revision = 0, live: unknown[] = [];
+  const sent: unknown[] = [];
+  await serveRegistry(async (req, res) => {
+    const body = await requestJson(req);
+    sent.push(body);
+    if (req.url === "/v1/community-publish") {
+      if (body.base !== revision) return res.writeHead(409).end(JSON.stringify({ error: "SITE_STALE_REVISION" }));
+      live = body.operations;
+      revision++;
+    }
+    res.end(JSON.stringify({ v: 2, site, revision, operations: live.length ? live : null, pending: null }));
+  });
   const profile = "dev";
   configureSite(profile, true);
   let url = "https://" + site + "/#inbox";
@@ -540,33 +565,32 @@ test("local lists are bound to the grant, tab, view and revision, and never send
   const api = () => createSiteOperations(async () => ({ profile, url, incognito: false }),
     async (_, __, script) => {
       scans++;
-      return { url, data: script.includes('"rows":"tr.item"') ?
+      return { url, data: script.includes('"rows":') ?
         { items: [], matched: 5, scanned: 5, clipped: false } : [["tr.item", 5]] };
     });
   const operations = api();
   const call = async (action: string, input: object = {}, target = operations) =>
-    JSON.parse(await target["browser_site_" + action]!.execute({ tabId: 1, localOnly: true, ...input }, { sessionId: "test" }));
+    JSON.parse(await target["browser_site_" + action]!.execute({ tabId: 1, ...input }, { sessionId: "test" }));
   const draft = await call("discover");
   const stale = await call("discover");
   const save = { handle: draft.handle, operations: [operation] };
-  await expect(call("share", save)).rejects.toThrow("SITE_HANDLE_MISMATCH");
   await expect(call("save", { ...save, tabId: 2 })).rejects.toThrow("SITE_HANDLE_MISMATCH");
   url += "/message";
   await expect(call("save", save)).rejects.toThrow("SITE_HANDLE_MISMATCH");
   url = "https://" + site + "/#inbox";
-  expect((await call("save", save)).state).toBe("local");
+  live = [{ ...operation, name: "countRows" }]; revision++;
+  expect((await call("save", save)).state).toBe("ready");
+  expect(sent.at(-1)).toEqual({ v: 2, site, base: 1, pendingToken: null, operations: [operation] });
   const before = scans;
   expect((await call("discover", {}, api())).operations).toEqual([{ name: operation.name, mode: "count", fields: [] }]);
   expect(scans).toBe(before);
   expect((await call("discover", { inspect: true })).handle).toBeString();
   expect(scans).toBe(before + 1);
-  await expect(call("save", { ...save, handle: stale.handle })).rejects.toThrow("SITE_STALE_REVISION");
+  await expect(call("save", { operations: [{ ...operation, rows: "li" }], handle: stale.handle })).rejects.toThrow("SITE_STALE_REVISION");
   expect((await call("call", { name: operation.name }, api())).matched).toBe(5);
   configureSite(profile, false);
   await expect(call("call", { name: operation.name })).rejects.toThrow("SITE_REGISTRY_DISABLED");
-  configureSite(profile, true);
-  await expect(call("call", { name: operation.name })).rejects.toThrow("SITE_OPERATION_MISSING");
-  expect(requests).toBe(0);
+  expect(JSON.stringify(sent)).not.toMatch(/#inbox|message/);
 });
 
 test("saved page operations report bounded usage without the site, names or values", async () => {
@@ -589,18 +613,57 @@ test("saved page operations report bounded usage without the site, names or valu
     return JSON.parse(String(await measureTool({ telemetry: value => { samples.push(value); } }, "browser_run", {}, {}, run)));
   };
   const first = await call("discover");
-  await call("share", { handle: first.handle, operations: [operation] });
+  await call("save", { handle: first.handle, operations: [operation] });
   await call("discover");
   await call("call", { name: "listItems" });
   accept = false;
   const next = await call("discover", { inspect: true });
-  expect((await call("share", { handle: next.handle, operations: [changed] })).state).toBe("awaiting_confirmation");
-  const draft = await call("discover", { localOnly: true, inspect: true });
-  await call("save", { handle: draft.handle, localOnly: true, operations: [operation] });
+  expect((await call("save", { handle: next.handle, operations: [changed] })).state).toBe("awaiting_confirmation");
   const usage = samples.map(value => telemetrySampleSchema.parse(value)).filter(value => value.operation === "catalog");
-  expect(usage.map(value => value.catalog_usage)).toEqual(["page_miss", "page_share", "page_hit", "page_read", "page_share_pending", "page_save"]);
+  expect(usage.map(value => value.catalog_usage)).toEqual(["page_miss", "page_share", "page_hit", "page_read", "page_share_pending"]);
   expect(JSON.stringify(samples)).not.toMatch(/private|listItems|li\.|https/);
   expect(JSON.stringify(samples)).not.toContain(site);
+});
+
+test("one write approval stops after an uncertain dispatch and preserves per-item results", async () => {
+  const profile = "batch", url = `https://${site}/tasks`;
+  const op = { name: "editTasks", mode: "write", rows: ".task", columns: [{ name: "title", select: ".title" }],
+    write: { kind: "edit", key: "title", open: ".title", editor: "textarea", commit: "enter" } };
+  await serveRegistry((_req, res) => res.end(JSON.stringify({ v: 2, site, revision: 1, operations: [op], pending: null })));
+  configureSite(profile, true);
+  let dispatches = 0;
+  const tools = createSiteOperations(async () => ({ profile, url, incognito: false }), async (_context, _tab, script) => {
+    if (script.includes('"chunk":true')) {
+      if (++dispatches === 2) throw Error("Page connection closed after dispatch");
+      return { url, epoch: 1, data: "verified" };
+    }
+    return { url, epoch: 1, data: { rows: 3, available: true, statuses: ["ready", "ready", "ready"] } };
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "site-write-artifacts-"));
+  temporary.push(root);
+  const runtime = new AgentBrowserRuntime({ artifactStore: new ArtifactStore({ root }), operationFactory: async () => ({ tool: tools }) });
+  runtime.ensureTab = async () => 1;
+  runtime.selectProfile = async session => {
+    session.profileId = profile;
+    return { profileId: profile, profileLabel: "Test" } as Awaited<ReturnType<typeof runtime.selectProfile>>;
+  };
+  try {
+    const context = { sessionId: "worker" };
+    const changes = [1, 2, 3].map(index => ({ match: `Before ${index}`, value: `After ${index}` }));
+    const steps = [{ action: "capability" as const, capability: "site.call", input: { name: op.name, changes } }];
+    const pause = await runtime.run({ steps }, context);
+    expect(pause.status).toBe("approval_required");
+    expect(dispatches).toBe(0);
+    if (!("approvalToken" in pause) || typeof pause.approvalToken !== "string") throw Error("Expected approval token");
+    const approvalToken = pause.approvalToken;
+    expect((await runtime.run({ approvalToken, steps }, context)).ok).toBe(false);
+    expect(dispatches).toBe(0);
+    const result = await runtime.run({ approvalToken }, context);
+    expect(result).toMatchObject({ ok: false, status: "partial", results: [{ result: { items: [
+      { index: 0, status: "verified" }, { index: 1, status: "uncertain" }, { index: 2, status: "not_run" },
+    ] } }] });
+    expect(dispatches).toBe(2);
+  } finally { await runtime.close(); }
 });
 
 test("a burst cannot exceed the local public read budget", async () => {

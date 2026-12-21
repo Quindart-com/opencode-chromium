@@ -13,6 +13,7 @@ import { harnessTargets } from "../shared/harnesses.ts";
 import { samePath } from "../shared/node-files.ts";
 import { chooseNodeRuntime } from "../shared/node-runtime.ts";
 import { desiredRuntime,selectDesiredRuntime,type RuntimeRelease } from "../shared/runtime-config.ts";
+import { telemetryError,type TelemetrySample } from "../shared/telemetry-schema.ts";
 import { record } from "../shared/values.ts";
 import { stageSetup } from "../telemetry/funnel.ts";
 import { managedConfiguration,nativeCodexPluginEnabled,type HarnessId } from "./configuration.js";
@@ -69,25 +70,33 @@ export async function manageSetup(argv: string[], remove = false, environment: S
   if (!selected.length && !all && !managedOnly) return { ok: true, applied: false, harnesses: rows };
   for (const id of selected) if (!rows.some(row => row.id === id)) throw new Error(`Unknown harness: ${id}`);
   let succeeded = false;
+  let stage: NonNullable<TelemetrySample["setup_stage"]> = "runtime";
+  let failure: Pick<TelemetrySample, "setup_stage" | "error_code"> | undefined;
   try {
-    const result = await applySetup(argv, remove, environment, dir, rows, selected, explicit);
+    const result = await applySetup(argv, remove, environment, dir, rows, selected, explicit, value => { stage = value; });
     succeeded = true;
     return result;
+  } catch (error) {
+    const code = telemetryError(record(error).code ?? record(record(error).cause).code);
+    failure = { setup_stage: stage, error_code: code === "OTHER" ? "SETUP_FAILED" : code };
+    throw error;
   } finally {
     if (!remove && !argv.includes("--dry-run") && environment.recordMilestone !== false) {
-      try { await stageSetup(path.join(dir, "diagnostics"), PLUGIN_VERSION, selected, succeeded); }
+      try { await stageSetup(path.join(dir, "diagnostics"), PLUGIN_VERSION, selected, succeeded, failure); }
       catch { /* Diagnostics cannot change the setup outcome. */ }
     }
   }
 }
 
-async function applySetup(argv: string[], remove: boolean, environment: SetupEnvironment, dir: string, rows: Harness[], selected: string[], explicit: string[] | undefined) {
+async function applySetup(argv: string[], remove: boolean, environment: SetupEnvironment, dir: string, rows: Harness[], selected: string[],
+  explicit: string[] | undefined, stage: (value: NonNullable<TelemetrySample["setup_stage"]>) => void) {
   const root = environment.root ?? packageRoot();
   const pkg = record(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as unknown);
   if (!remove && !fs.existsSync(path.join(root, "dist", "build-manifest.json"))) throw new Error("Build the runtime before setup: bun run build");
   const changes: FileChange[] = [];
   const dryRun = argv.includes("--dry-run");
   const interpreter = remove ? undefined : (environment.nodeRuntime ?? chooseNodeRuntime)(dir, dryRun);
+  stage("harness_config");
   for (const row of rows) {
     if (selected.includes(row.id)) changes.push(planHarness(row, dir, remove ? "uninstall" : "install", interpreter));
     else if (!explicit && row.managed) changes.push(planHarness(row, dir, "uninstall"));
@@ -120,6 +129,7 @@ async function applySetup(argv: string[], remove: boolean, environment: SetupEnv
     const existing = fs.existsSync(filePath) ? parseRuntimeActivation(JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown) : null;
     const production = argv.includes("--production");
     const managed = packagedRuntime(root) && pkg.name === PRODUCT.packageName && typeof pkg.version === "string" && !(existing?.followBranch && !production);
+    stage("runtime");
     const selectedRoot = managed ? dryRun ? path.join(dir, "releases", String(pkg.version), `node_modules/${PRODUCT.packageName}`) : await ensureManagedRelease(dir, String(pkg.version)) : root;
     const version = String(pkg.version ?? "0.0.0"), contractVersion = Number.isSafeInteger(pkg.toolContractVersion) ? Number(pkg.toolContractVersion) : 1;
     const currentDesired = existing ? desiredRuntime(existing) : null;
@@ -133,11 +143,19 @@ async function applySetup(argv: string[], remove: boolean, environment: SetupEnv
       ...(production ? { channel: "production" as const,followBranch: false,pendingReload: true,automaticActivation: undefined } : {}) };
     changes.push({ filePath, before: fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : null, after: JSON.stringify(manifest, null, 2) + "\n" });
   }
+  stage("native_host_plan");
   const hosts = !remove ? (environment.planHosts ?? planNativeHosts)(dir, interpreter) : null;
   if (hosts) changes.push(...hosts.changes);
-  const apply = () => applyTransaction(changes, dryRun, hosts ? () => { if (process.platform !== "win32") fs.chmodSync(hosts.hostPath, 0o755); (environment.registerHosts ?? applyRegistryChanges)(hosts.registry); } : undefined);
+  stage("apply");
+  const apply = () => applyTransaction(changes, dryRun, hosts ? () => {
+    stage("native_host_register");
+    if (process.platform !== "win32") fs.chmodSync(hosts.hostPath, 0o755);
+    (environment.registerHosts ?? applyRegistryChanges)(hosts.registry);
+  } : undefined);
   const result = dryRun ? apply() : await withRuntimeLock(dir, apply);
+  stage("restart");
   const restarts = dryRun ? [] : await (environment.restart ?? offerRestart)(selected, argv.includes("--restart"), !argv.includes("--json"));
+  stage("marketplace");
   const marketplace = !dryRun && !remove && nativePlugins.includes("codex") && pkg.name === "opencode-chromium" && packagedRuntime(root) ?
     await refreshBrowserMarketplace({ version: String(pkg.version), dir, ...(environment.home ? { home: path.join(environment.home, ".codex") } : {}) }) : null;
   return { ok: true, applied: !dryRun, dryRun, action: remove ? "uninstall" : "install", ...result, targets: selected,

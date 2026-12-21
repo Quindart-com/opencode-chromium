@@ -11,13 +11,19 @@ import type { CdpDispatch } from "./frame-routing.ts";
 import { GESTURE_CLEANUP_TIMEOUT_MS, PressedInput } from "./gesture-cleanup.ts";
 import type { BackgroundRuntimeDependencies as Dependencies, TabOwner } from "./types.ts";
 
+const debuggerSetupMethods = new Set(["Page.enable", "Page.setInterceptFileChooserDialog", "Target.setAutoAttach", "Page.createIsolatedWorld", "Runtime.releaseObject"]);
+const readMethods = new Set(["Page.getFrameTree", "Page.getLayoutMetrics", "Page.captureScreenshot", "DOM.describeNode", "DOM.getBoxModel", "DOM.getContentQuads", "DOM.getDocument", "DOM.getFrameOwner", "DOM.getNodeForLocation", "DOM.resolveNode", "Accessibility.getFullAXTree"]);
+
 export function dispatchCdpCommand(
   chrome: WxtBrowser, commandHealth: CommandHealth, tabId: number, method: string, commandParams: object,
   { deadlineAt, onDispatch, verifyCurrent }: CdpDispatch, sessionId?: string, sendFirefoxCommand?: (timeoutMs: number) => Promise<unknown>,
 ) {
   const params = record(commandParams);
   const send = (method: string, params: Record<string, unknown>, notify?: CdpDispatch["onDispatch"]) => {
-    const timeoutMs = deadlineAt - Date.now();
+    const startedAt = Date.now();
+    const lifetime = commandHealth.lifetime(tabId);
+    const generation = lifetime.generation;
+    const timeoutMs = deadlineAt - startedAt;
     if (timeoutMs <= 0) throw deadlineError({ tabId, method, phase: "authorization", executionState: "not_started" });
     const task = sendFirefoxCommand ? sendFirefoxCommand(timeoutMs) : new Promise<unknown>((resolve, reject) => {
       chrome.debugger.sendCommand({ tabId, ...(sessionId ? { sessionId } : {}) }, method, params, result => {
@@ -29,7 +35,11 @@ export function dispatchCdpCommand(
     });
     notify?.(params, task);
     return beforeDeadline(() => task, deadlineAt, { tabId, phase: "command", method, executionState: "unknown", dialogType: commandHealth.dialog(tabId)?.type }).catch(error => {
-      if (record(error).code === "TIMEOUT") commandHealth.track(tabId, task);
+      // A timed-out read cannot use its late response. Keep all other raw
+      // dispatches fenced, including arbitrary Runtime.evaluate calls.
+      const setup = !sendFirefoxCommand && debuggerSetupMethods.has(method);
+      if (record(error).code === "TIMEOUT" && !lifetime.closed && !readMethods.has(method) && !(setup && lifetime.detachedGeneration > generation))
+        commandHealth.track(tabId, task, setup ? "debugger_setup" : "dispatch", method, startedAt);
       throw error;
     });
   };
@@ -152,14 +162,16 @@ async function executeInputGesture(params: CommandParams) {
     const pressed = new PressedInput();
     let inputCleanup: { attempted: number; succeeded: boolean } | undefined;
     return withTabLock(tabId, async () => {
+        const lifetime = commandHealth.lifetime(tabId);
         const results = [];
         const runBounded = <T>(run: () => T | Promise<T>, end: number, method: string, phase: string) => {
             let task: Promise<T> | undefined;
+            const startedAt = Date.now();
             return beforeDeadline(() => {
                 task = Promise.resolve().then(run);
                 return task;
             }, end, { tabId, method, phase }).catch((error: unknown) => {
-                if (task && record(error).code === "TIMEOUT") commandHealth.track(tabId, task);
+                if (task && !lifetime.closed && record(error).code === "TIMEOUT") commandHealth.track(tabId, task, "gesture", method, startedAt);
                 throw error;
             });
         };
@@ -188,19 +200,20 @@ async function executeInputGesture(params: CommandParams) {
                     moveSequence,
                     action,
                 });
-                if (isLast || stepIndex % cursorPublishInterval === 1)
-                    await runStep(async () => {
-                        await verifyControlledTab(sessionId, tabId);
-                        if (deadlineAt <= Date.now()) throw deadlineError({ tabId, method: step.method, phase: "cursor", executionState: "not_started" });
-                        return publishCursorState(tabId, patch);
-                    }, step.method);
-                else
+                if (isLast || stepIndex % cursorPublishInterval === 1) {
+                    await beforeDeadline(() => verifyControlledTab(sessionId, tabId), deadlineAt,
+                        { tabId, method: step.method, phase: "cursor authorization", executionState: "not_started" });
+                    await publishCursorState(tabId, patch, deadlineAt);
+                } else
                     cursorStatesForTab(tabId).set(cursorId, patch);
             }
             if (inputMethod === "Input.dispatchMouseEvent")
                 pointerDown = commandParams.type !== "mouseReleased" && Number(commandParams.buttons) > 0;
             if (typeof step.method === "string" && step.method.length > 0) {
-                const dispatch = { deadlineAt, ownerId: sessionId };
+                let expired = false;
+                const dispatch = { deadlineAt, ownerId: sessionId, verifyCurrent: () => {
+                    if (expired) throw deadlineError({ tabId, method: step.method, phase: "gesture", executionState: "not_started" });
+                } };
                 const input = step.method.startsWith("Input.");
                 let dispatched = false;
                 const onDispatch = (routed: Record<string, unknown>, task: Promise<unknown>) => {
@@ -220,6 +233,7 @@ async function executeInputGesture(params: CommandParams) {
                     },
                   }), step.method));
                 } catch (error) {
+                    expired = true;
                     if (input && !dispatched && record(error).code === "TIMEOUT" && error instanceof Error)
                         Object.assign(error, { executionState: "not_started", uncertain: false,
                             details: { ...record(record(error).details), executionState: "not_started" } });
@@ -228,7 +242,8 @@ async function executeInputGesture(params: CommandParams) {
             }
             const delayMs = Number(step.delayMs ?? step.delay_ms ?? 0);
             if (delayMs > 0)
-                await runStep(() => sleep(Math.min(delayMs, 1000)), step.method);
+                await beforeDeadline(() => sleep(Math.min(delayMs, 1000)), deadlineAt,
+                    { tabId, method: step.method, phase: "gesture delay" });
         }
         } catch (error) {
             const cleanupDeadline = Date.now() + GESTURE_CLEANUP_TIMEOUT_MS;

@@ -106,10 +106,11 @@ function compactCapabilities(value: Record<string, unknown>) {
 
 // Structured replies carry the full fields. Text can inherit a repeated frame or
 // profile and use the artifact URI in place of its component IDs.
-export function agentText(value: unknown, profile?: unknown) {
+export function agentText(value: unknown, profile?: unknown, sessionId?: unknown) {
   if (!isRecord(value)) return value;
   const { pluginVersion: _version, ...copy } = value;
   if (typeof profile === "string" && copy.profileId === profile) delete copy.profileId;
+  if (value.ok === true && typeof sessionId === "string" && copy.sessionId === sessionId) delete copy.sessionId;
   if (isRecord(value.error)) copy.error = compactError(value.error);
   if (Array.isArray(value.results)) copy.results = value.results.map((step, position) => {
     if (!isRecord(step)) return step;
@@ -139,11 +140,12 @@ export function agentText(value: unknown, profile?: unknown) {
   return copy;
 }
 
-export function artifactResultText(sanitized: unknown, limit: number, fallback: string, profile?: unknown) {
-  const compact = agentText(sanitized, profile);
+export function artifactResultText(sanitized: unknown, limit: number, fallback: string, input?: unknown) {
+  const { profile, sessionId } = record(input);
+  const compact = agentText(sanitized, profile, sessionId);
   const text = JSON.stringify(compact) ?? "null";
   if (text.length <= limit) return text;
-  const { ok, status, sessionId, summary, artifact, authorization } = record(compact);
-  return JSON.stringify({ ok, status, sessionId, summary: summary ?? fallback, artifact,
+  const { ok, status, sessionId: resultSessionId, summary, artifact, authorization } = record(compact);
+  return JSON.stringify({ ok, status, sessionId: resultSessionId, summary: summary ?? fallback, artifact,
     ...(authorization ? { authorization } : {}) });
 }

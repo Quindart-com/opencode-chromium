@@ -110,6 +110,26 @@ test("repository stars use the signed-in account from the top-level extension po
   expect(confirmed).toBe(1);
 });
 
+test("Site API availability uses the panel's active host and discards a stale result", async () => {
+  const calls: [string, unknown][] = [];
+  const rpc = {
+    connectionGeneration: () => 1,
+    request: async (method: string, params: unknown) => { calls.push([method, params]); return true; },
+  } as unknown as NativeRpc;
+  const panelUrl = "chrome-extension://fixture/popup.html";
+  const sender = { id: "fixture", url: panelUrl, frameId: 0 };
+  const message = { type: "GET_SITE_API_AVAILABILITY", params: { tabId: 42, site: "docs.example.org" } };
+  const scopes = [null, "https://docs.example.org/old", "https://docs.example.org/new",
+    "https://docs.example.org/new", "https://docs.example.org/new"];
+  const dependencies = { rpc, extensionId: "fixture", panelUrl, idle: () => true, siteApiScope: async () => scopes.shift() ?? null };
+  await expect(connectionPanelMessage(message, { ...sender, frameId: 1 }, dependencies)).rejects.toThrow("extension panel");
+  expect(await connectionPanelMessage(message, sender, dependencies)).toBe(false);
+  expect(calls).toEqual([]);
+  expect(await connectionPanelMessage(message, sender, dependencies)).toBe(false);
+  expect(await connectionPanelMessage(message, sender, dependencies)).toBe(true);
+  expect(calls).toEqual(Array(2).fill(["siteSettings.available", { site: "docs.example.org" }]));
+});
+
 test("the controller supplies installed Antigravity to the popup before it connects", async () => {
   const antigravity = { harness: "antigravity", installed: true, configured: false, version: null };
   const rpc = { request: async (method: string) => {

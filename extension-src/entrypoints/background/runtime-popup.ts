@@ -1,6 +1,7 @@
 import type { Browser } from "wxt/browser";
 import { browser as chrome } from "wxt/browser";
 import { telemetryPermission } from "../../telemetry-permission.ts";
+import { siteApiHostname } from "../../site-api-host.ts";
 import { versionNotice } from "../../version-status.ts";
 import { connectionPanelMessage } from "./connection-panel.ts";
 import { NativeRpc } from "./native-rpc.ts";
@@ -8,7 +9,7 @@ import { popupMessageSchema,uploadMessageSchema } from "./popup-schema.ts";
 import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
 
 const connectionMessages = new Set([
-  "GET_SITE_SETTINGS", "SET_SITE_APIS", "SET_SITE_SETTINGS", "SET_PATTERN_SHARING", "ENABLE_MEMORY_WITH_PATTERNS",
+  "GET_SITE_SETTINGS", "GET_SITE_API_AVAILABILITY", "SET_SITE_APIS", "SET_SITE_SETTINGS", "SET_PATTERN_SHARING", "ENABLE_MEMORY_WITH_PATTERNS",
   "CONFIRM_REPOSITORY_STAR", "GET_TELEMETRY_SETTINGS", "SET_TELEMETRY_SETTINGS",
   "GET_HARNESS_CONNECTIONS", "DISCONNECT_HARNESS", "RECONNECT_NATIVE_HOST", "START_HARNESS_RECONNECT",
   "RUN_CONNECTION_DOCTOR", "INSTALL_RUNTIME_UPDATE", "GET_LOCAL_ACTION", "GET_RUNTIME_UPDATES", "SET_RUNTIME_UPDATES",
@@ -71,6 +72,11 @@ chrome.runtime.onMessage.addListener((value: unknown, sender, sendResponse) => {
             extensionId: chrome.runtime.id, panelUrl: chrome.runtime.getURL("/popup.html"), rpc, idle: connectionIdle,
             telemetryAllowed: () => telemetryPermission(dependencies.IS_FIREFOX, () => chrome.permissions.getAll()),
             rememberRepositoryStar: () => chrome.storage.local.set({ repositoryStarConfirmed: true }),
+            siteApiScope: async (tabId, site) => {
+                const tab = await chrome.tabs.get(tabId).catch(() => null);
+                return tab?.active && tab.incognito === false && !tab.pendingUrl && tab.url &&
+                    siteApiHostname(tab.url) === site ? tab.url : null;
+            },
         }));
     }
     if (["GET_UPLOAD_SETTINGS", "SET_UPLOAD_SETTINGS", "GET_UPLOAD_REQUEST", "RESOLVE_UPLOAD_REQUEST"].includes(message.type)) {

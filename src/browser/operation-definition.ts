@@ -14,6 +14,17 @@ export interface BrowserOperation {
   execute(input: unknown, context: BrowserContext): Promise<string>;
 }
 
+const operationSchemas = new WeakMap<BrowserOperation, z.ZodObject>();
+
+export function parseOperationInput(operation: BrowserOperation, input: unknown) {
+  let schema = operationSchemas.get(operation);
+  if (!schema) {
+    schema = z.object(operation.args);
+    operationSchemas.set(operation, schema);
+  }
+  return schema.parse(input);
+}
+
 type OperationDefinition<S extends z.ZodRawShape> = {
   description: string;
   args: S;

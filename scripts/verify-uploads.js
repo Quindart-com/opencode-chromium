@@ -5,6 +5,7 @@ import path from "node:path";
 import http from "node:http";
 import { chromium } from "playwright";
 import { createUploadFiles } from "../native-host/src/uploads.ts";
+import { CommandHealth } from "../extension-src/entrypoints/background/command-health.ts";
 import { createUploadConsent } from "../extension-src/entrypoints/background/upload-consent.ts";
 import { guardedCdp, uploadTargetUrl } from "../extension-src/entrypoints/background/upload-gate.ts";
 import { createDebuggerAttacher } from "../extension-src/entrypoints/background/debugger-attach.ts";
@@ -67,7 +68,23 @@ try {
     },
   };
   consent = createUploadConsent({ chrome, describe: files => native("uploads.describe", { files }), snapshot: token => native("uploads.snapshot", { token }), release: token => native("uploads.release", { token }) });
-  const attach = createDebuggerAttacher({ withTabLock: (_id, run) => run(), attachedTabs: new Map(), isBrowserInternalUrl: url => !url.startsWith(origin), getTab: async () => ({ url: website.url() }), chromeCall: async call => call(() => {}), chrome: { debugger: { attach: async () => {}, detach: async () => {} } }, DEBUGGER_VERSION: "1.3", errorMessage: String, sendCdpCommand: (_id, method, params) => session.send(method, params), DEFAULT_CDP_TIMEOUT_MS: 30000 });
+  const health = new CommandHealth();
+  const attachedTabs = new Map();
+  const cleanupTabs = new Set();
+  const attach = createDebuggerAttacher({
+    withTabLock: health.run.bind(health), attachedTabs, isBrowserInternalUrl: url => !url.startsWith(origin),
+    getTab: async () => ({ url: website.url() }), chromeCall: async call => call(() => {}),
+    chrome: { debugger: { attach: async () => {} } }, DEBUGGER_VERSION: "1.3", errorMessage: String,
+    generation: health.generation.bind(health), lifetime: health.lifetime.bind(health), trackPending: health.track.bind(health),
+    cleanupTabs, needsDetach: tabId => cleanupTabs.has(tabId),
+    detachTab: async tabId => {
+      await session.detach();
+      attachedTabs.delete(tabId);
+      cleanupTabs.delete(tabId);
+      health.detached(tabId);
+    },
+    sendCdpCommand: (_id, method, params) => session.send(method, params), DEFAULT_CDP_TIMEOUT_MS: 30000,
+  });
   await attach(1, "fixture");
   const chooser = new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error("Chooser interception did not fire")), 10000); session.once("Page.fileChooserOpened", event => { clearTimeout(timer); resolve(event); }); });
   await website.locator("#document").click();

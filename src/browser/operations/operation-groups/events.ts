@@ -1,11 +1,68 @@
 import { z } from "zod";
+import { BrowserRuntimeError } from "../../../core/errors.ts";
+import { beforeDeadline,deadlineError } from "../../../shared/deadline.ts";
 import { SourceMapResolver } from "../../../shared/source-maps.ts";
 import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
 import { defineBrowserOperation,defineTabOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 
-export function createEventOperations(dependencies: Dependencies) {
-  const { sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionRequest, clearSessionCache, clearTabCache, ensureAttached, executeCdpRequest, cdp, activate, enableInspection, ensureConsoleCapture, compactDialogEvents, compactConsoleEvents, cdpParamsFromArgs, sleep, waitForPageReady, fetchConsoleSourceMaps } = dependencies;
+const collectedTraceSchema = z.object({
+  collecting: z.boolean().optional(),
+  complete: z.boolean().optional(),
+  overflowed: z.boolean().optional(),
+  chunks: z.array(z.string()),
+  eventCount: z.number(),
+  chunkCount: z.number(),
+});
+
+function traceFailure(stage: "record" | "collect" | "analyze", error: unknown) {
+  const upstream = record(error);
+  if (upstream.details && record(upstream.details).diagnosticStage === stage) return error;
+  const causeCode = String(upstream.code ?? "");
+  const timedOut = causeCode === "TIMEOUT" || /timed?\s*out/i.test(error instanceof Error ? error.message : "");
+  const code = timedOut ? "TRACE_TIMEOUT" : causeCode === "UNSUPPORTED_CAPABILITY" ? causeCode : `TRACE_${stage.toUpperCase()}_FAILED`;
+  const message = timedOut ? `Performance trace timed out during ${stage}. Increase timeoutMs or record a shorter capture.` : {
+    record: "Could not record a performance trace. Check that the Chromium tab is controlled and no other debugger is recording.",
+    collect: "Could not collect the performance trace. Check the browser connection and try a shorter capture.",
+    analyze: "Could not analyze the performance trace. Retry inspect with the recorded trace artifact and check the browser host connection.",
+  }[stage];
+  return new BrowserRuntimeError(message, {
+    code, cause: error,
+    uncertain: stage === "record" && upstream.uncertain === true,
+    details: { diagnosticStage: stage, ...(causeCode === "RESULT_TOO_LARGE" ? { reason: causeCode } : {}) },
+  });
+}
+
+function traceEvents(input: string, stage: "collect" | "analyze") {
+  let data: unknown;
+  try { data = JSON.parse(input); } catch { /* Invalid JSON uses the same trace error as an invalid shape. */ }
+  const payload = Array.isArray(data) ? data : record(data).traceEvents;
+  const events = stage === "collect" && Array.isArray(payload) ? payload.flat() : payload;
+  if (!Array.isArray(events) || !events.some(event => typeof record(event).name === "string")) {
+    throw new BrowserRuntimeError(
+      stage === "collect" ? "The capture contained no readable trace events. Record again on a loaded Chromium tab." :
+        "Artifact does not contain a valid performance trace. Use the traceArtifact returned by performance record.",
+      { code: stage === "collect" ? "TRACE_EMPTY" : "TRACE_INVALID_ARTIFACT", details: { diagnosticStage: stage } },
+    );
+  }
+  return events;
+}
+
+export function createEventOperations(dependencies: Dependencies, requestHost = browserRequest) {
+  const { sessionParams, markProfileUsed, resolveSessionProfileId, targetProfileIdsForSession, extensionRequest, clearSessionCache, clearTabCache, ensureAttached, executeCdpRequest, cdp, activate, enableInspection, ensureConsoleCapture, compactDialogEvents, compactConsoleEvents, cdpParamsFromArgs, sleep, waitForPageReady, fetchConsoleSourceMaps, runtimeEvaluate } = dependencies;
+  const recordingProfiles = new Set<string>();
+
+  async function analyzeTrace(trace: string, profileId: string, timeoutMs: number, filters: { url?: string; insight?: string } = {}) {
+    try {
+      const analysis = record(await requestHost("diagnostics.traceAnalyze", { trace, ...filters }, { profileId, timeoutMs }));
+      if (analysis.ok !== true || !Array.isArray(analysis.insights) || !Number(analysis.traceEventCount)) {
+        throw new Error("The trace analyzer returned no usable results");
+      }
+      return analysis;
+    } catch (error) {
+      throw traceFailure("analyze", error);
+    }
+  }
   return {
       browser_enable_inspection: defineTabOperation({
         description: "Enable CDP Runtime, Log, Network, Page, DOM, and Accessibility inspection domains for a tab.",
@@ -122,59 +179,87 @@ browser_console_logs: defineTabOperation({
       browser_trace_record: defineTabOperation({
         description: "Record a CDP performance trace for a controlled tab and return computed insights.",
         args: {
-          reload: z.boolean().default(true).describe("Reload the tab so the trace covers a cold navigation."),
+          reload: z.boolean().default(true).describe("Reload the tab to include navigation in the trace."),
           waitUntil: z.enum(["none", "domcontentloaded", "load"]).default("load"),
           durationMs: z.number().int().positive().max(30000).optional().describe("Capture duration in milliseconds when reload is false."),
           timeoutMs: z.number().int().positive().default(60000),
         },
         async execute(args, context) {
-          const profileId = await resolveSessionProfileId(context);
+          const profileId = await resolveSessionProfileId(context).catch((error: unknown) => { throw traceFailure("record", error); });
           markProfileUsed(context, profileId);
+          if (recordingProfiles.has(profileId)) throw new BrowserRuntimeError("A performance recording is already active on this profile. Wait for it to finish.", {
+            code: "TRACE_BUSY", details: { diagnosticStage: "record" },
+          });
+          const deadlineAt = Math.min(context.deadlineAt ?? Infinity, Date.now() + args.timeoutMs);
+          const traceContext = { ...context, profileId, frameId: undefined, deadlineAt };
+          const remaining = () => Math.max(1, deadlineAt - Date.now());
           const tabId = args.tabId;
-          await extensionRequest(context, "trace.begin", { tabId });
+          const atDeadline = { method: "trace", phase: "collect", executionState: "not_started" as const };
+          let stage: "record" | "collect" = "record";
+          let bufferCreated = false;
+          let started = false;
+          let endAttempted = false;
+          let result;
+          recordingProfiles.add(profileId);
           try {
-            await cdp(context, tabId, "Tracing.start", {
+            const info = await extensionRequest(traceContext, "getInfo");
+            if (info.engine === "gecko") throw new BrowserRuntimeError("Performance recording requires a Chromium browser profile.", {
+              code: "UNSUPPORTED_CAPABILITY", details: { diagnosticStage: "record" },
+            });
+            await extensionRequest(traceContext, "trace.begin", { tabId });
+            bufferCreated = true;
+            await cdp(traceContext, tabId, "Tracing.start", {
+              transferMode: "ReportEvents",
               traceConfig: {
                 recordMode: "recordContinuously",
-
                 includedCategories: ["devtools.timeline", "loading", "navigation", "blink.user_timing", "performance", "blink.console"],
               },
-            }, args.timeoutMs);
+            }, remaining());
+            started = true;
             if (args.reload) {
-              await extensionRequest(context, "reloadTab", { tabId, bypassCache: false });
-              await waitForPageReady(context, tabId, args.waitUntil, args.timeoutMs);
+              const timeOrigin = args.waitUntil === "none" ? undefined : await runtimeEvaluate(traceContext, tabId, "performance.timeOrigin", { userGesture: false });
+              await extensionRequest(traceContext, "reloadTab", { tabId, bypassCache: false });
+              await waitForPageReady(traceContext, tabId, args.waitUntil, remaining(), timeOrigin);
             } else {
-              await sleep(Math.min(args.durationMs ?? 3000, 30000));
+              await beforeDeadline(() => sleep(args.durationMs ?? 3000), deadlineAt, { ...atDeadline, phase: "record" });
             }
-            await cdp(context, tabId, "Tracing.end", {}, args.timeoutMs);
+            stage = "collect";
+            if (Date.now() >= deadlineAt) throw deadlineError(atDeadline);
+            endAttempted = true;
+            await cdp(traceContext, tabId, "Tracing.end", {}, remaining());
             let collected = null;
-            const deadline = Date.now() + args.timeoutMs;
-            while (Date.now() < deadline) {
-              collected = await extensionRequest(context, "trace.collect", { tabId, clear: false });
+            while (Date.now() < deadlineAt) {
+              collected = collectedTraceSchema.parse(await beforeDeadline(() =>
+                extensionRequest(traceContext, "trace.collect", { tabId, clear: false }), deadlineAt, atDeadline));
+              if (collected.collecting === false) throw new Error("Trace buffer is unavailable");
               if (collected.complete) break;
-              await sleep(150);
+              await sleep(Math.min(150, remaining()));
             }
-            if (!collected?.complete) {
-              const error = Object.assign(new Error("Performance trace did not complete in time"), { code: "TRACE_TIMEOUT", retryable: true });
-              throw error;
-            }
+            if (!collected?.complete) throw deadlineError(atDeadline);
             const traceJson = `[${collected.chunks.join(",")}]`;
-            const analysis = await browserRequest(
-              "diagnostics.traceAnalyze",
-              { trace: traceJson },
-              { profileId, timeoutMs: Math.max(args.timeoutMs, 30000) },
-            );
-            return {
+            const events = traceEvents(traceJson, "collect");
+            result = {
               recorded: true,
               tabId,
-              trace: traceJson,
-              traceEventCount: collected.eventCount,
+              trace: JSON.stringify(events),
+              traceEventCount: events.length,
               chunkCount: collected.chunkCount,
               overflowed: collected.overflowed === true,
-              ...record(analysis),
             };
+          } catch (error) {
+            throw traceFailure(stage, error);
           } finally {
-            await extensionRequest(context, "trace.clear", { tabId }).catch(() => {});
+            const cleanupContext = { ...traceContext, deadlineAt: Date.now() + 2000 };
+            const clean = (operation: () => Promise<unknown>) => beforeDeadline(operation, cleanupContext.deadlineAt, atDeadline).catch(() => {});
+            if (started && !endAttempted) await clean(() => cdp(cleanupContext, tabId, "Tracing.end", {}, 2000));
+            if (bufferCreated) await clean(() => extensionRequest(cleanupContext, "trace.clear", { tabId }));
+            recordingProfiles.delete(profileId);
+          }
+          try {
+            return { ...await analyzeTrace(result.trace, profileId, Math.min(args.timeoutMs, 30000)), ...result };
+          } catch (error) {
+            const failure = record(error);
+            return { ...result, analysisError: { code: failure.code, message: failure.message, details: failure.details } };
           }
         },
       }),
@@ -187,14 +272,10 @@ browser_console_logs: defineTabOperation({
           timeoutMs: z.number().int().positive().default(30000),
         },
         async execute(args, context) {
-          const profileId = await resolveSessionProfileId(context);
+          traceEvents(args.trace, "analyze");
+          const profileId = await resolveSessionProfileId(context).catch((error: unknown) => { throw traceFailure("analyze", error); });
           markProfileUsed(context, profileId);
-          const analysis = await browserRequest(
-            "diagnostics.traceAnalyze",
-            { trace: args.trace, url: args.url, insight: args.insight },
-            { profileId, timeoutMs: args.timeoutMs },
-          );
-          return analysis;
+          return analyzeTrace(args.trace, profileId, args.timeoutMs, { url: args.url, insight: args.insight });
         },
       }),
   };

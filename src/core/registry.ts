@@ -246,7 +246,7 @@ function measuredTool<S extends z.ZodType>(
 export function createCoreRegistry(runtime: Pick<RuntimePort, "run" | "observe" | "session" | "finalize"> & TelemetryReporter) {
   return {
     browser_run: measuredTool(runtime, "browser_run", runInputSchema,
-      "Run steps. For saved Site APIs batch site.call steps with tab {tabId,mode,finalize:true}. Use claim for first access, reclaim for your unchanged finalized tab. For blocked authorization, ask Approve / Disapprove with the harness question tool.",
+      "Run up to 20 steps. Use claim for first access, reclaim for a finalized tab. Batch Site API edits in one site.call per plan. Ask Approve / Disapprove for blocked authorization.",
       { destructiveHint: true, openWorldHint: true },
       (args, context) => runtime.run(args, context)),
     browser_observe: measuredTool(runtime, "browser_observe", observeInputSchema,

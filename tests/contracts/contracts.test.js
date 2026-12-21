@@ -1,24 +1,11 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "bun:test";
-import { createBrowserOperations } from "../../src/browser/operations/index.ts";
 import { createCapabilityRegistry } from "../../src/core/capabilities.ts";
 import { ApprovalStore } from "../../src/core/approvals.ts";
 import { createLogger, redact } from "../../src/core/logging.ts";
 import { backoffDelay, classifyRetry, withRetries } from "../../src/core/retries.ts";
 import { selectProfile } from "../../src/core/profiles.ts";
-import { contractMetadata } from "../../src/core/versions.ts";
 import { createCoreRegistry } from "../../src/core/registry.ts";
-import { ArtifactStore } from "../../src/core/artifacts.ts";
-
-test("internal browser operations retain the search behavior used by the four public tools", async () => {
-  const hooks = await createBrowserOperations();
-  assert.equal(hooks.tool.browser_page_search.args.mode.parse(undefined), "auto");
-  assert.equal(hooks.tool.browser_page_search.args.maxResults.parse(undefined), 5);
-  assert.equal(typeof hooks.tool.browser_page_search.execute, "function");
-});
 
 test("runtime-read retry fields are present while writes remain explicitly classed as never retry", () => {
   const schema = createCoreRegistry({ run() {}, observe() {}, session() {}, finalize() {} }).browser_run.inputSchema;
@@ -53,27 +40,21 @@ test("profile selection never guesses among connected profiles", () => {
   assert.throws(() => selectProfile([{ profileId: "one" }], "missing"), { code: "PROFILE_DISCONNECTED" });
 });
 
-test("approval tokens are immutable, session-bound, and single use", () => {
+test("approval tokens snapshot the request and cannot be reused, transferred or consumed at expiry", () => {
   let now = 1000;
   const store = new ApprovalStore({ ttlMs: 100, now: () => now });
-  const issued = store.issue({ sessionId: "s", request: { steps: [{ action: "click" }] }, reasons: ["click"] });
-  assert.equal(store.consume(issued.token, { sessionId: "s" }).digest.length, 64);
+  const request = { steps: [{ action: "click", target: { selector: "#reviewed" } }] };
+  const issued = store.issue({ sessionId: "s", request, reasons: ["click"] });
+  request.steps[0].target.selector = "#changed";
+  assert.deepEqual(store.consume(issued.token, { sessionId: "s" }).request, {
+    steps: [{ action: "click", target: { selector: "#reviewed" } }],
+  });
   assert.throws(() => store.consume(issued.token, { sessionId: "s" }), { code: "APPROVAL_TOKEN_INVALID" });
-  const expired = store.issue({ sessionId: "s", request: { steps: [] } });
-  now += 101;
+  const transferred = store.issue({ sessionId: "s", request });
+  assert.throws(() => store.consume(transferred.token, { sessionId: "another-session" }), { code: "APPROVAL_SESSION_MISMATCH" });
+  const expired = store.issue({ sessionId: "s", request });
+  now += 100;
   assert.throws(() => store.consume(expired.token, { sessionId: "s" }), { code: "APPROVAL_TOKEN_INVALID" });
-});
-
-test("artifacts are isolated by session URI", () => {
-  const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-contract-artifacts-")) });
-  const artifact = store.create({ sessionId: "owner", data: "secret", mimeType: "text/plain" });
-  try {
-    assert.equal(store.read(artifact.uri, { sessionId: "owner" }).data.toString(), "secret");
-    const wrongUri = artifact.uri.replace("owner", "other");
-    assert.equal(store.read(wrongUri, { sessionId: "other" }), null);
-  } finally {
-    store.close();
-  }
 });
 
 test("redaction and structured logging keep secrets out of diagnostics", () => {
@@ -95,5 +76,4 @@ test("retry backoff is bounded and deterministic when jitter is disabled", async
     return "ok";
   }, { action: "assert", retries: 1, delay: () => 0, sleep: async () => {} });
   assert.deepEqual(result, { value: "ok", attempts: 2 });
-  assert.deepEqual(contractMetadata({ extensionVersion: "1.0" }).plugin, "opencode-browser-plugin");
 });

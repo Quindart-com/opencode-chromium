@@ -18,7 +18,7 @@ export async function finalizeOwnedTabs(session: ExtensionSession, keep: Map<num
       const deadlineAt = Date.now() + 3500;
       const run = <T>(operation: () => Promise<T>, phase: string) => beforeDeadline(operation, deadlineAt, { tabId, phase, method: "finalize" });
       try {
-        await dependencies.check?.(tabId);
+        await run(async () => dependencies.check?.(tabId), "verify ownership");
         const blocked = dependencies.blocked?.(tabId), dialog = dependencies.dialog(tabId);
         if (blocked) return { tabId, status: "blocked", reason: blocked };
         if (dialog) return { tabId, status: "blocked", reason: "native_dialog", dialog };
@@ -26,7 +26,7 @@ export async function finalizeOwnedTabs(session: ExtensionSession, keep: Map<num
         await run(() => dependencies.detach(tabId), "detach");
         await run(() => dependencies.hide(tabId), "cursor cleanup");
         if (keep.get(tabId) === "handoff") {
-          await dependencies.checkReserved?.(tabId);
+          await run(async () => dependencies.checkReserved?.(tabId), "verify handoff");
           return { tabId, status: "kept" };
         }
         return { tabId, status: "ready" };

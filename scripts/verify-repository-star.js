@@ -33,6 +33,7 @@ export async function verifyRepositoryStar(page, popupUrl, screenshotDir, messag
       }
     });
     await page.screenshot({ path: path.join(screenshotDir, "repository-star-confirmed.png") });
+    await page.clock.fastForward(1700);
     await thanks.waitFor({ state: "detached" });
     await page.reload();
     await page.waitForLoadState("networkidle");

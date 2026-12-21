@@ -30,6 +30,34 @@ function edgeLocation(request: Request) {
   return { country_id: country, ...(region && /^[A-Z0-9]{1,3}$/.test(region) ? { region_id: country + "-" + region } : {}) };
 }
 
+// Measurement Protocol allows 25 event parameters. Keep the full schema at the
+// receiver and prefer failure-specific dimensions when several features share a call.
+function analyticsParams(dimensions: TelemetryDimensions, count: number, sessionId: number) {
+  const params = Object.fromEntries(Object.entries({
+    ...dimensions, occurrences: count, schema_version: 1, session_id: sessionId, engagement_time_msec: 1,
+  }).filter(([, value]) => value !== undefined));
+  if (Object.keys(params).length <= 25) return params;
+  const supplemental = [
+    ...(!dimensions.browser_major ? ["browser_major"] : []),
+    ...(dimensions.recovery === "none" ? ["recovery"] : []),
+    ...(dimensions.replay === "none" ? ["replay"] : []),
+    "schema_version", "browser_major", "os_family", "browser_family", // Already in GA device metadata.
+    "site_destination", "post_observation_mode", "observation_mode", "duration_bucket", "search_selection", "search_result",
+    "memory_steps_bucket", "blocker_age_bucket", "command", "command_phase", "approval_reason", "approval_state",
+  ];
+  for (const key of supplemental) {
+    if (Object.keys(params).length <= 25) return params;
+    delete params[key];
+  }
+  // The final guard also covers arbitrary combinations of otherwise valid
+  // fields in incoming batches. Required reporting fields always come first.
+  const required = ["occurrences", "session_id", "engagement_time_msec", "tool", "operation", "outcome", "error_code",
+    "release", "retry_count", "adapter", "failure_stage", "failure_reason", "plugin_version", "extension_version", "host_version", "site_stage",
+    "site_status", "site_batch_size", "site_batch_completed", "site_batch_unresolved", "setup_stage", "diagnostic_stage", "exit_phase"];
+  return Object.fromEntries([...new Set([...required, ...Object.keys(params)])].filter(key => key in params)
+    .slice(0, 25).map(key => [key, params[key]]));
+}
+
 /** Deploy behind a request-size limit and infrastructure rate limiting; never log request bodies or IPs. */
 export function createTelemetryCollector(config: CollectorConfig) {
   const fetcher = config.fetcher ?? fetch;
@@ -80,7 +108,7 @@ export function createTelemetryCollector(config: CollectorConfig) {
           device: group.device,
           events: group.events.map(({ dimensions, count }) => ({
             name: (config.eventPrefix ?? "") + (dimensions.tool === "runtime" ? "runtime_health" : "tool_outcome"),
-            params: { ...dimensions, occurrences: count, schema_version: 1, session_id: sessionId, engagement_time_msec: 1 },
+            params: analyticsParams(dimensions, count, sessionId),
           })),
         };
         const response = await fetcher(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),

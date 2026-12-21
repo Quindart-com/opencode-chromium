@@ -23,32 +23,27 @@ is off by default; Jev uses images only after an unsure text decision, and ordin
 decision screenshots. You can turn off cloud assistance or screenshot sharing
 in Settings.
 
-## Shared site reads and task patterns
+## Site APIs and task patterns
 
 **Site APIs** is off by default. Turning on Action Memory by itself leaves it
-off. Turn on Site APIs in Settings to show Generate APIs and enable public reads
-and contributions for the current browser profile and registry.
+off. Enable Site APIs in Settings to use Generate APIs and allow submissions for the
+current browser profile. Copying the prompt stays local. It includes the extension
+profile ID, hostname and matching active tab ID.
 
-- **Local operations.** Copying a prompt stays local. It includes the exact extension profile ID,
-  selected hostname and matching active tab ID. Local discovery and calls with
-  `localOnly:true` and local saves do not contact the catalog. Turning off Site APIs
-  removes saved drafts. Page reads may return signed-in content to the agent.
-
-- **Community recipes.** Shared discovery and calls send the hostname to Convex.
-  Enabling Site APIs authorizes the agent to submit verified definitions automatically.
-  Publication includes the hostname, names built from a fixed word list, and
-  selectors made of the site's own tags, classes, roles and test IDs, or a legacy
-  field mapping. Selectors with numeric or random-looking IDs or account-style
-  classes are refused. The host also compares unfamiliar selector words with links
-  and text on the page and refuses a match. That comparison stays on your device.
-  Use local-only generation for a private hostname. The current mapping is public
-  until replaced or revoked. Opting out stops future
-  sharing. It does not retract a published mapping. The registry keeps a hash of the
-  publishing profile's pseudonymous identity with each mapping so that profile can
-  update it. The hash differs for every site. A pending replacement records
-  a pseudonymous signing identity and can be confirmed for 24 hours. A page read
-  can return visible signed-in content to the connected agent. Page values, full
-  URLs, cookies and executable code are excluded from the recipe.
+- **Community definitions.** With Site APIs enabled, opening the extension panel
+  checks availability by sending the active tab's public HTTPS hostname to Convex.
+  Manual entries stay local when typed or copied. Discovery and calls also send
+  the hostname to Convex.
+  Saving automatically sends validated definition names and selectors for maintainer
+  review. Full URLs, account identifiers, page values, cookies, credentials and
+  executable code are excluded. The host checks definitions against the active page
+  on your device. Calls run on the controlled tab and may return signed-in content
+  to the connected agent. Values used for edits stay out of registry requests.
+- **Review and opt-out.** The registry associates pending drafts with a pseudonymous
+  signing identity. Authors can use their own pending definitions. Once approved,
+  definitions are available to other opted-in profiles until replaced or revoked.
+  New pending drafts expire after seven days. Turning Site APIs off stops future
+  submissions and leaves approved definitions available to other users.
 
 - **Contributions.** While Action Memory is recording, the host shares the site
   and either the read category or a coarse usage count for successful agent reads

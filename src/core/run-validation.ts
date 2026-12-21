@@ -1,11 +1,16 @@
 import { record } from "../shared/values.ts";
+import { BrowserRuntimeError,type ValidationReason } from "./errors.ts";
 import type { Step } from "./registry.ts";
 
 const RISK_WORDS = /\b(delete|remove|send|submit|publish|post|buy|purchase|pay|checkout|confirm|approve|permission|save|sign[ -]?in|log[ -]?in)\b/i;
+export const siteWriteStep = (step: Step) => step.action === "capability" && step.capability === "site.call" &&
+  record(step.input).changes !== undefined && record(step.input).dryRun !== true;
+
 export function requiresApproval(steps: Step[] = []) {
   const reasons = [];
   const named = new Map(steps.filter((step) => step.id).map((step) => [step.id, step]));
   for (const step of steps) {
+    if (siteWriteStep(step)) reasons.push("website mutation batch");
     const referenced = step.target?.fromStep ? named.get(step.target.fromStep) : null;
     const targetText = JSON.stringify([step.target ?? {}, referenced?.target ?? {}, referenced?.value]);
     if (["upload", "clipboardRead", "clipboardWrite", "close"].includes(step.action)) reasons.push(step.action);
@@ -25,35 +30,43 @@ export function requiresApproval(steps: Step[] = []) {
 }
 
 export function validateSteps(steps: Step[] | undefined): asserts steps is Step[] {
-  if (!Array.isArray(steps) || steps.length === 0) throw new Error("browser_run requires steps, or approvalToken by itself");
+  if (!Array.isArray(steps) || steps.length === 0) {
+    throw new BrowserRuntimeError("steps must be a non-empty array of browser actions. To resume an approved run, pass approvalToken by itself.", {
+      code: "INVALID_REQUEST", details: { validationReason: "required_field" },
+    });
+  }
+  if (steps.length !== 1 && steps.some(siteWriteStep)) throw new Error("Submit all website changes in one site.call changes list.");
   const ids = new Set();
-  const required = (step: Step, field: keyof Step) => {
-    if (step[field] === undefined) throw new Error(`${step.action} requires ${field}`);
-  };
   for (const [index, step] of steps.entries()) {
-    if (step.id) {
-      if (ids.has(step.id)) throw new Error(`Duplicate step id: ${step.id}`);
-      ids.add(step.id);
-    }
+    const invalid = (field: string, expected: string, validationReason: ValidationReason) =>
+      new BrowserRuntimeError(`steps[${index}].${field} requires ${expected}.`, {
+        code: "INVALID_REQUEST", details: { validationReason },
+      });
+    const required = (field: keyof Step, expected: string) => {
+      if (step[field] === undefined) throw invalid(field, expected, "required_field");
+    };
+    if (step.id && ids.has(step.id)) throw invalid("id", "a unique step ID", "duplicate_id");
     if (step.target?.fromStep && !ids.has(step.target.fromStep)) {
-      throw new Error(`steps[${index}].target.fromStep must reference an earlier named step`);
+      throw invalid("target.fromStep", "the ID of an earlier named step", "invalid_reference");
     }
-    if (step.action === "navigate") required(step, "url");
+    if (step.id) ids.add(step.id);
+    if (step.action === "navigate") required("url", "an HTTP(S) URL or about:blank");
     if (step.action === "navigate" && !(/^https?:\/\//i.test(step.url ?? "") || step.url === "about:blank")) {
-      throw new Error("navigate supports http://, https://, and about:blank URLs only");
+      throw invalid("url", "an HTTP(S) URL or about:blank", "invalid_format");
     }
-    if (["fill", "replaceText", "select", "type", "clipboardWrite"].includes(step.action)) required(step, "value");
-    if (step.action === "fillForm") required(step, "fields");
-    if (step.action === "press") required(step, "key");
-    if (step.action === "drag") required(step, "path");
-    if (step.action === "upload") required(step, "files");
-    if (step.action === "capability") required(step, "capability");
+    if (["fill", "replaceText", "select", "type", "clipboardWrite"].includes(step.action)) required("value", "a string");
+    if (step.action === "fillForm") required("fields", "an object mapping CSS selectors to strings");
+    if (step.action === "press") required("key", "a key or chord string such as Enter or Control+A");
+    if (step.action === "drag") required("path", "an array of {x, y} coordinate pairs");
+    if (step.action === "upload") required("files", "an array of file path strings");
+    if (step.action === "capability") required("capability", "a capability name string");
     if (step.action === "handleDialog") {
-      required(step, "value");
-      if (!["accept", "dismiss"].includes(step.value ?? "")) throw new Error("handleDialog value must be accept or dismiss");
+      const expected = 'the string "accept" or "dismiss"';
+      required("value", expected);
+      if (!["accept", "dismiss"].includes(step.value ?? "")) throw invalid("value", expected, "invalid_value");
     }
     if (["click", "doubleClick", "hover", "focus", "fill", "replaceText", "select", "upload", "assert"].includes(step.action) && !step.target) {
-      throw new Error(`${step.action} requires target`);
+      throw invalid("target", "a target object", "required_field");
     }
   }
 }

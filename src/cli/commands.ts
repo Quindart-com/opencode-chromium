@@ -156,7 +156,7 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   }
   if (command === "status") {
     const { runtimeStatus } = await import("./runtime-link.ts");
-    const status = runtimeStatus();
+    const status = await runtimeStatus();
     if (has(rest, "--json")) console.log(JSON.stringify(status, null, 2));
     else console.log(formatRuntimeStatus(status));
     return;

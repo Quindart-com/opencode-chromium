@@ -2,6 +2,7 @@ import { nodeFrameId } from "../browser/operations/page-state.ts";
 import { runRecoveryDoctor } from "../browser/recovery.ts";
 import { beforeDeadline } from "../shared/deadline.ts";
 import { record } from "../shared/values.ts";
+import { BrowserRuntimeError } from "./errors.ts";
 import { errorDetails } from "./failure-context.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import { fitInlinePreview,summarizeNetworkEvents } from './observation-projection.ts';
@@ -77,7 +78,7 @@ export class RuntimeInteraction extends RuntimeFoundation {
   protected async observeAfterRun(args: ObserveInput, tabId: number, session: RuntimeSession, completedMutation: boolean, runDeadlineAt?: number) {
     notePostObservation(args.mode);
     const canRecover = completedMutation && (args.mode === "read" || args.mode === "search" || args.mode === "extract");
-    const ranksPage = args.mode === "search" || (args.mode === "extract" && !args.target?.selector);
+    const ranksPage = args.mode === "search" || (args.mode === "extract" && !args.target?.selector && !args.target?.nodeId);
     // With no explicit strategy the active profile can select a long search.
     const longSearch = ranksPage && (!args.searchStrategy || usesLongSearchTimeout(args.searchStrategy));
     const deadlineAt = canRecover ? Math.min(runDeadlineAt ?? Infinity, Date.now() + (longSearch ? 120000 : 10000)) : undefined;
@@ -112,20 +113,21 @@ export class RuntimeInteraction extends RuntimeFoundation {
       return this.invoke("browser_site_read", { tabId, task: args.query }, session.sessionId);
     }
     if (args.mode === "capabilities") return args.pack === "schema" ? fullToolInput(args.query) : (await this.capabilities()).manifest(args.pack ?? "core");
+    if (args.mode === "extract" && (target.nodeId || target.selector)) {
+      const locator = target.nodeId ? { nodeId: target.nodeId } : { selector: target.selector };
+      return this.invoke("browser_locator_text", { tabId, ...locator }, session.sessionId);
+    }
     // A guarded host gets the script-free text view for page reading as well.
     if (args.mode === "read" || ((args.mode === "search" || args.mode === "extract") && !target.selector && await this.isGuardedTab(tabId, session))) {
       return this.readView(tabId, session, { countMatches, query: args.query ?? target.query, fullPage: args.fullPage, maxChars: args.maxChars, delta: args.mode === "read" && args.detail !== "full" && args.detail !== "debug" });
     }
     if (args.mode === "artifact") {
-      const artifact = this.artifacts.read(args.uri ?? "", { sessionId: session.sessionId });
-      if (!artifact) throw new Error("Artifact expired, missing, or belongs to another browser session.");
+      const artifact = this.artifacts.require(args.uri ?? "", { sessionId: session.sessionId });
       const { data, ...metadata } = artifact;
       return { ...metadata, ...(args.delivery === "inline" ? { base64: data.toString("base64") } : { preview: data.toString("utf8").slice(0, 4096) }) };
     }
     if (args.mode === "search" || args.mode === "extract") {
       const prefs = await this.searchPreferences(session);
-      if (args.mode === "extract" && target.selector)
-        return this.invoke("browser_locator_text", { tabId, selector: target.selector }, session.sessionId);
       const mode = args.searchStrategy ?? prefs.mode;
       return this.invoke("browser_page_search", {
         tabId,
@@ -213,7 +215,12 @@ export class RuntimeInteraction extends RuntimeFoundation {
         ...(diagnostic.durationMs !== undefined ? { durationMs: diagnostic.durationMs } : {}),
         ...(diagnostic.timeoutMs !== undefined ? { timeoutMs: diagnostic.timeoutMs } : {}),
       }, session.sessionId);
-      if (recorded && typeof recorded.trace === "string") {
+      if (!recorded?.trace) {
+        throw new BrowserRuntimeError("Recording produced no trace. Record again on a loaded Chromium tab.", {
+          code: "TRACE_EMPTY", details: { diagnosticStage: "collect" },
+        });
+      }
+      try {
         const artifact = this.artifacts.create({
           sessionId: session.sessionId,
           mimeType: "application/json",
@@ -221,17 +228,31 @@ export class RuntimeInteraction extends RuntimeFoundation {
           label: "performance-trace",
         });
         const { trace: _trace, ...rest } = recorded;
-        return { ...rest, traceArtifact: artifact.uri, traceEventCount: recorded.traceEventCount };
+        return { ...rest, traceArtifact: artifact.uri };
+      } catch (error) {
+        throw new BrowserRuntimeError("Could not store the recorded trace. Check local artifact storage or try a shorter capture.", {
+          code: "TRACE_ARTIFACT_FAILED", cause: error, details: { diagnosticStage: "artifact" },
+        });
       }
-      return recorded;
     }
     if (diagnostic.action === "inspect") {
-      const artifact = this.artifacts.read(diagnostic.artifact ?? "", { sessionId: session.sessionId });
-      if (!artifact) throw new Error("Artifact expired, missing, or belongs to another browser session.");
+      let artifact;
+      try {
+        artifact = this.artifacts.require(diagnostic.artifact ?? "", { sessionId: session.sessionId });
+      } catch (error) {
+        const safe = errorDetails(error);
+        throw new BrowserRuntimeError(safe.message, {
+          code: safe.code, cause: error, details: { diagnosticStage: "artifact" },
+        });
+      }
+      if (artifact.mimeType !== "application/json") throw new BrowserRuntimeError("Performance inspect requires the traceArtifact returned by performance record.", {
+        code: "TRACE_INVALID_ARTIFACT", details: { diagnosticStage: "artifact" },
+      });
       return this.invoke("browser_trace_analyze", {
         trace: artifact.data.toString("utf8"),
         ...(diagnostic.url ? { url: diagnostic.url } : {}),
         ...(diagnostic.insight ? { insight: diagnostic.insight } : {}),
+        ...(diagnostic.timeoutMs !== undefined ? { timeoutMs: diagnostic.timeoutMs } : {}),
       }, session.sessionId);
     }
     throw new Error(`Unsupported performance action: ${diagnostic.action}`);
@@ -255,8 +276,15 @@ export class RuntimeInteraction extends RuntimeFoundation {
     const versionedPayload = { ...contractMetadata(), ...payload };
     const serialized = JSON.stringify(versionedPayload);
     if (serialized.length <= maxChars) return versionedPayload;
-    const artifact = this.artifacts.create({ sessionId, mimeType: "application/json", data: versionedPayload, label });
     const preview = fitInlinePreview(inlinePayload, Math.max(256, maxChars - 700));
+    let artifactInfo;
+    try {
+      const artifact = this.artifacts.create({ sessionId, mimeType: "application/json", data: versionedPayload, label });
+      artifactInfo = { artifact, summary: `${label} was truncated to a useful inline preview; the complete result is optional at artifact.uri` };
+    } catch (error) {
+      if (record(error).code !== "ARTIFACT_TOO_LARGE") throw error;
+      artifactInfo = { artifactError: errorDetails(error), summary: `${label} exceeded the artifact storage budget. The inline preview is available.` };
+    }
     return {
       ...contractMetadata(),
       ...record(preview),
@@ -265,8 +293,8 @@ export class RuntimeInteraction extends RuntimeFoundation {
       sessionId,
       ...(record(payload).authorization ? { authorization: record(payload).authorization } : {}),
       truncated: true,
-      summary: versionedPayload.summary ?? `${label} was truncated to a useful inline preview; the complete result is optional at artifact.uri`,
-      artifact,
+      ...artifactInfo,
+      summary: versionedPayload.summary ?? artifactInfo.summary,
     };
   }
 

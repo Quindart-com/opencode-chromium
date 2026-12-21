@@ -1,7 +1,7 @@
 {
   "name": "opencode-chromium",
   "mcpName": "io.github.Quindart-com/opencode-chromium",
-  "version": "3.0.5",
+  "version": "3.0.6",
   "runtimeControllerProtocol": 2,
   "toolContractVersion": 2,
   "browserContractVersion": 1,

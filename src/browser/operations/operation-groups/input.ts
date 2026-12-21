@@ -22,7 +22,7 @@ export function createInputOperations(dependencies: Dependencies) {
         },
       }),
       browser_click: defineTabOperation({
-        description: "Click Chromium tab viewport coordinates.",
+        description: "Dispatch a click at Chromium tab viewport coordinates. Observe or assert to verify the page effect.",
         args: {
           x: z.number(),
           y: z.number(),
@@ -35,7 +35,7 @@ export function createInputOperations(dependencies: Dependencies) {
         },
       }),
       browser_double_click: defineTabOperation({
-        description: "Double-click Chromium tab viewport coordinates.",
+        description: "Dispatch a double-click at Chromium tab viewport coordinates. Observe or assert to verify the page effect.",
         args: {
           x: z.number(),
           y: z.number(),
@@ -194,7 +194,7 @@ export function createInputOperations(dependencies: Dependencies) {
       // Clicks a point like a person would, then types into whatever that focused.
       browser_point_type: defineObjectOperation({
         capabilityOnly: true,
-        description: "Click a viewport point, then replace or append text in the editable it focused.",
+        description: "Focus or edit a control identified at a viewport point.",
         args: {
           tabId: z.number().int().positive(),
           x: z.number(),
@@ -203,11 +203,19 @@ export function createInputOperations(dependencies: Dependencies) {
           mode: z.enum(["replace", "append", "focus"]).default("replace"),
         },
         async execute(args, context) {
-          const { inputRoute } = await clickPoint(context, args.tabId, args.x, args.y, { focusTextControl: true });
+          const { point, inputRoute } = await clickPoint(context, args.tabId, args.x, args.y, { editMode: args.mode });
+          let before;
+          try {
+            if (typeof point.editableNodeId !== "string") throw new Error("Missing editable identity");
+            before = await runtimeEvaluate(context, args.tabId, focusedEditableSnapshotExpression({
+              nodeId: point.editableNodeId, includeSelect: args.mode !== "append", selectAll: args.mode === "replace",
+            }));
+          } catch (error) {
+            throw Object.assign(new Error("Pointer input ran, but the intended editor did not retain focus. Observe the editor before retrying.", { cause: error }), {
+              code: "INPUT_VERIFICATION_FAILED", executionState: "unknown", uncertain: true, retryable: false,
+            });
+          }
           if (args.mode === "focus") return { focused: true, inputRoute };
-          const before = await runtimeEvaluate(context, args.tabId, focusedEditableSnapshotExpression());
-          // Replacing starts from a full selection (the selectAll editing command, on every platform).
-          if (args.mode === "replace" && before?.kind !== "select" && before?.value) await pressKey(context, args.tabId, "Control+A");
           const after = args.mode === "replace" ? await fillFocusedEditable(context, args.tabId, before, args.text) : await insertTextAndVerify(context, args.tabId, before, args.text);
           return { ...(typeof after === "object" && after ? after : {}), inputRoute };
         },

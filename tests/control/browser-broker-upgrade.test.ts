@@ -26,6 +26,11 @@ function startBroker(entry: string, dir: string, responseTimeoutMs = 4000) {
   };
 }
 
+async function waitForLease(dir: string, ready: (rows: ReturnType<typeof participants>) => boolean) {
+  const deadline = AbortSignal.timeout(4000);
+  while (!ready(participants(dir))) await setTimeout(10, undefined, { signal: deadline });
+}
+
 test.each([[false], [true]])("a browser profile adopts the desired release on a new port (automatic: %s)", async automatic => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "browser-broker-upgrade-"));
   const previous = { root: path.join(dir, "previous"), version: "2.0.3" };
@@ -35,7 +40,13 @@ test.each([[false], [true]])("a browser profile adopts the desired release on a 
   const framing = new URL("../../src/shared/node-framing.ts", import.meta.url).href;
   const children: ReturnType<typeof startBroker>["child"][] = [];
   try {
-    fs.writeFileSync(entry, `import { runBrowserBroker } from ${JSON.stringify(broker)}; await runBrowserBroker(process.argv[2]);`);
+    fs.writeFileSync(entry, `
+      import { runBrowserBroker } from ${JSON.stringify(broker)};
+      // Run the broker's maintenance callback on a shorter interval in this child.
+      const schedule = globalThis.setInterval;
+      globalThis.setInterval = (callback, ms, ...args) => schedule(callback, ms === 5000 ? 25 : ms, ...args);
+      await runBrowserBroker(process.argv[2]);
+    `);
     for (const { root,version } of [previous,next]) {
       const runtime = path.join(root, "native-host", "dist");
       fs.mkdirSync(runtime, { recursive: true });
@@ -55,17 +66,17 @@ test.each([[false], [true]])("a browser profile adopts the desired release on a 
     const original = startBroker(entry, dir);
     children.push(original.child);
     expect(await original.request(1, "profile.hello", { browserContractVersion: 1 })).toMatchObject({ result: { nativeHostVersion: previous.version } });
-    while (participants(dir).some(row => row.inFlight)) await setTimeout(25);
+    await waitForLease(dir, rows => rows.some(row => row.harness === "browser") && rows.every(row => row.inFlight === 0));
+    const originalClosed = once(original.child, "close", { signal: AbortSignal.timeout(8000) });
+    void originalClosed.catch(() => {});
     expect(await activateRelease(dir, next, { automatic, now: () => Date.now() + AUTOMATIC_UPDATE_QUIET_MS })).toBe(true);
     if (automatic) {
-      // One maintenance cycle is sufficient for the manual path to retire an
-      // idle port. An automatic switch preserves the existing transport.
-      await setTimeout(5200);
+      await waitForLease(dir, rows => rows.some(row => row.harness === "browser" && row.draining && row.desiredVersion === next.version));
       expect(await original.request(2, "ping")).toMatchObject({ result: { nativeHostVersion: previous.version } });
       expect(await original.request(3, "profile.hello", { browserContractVersion: 1 })).toMatchObject({ result: { nativeHostVersion: previous.version } });
       original.child.stdin.end();
     }
-    expect(await once(original.child, "close", { signal: AbortSignal.timeout(8000) })).toEqual([0,null]);
+    expect(await originalClosed).toEqual([0,null]);
 
     const replacement = startBroker(entry, dir);
     children.push(replacement.child);

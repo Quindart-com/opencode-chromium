@@ -59,7 +59,7 @@ export function pageStateSource() {
       const visible = matches.filter(agentVisible);
       const candidates = visible.length ? visible : matches;
       if (candidates.length > 1) agentFail('AMBIGUOUS_TARGET', 'Selector matches ' + candidates.length + ' elements. Use a fresh nodeId or a narrower selector: ' + selector);
-      if (!candidates.length) agentFail('TARGET_NOT_FOUND', 'No element matches selector: ' + selector);
+      if (!candidates.length) agentFail('TARGET_NOT_FOUND', 'No element matches in this frame. Check the selector or observe after the element loads: ' + selector);
       return candidates[0];
     };
   `;
@@ -71,8 +71,14 @@ export function pageStateExpression() {
 
 export function nodeFrameId(nodeId: unknown): string | undefined {
   if (typeof nodeId !== "string" || !nodeId.startsWith("node:")) return undefined;
-  const id = decodeURIComponent(nodeId.split(":")[1] ?? "");
-  return id === "main" ? undefined : id;
+  try {
+    const id = decodeURIComponent(nodeId.split(":")[1] ?? "");
+    return id === "main" ? undefined : id;
+  } catch {
+    throw Object.assign(new Error("Malformed nodeId. Use a current nodeId from a browser observation."), {
+      code: "INVALID_REQUEST", executionState: "not_started", uncertain: false, retryable: false,
+    });
+  }
 }
 
 type Clip = { x: number; y: number; width: number; height: number };

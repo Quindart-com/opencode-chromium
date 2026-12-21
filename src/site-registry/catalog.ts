@@ -6,10 +6,9 @@ export const catalogSite = z.string().max(120).regex(new RegExp("^(?:" + hostLab
   .refine(site => !site.split(".").some(label => label.startsWith("xn--")) &&
     !/\.(localhost|local|internal|lan|invalid)$/.test(site));
 
-// Keep tenant-specific hosts local. Never silently rewrite a hostname to its parent.
+// Share the exact hostname. App subdomains are valid, while local DNS suffixes stay private.
 export const communitySite = catalogSite.refine(site =>
-  /^(?:(?:www|app|mail|docs|news|shop|store|support|developer|community|forum|blog|calendar|drive|maps|search|music|video|web|dashboard|console|api)\.)?[a-z][a-z0-9-]*(?:\.(?:co|com|org|net|ac))?\.[a-z]{2,24}$/.test(site) &&
-  !/\d{5}|\.(?:home|corp|private|intranet|onion|arpa)$/.test(site));
+  !/\s|\.(?:home|corp|private|intranet|onion|arpa|alt|localdomain|test)$/.test(site));
 
 const segmentValue = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/);
 const segment = z.discriminatedUnion("kind", [

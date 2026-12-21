@@ -1,6 +1,33 @@
 import { test,expect } from "bun:test";
 import { NativeRpc } from "../../extension-src/entrypoints/background/native-rpc.ts";
 
+test("a response from a disconnected port cannot reach its replacement", async () => {
+  const ports: { receive?: (message: unknown) => void; drop?: () => void; replies: unknown[] }[] = [];
+  const rpc = new NativeRpc({ chrome: { runtime: { connectNative() {
+    const port = { replies: [] } as typeof ports[number];
+    ports.push(port);
+    return {
+      onMessage: { addListener: (listen: typeof port.receive) => { port.receive = listen; } },
+      onDisconnect: { addListener: (listen: typeof port.drop) => { port.drop = listen; } },
+      postMessage: (message: unknown) => { port.replies.push(message); },
+    };
+  } } } as any, hostName: "fixture", timeoutMs: 1000, status() {}, connected() {}, disconnected() {} });
+  const started = Promise.withResolvers(), work = Promise.withResolvers();
+  rpc.register("slow", async () => { started.resolve(undefined); return work.promise; });
+  rpc.register("fast", async () => "new connection");
+  rpc.connect();
+  ports[0]!.receive!({ method: "slow", id: 1 });
+  await started.promise;
+  ports[0]!.drop!();
+  rpc.connect();
+  ports[1]!.receive!({ method: "fast", id: 1 });
+  work.resolve("old connection");
+  await new Promise(resolve => setImmediate(resolve));
+  expect(ports[0]!.replies).toEqual([]);
+  expect(ports[1]!.replies).toEqual([{ jsonrpc: "2.0", id: 1, result: "new connection" }]);
+  expect(rpc.idle()).toBe(true);
+});
+
 test("extension idle probes see an unfinished handler without counting themselves", async () => {
   let receive: (message: unknown) => void = () => {};
   const replies: any[] = [];

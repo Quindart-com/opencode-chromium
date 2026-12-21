@@ -99,6 +99,8 @@ test("setup stages only applied attempts and preserves transaction failures", as
     for (const file of fs.readdirSync(diagnostics)) {
       expect(JSON.parse(fs.readFileSync(path.join(diagnostics, file), "utf8"))).toMatchObject({ harness_target: "codex" });
     }
+    expect(JSON.parse(fs.readFileSync(path.join(diagnostics, "funnel-setup_failed.pending"), "utf8")))
+      .toMatchObject({ setup_stage: "native_host_register", error_code: "SETUP_FAILED" });
   } finally { fs.rmSync(f.home, { recursive: true, force: true }); }
 });
 

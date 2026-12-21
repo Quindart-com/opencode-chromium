@@ -44,8 +44,9 @@ let siteSettings = { consentScope: fixtureConsentScope, mergedApisSupported: tru
 let siteSettingsBarrier;
 const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
 const registryTraffic = [];
+let communityAvailability;
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
-let uploadReadDelayMs = 0;
+let uploadReadBarrier;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
 let runtimeUpdates = { supported: true, enabled: true, state: "waiting", targetVersion: "1.9.3", installedVersion: "1.9.2", components: [
   { component: "extension", version: fixtureVersion, state: "current" }, { component: "active-worker", version: "1.9.1", state: "draining" },
@@ -80,6 +81,22 @@ fs.writeFileSync(path.join(process.env.AGENT_BROWSER_PROVIDER_DIR, "usage.jsonl"
 const server = http.createServer(async (req, res) => {
   try {
     if (req.url.startsWith("/v1/")) {
+      if (req.url === "/v1/community") {
+        let text = "";
+        for await (const chunk of req) text += chunk;
+        const lookup = JSON.parse(text);
+        registryTraffic.push(lookup);
+        assert.deepEqual(lookup, { v: 2, site: "docs.example.org" });
+        assert.equal(req.headers["x-site-review"], "1");
+        assert.ok(req.headers["x-install"], "lookups use the profile's signing identity");
+        const operations = [{ name: "countItems", rows: "li", mode: "count", columns: [] }];
+        return res.setHeader("Content-Type", "application/json").end(JSON.stringify({
+          ...lookup, revision: communityAvailability === "published" ? 1 : 0,
+          operations: communityAvailability === "published" ? operations : null,
+          pending: communityAvailability === "own" ? operations : null,
+          pendingToken: communityAvailability === "own" ? "current-profile" : null,
+        }));
+      }
       registryTraffic.push(req.url);
       res.setHeader("Content-Type", "application/json");
       if (req.url === "/v1/demand-index") return res.end(JSON.stringify({
@@ -134,7 +151,7 @@ const server = http.createServer(async (req, res) => {
       else if (message.type === "GET_TELEMETRY_SETTINGS") result = { result: telemetrySettings };
       else if (message.type === "SET_TELEMETRY_SETTINGS") { telemetrySettings = { ...telemetrySettings, enabled: message.enabled }; result = { result: telemetrySettings }; }
       else if (message.type === "GET_UPLOAD_SETTINGS") {
-        if (uploadReadDelayMs) await new Promise(resolve => setTimeout(resolve, uploadReadDelayMs));
+        await uploadReadBarrier;
         result = { result: uploadSettings };
       }
       else if (message.type === "GET_RUNTIME_UPDATES") {
@@ -246,14 +263,27 @@ async function verifySiteApis(screenshotDir) {
     assert.match(current, /browser_finalize alone/);
     assert.match(current, /mode:'reclaim'/);
     assert.match(current, /one session and tab/);
-    assert.match(current, /Automatically explore the site in that same tab/);
+    assert.match(current, /Explore representative lists and details/);
     assert.match(current, /exact hostname/);
-    assert.match(current, /Do not stop at a title, count or existing API/);
-    assert.match(current, /Before leaving each view.*site.share/);
-    assert.match(current, /Continue exploring other views/);
+    assert.match(current, /Before leaving each view.*site\.save/);
+    assert.match(current, /maintainer review/);
+    assert.match(current, /Continue exploring while review is pending/);
+    assert.match(current, /Inspect forms and controls without submitting them during generation/);
+    assert.match(current, /Make live edits only when asked/);
     assert.doesNotMatch(current, /Never open, navigate|never navigate/i);
     assert.doesNotMatch(current, /new-tab|additional pages/);
     assert.doesNotMatch(current, /article|token=secret|#private/);
+    assert.deepEqual(registryTraffic, [{ v: 2, site: "docs.example.org" }], "Only the active site's hostname went to the registry");
+    for (const source of ["published", "own"]) {
+      communityAvailability = source;
+      await active.bringToFront();
+      await panel.reload();
+      const available = panel.getByRole("region", { name: fixtureMessages.siteApiAvailable });
+      await available.getByText("docs.example.org", { exact: true }).waitFor();
+      assert.equal(await sites.count(), 0, `The ${source} Site API replaces the generation form`);
+    }
+    communityAvailability = undefined;
+    registryTraffic.length = 0;
     await active.close();
     await panel.reload();
     await sites.fill("https://example.org/private?q=secret#test, docs.example.org, example.org");
@@ -263,11 +293,18 @@ async function verifySiteApis(screenshotDir) {
     assert.ok(prompt.includes(JSON.stringify({ profile: profileId })));
     assert.match(prompt, /https:\/\/example\.org\/, https:\/\/docs\.example\.org\/\./);
     assert.doesNotMatch(prompt, /private\?q|secret|#test|claim-tab/);
-    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "localOnly", "site.test", "validateOnly:true", "site.share", "site.save", "site.call", "browser_finalize"])
+    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "site.test", "validateOnly:true", "site.save", "site.call", "browser_finalize"])
       assert.ok(prompt.includes(tool));
-    assert.match(prompt, /automatically submit safe definitions/);
-    assert.match(prompt, /Never extract or send cookies/);
-    assert.doesNotMatch(prompt, /No edits or publishing|ask before publishing/i);
+    assert.match(prompt, /site\.save automatically submits definitions for maintainer review/);
+    assert.match(prompt, /Keep cookies, credentials, headers, URLs, account identifiers and page values out/);
+    assert.match(prompt, /Preview 1 to 50 changes for one operation with site\.call.*dryRun:true/);
+    assert.match(prompt, /Repeat the same call without dryRun to request one plan approval/);
+    assert.match(prompt, /Reuse explicit authorization where the harness permits it/);
+    assert.match(prompt, /resume with only approvalToken in the same session/);
+    assert.match(prompt, /Verify the first applied change before continuing/);
+    assert.match(prompt, /report only exceptions/);
+    assert.match(prompt, /20 steps, or up to six three-step edits/);
+    assert.doesNotMatch(prompt, /localOnly|site\.share/);
     assert.deepEqual(registryTraffic, [], "Copying requires no actions or registry traffic");
 
     const memory = new MemoryStore({ root: path.join(fixture, "memory") });
@@ -313,6 +350,7 @@ try {
   browser = await chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE || undefined, channel: process.env.OPENCODE_TEST_BROWSER_EXECUTABLE ? undefined : process.env.OPENCODE_TEST_BROWSER_CHANNEL || undefined });
   const page = await browser.newPage({ viewport: { width: 380, height: 580 } });
   page.setDefaultTimeout(15000);
+  await page.clock.install();
   const errors = [], requests = [], layouts = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => { if (request.url().endsWith("/rpc")) requests.push(request.postDataJSON()); });
@@ -369,6 +407,7 @@ try {
   const firefoxStoreId = "opencode-browser-plugin@quindart.com";
   const reviewPrompt = page.locator(".store-review");
   const reviewLink = reviewPrompt.getByRole("link");
+  const reviewResolved = reviewPrompt.or(page.locator(".repository-star")).first();
   let storeChannel = "chrome", storeReads = 0;
   const markerRoute = "**/store-channel.json";
   await page.route(markerRoute, async route => {
@@ -376,7 +415,6 @@ try {
     await route.fulfill(storeChannel ? { json: storeChannel } : { status: 404 });
   });
   const openReviewFixture = async (usage, id = chromeStoreId, installType = "normal") => {
-    await page.goto(popupUrl);
     await page.evaluate(({ usage, id, installType }) => {
       sessionStorage.setItem("store-review-install", JSON.stringify({ id, installType }));
       localStorage.setItem("storeReviewUsage", JSON.stringify(usage));
@@ -384,15 +422,15 @@ try {
     }, { usage, id, installType });
     storeReads = 0;
     await page.reload();
-    await page.getByText("Bridge connected", { exact: true }).waitFor();
-    await page.waitForLoadState("networkidle");
+    // The footer renders the repository action only after ruling out a review.
+    await reviewResolved.waitFor();
   };
   const isSiteSettings = request => request.url().endsWith("/rpc") && request.postDataJSON()?.type === "GET_SITE_SETTINGS";
+  await page.getByText("Bridge connected", { exact: true }).waitFor();
   await Promise.all([page.waitForResponse(response => isSiteSettings(response.request())), openReviewFixture(beforeReview)]);
   assert.equal(await generateApis.count(), 0, "Site APIs are hidden until enabled in Settings");
   siteSettings = { ...siteSettings, enabled: true, sharing: true };
-  // The bridge can connect after networkidle. Hold the separate settings reply
-  // so both the loading state and the enabled render are observed in order.
+  // Hold the separate settings reply so loading and enabled render in order.
   const settingsReply = Promise.withResolvers();
   siteSettingsBarrier = settingsReply.promise;
   try {
@@ -434,6 +472,7 @@ try {
   await openReviewFixture(eligibleReview);
   assert.match(await reviewLink.getAttribute("href"), /^https:\/\/chromewebstore\.google\.com\/.+\/reviews$/);
   assert.equal(await page.locator(".repository-star").count(), 0);
+  await page.getByText("Bridge connected", { exact: true }).waitFor();
   const dismiss = reviewPrompt.getByRole("button", { name: fixtureMessages.storeReviewDismiss });
   await dismiss.evaluate(button => button.click());
   assert.equal(await reviewPrompt.count(), 1);
@@ -442,7 +481,7 @@ try {
   await reviewPrompt.waitFor({ state: "detached" });
   assert.equal(await page.locator(":focus").getAttribute("id"), "footer-setup-guide");
   await page.reload();
-  await page.getByText("Bridge connected", { exact: true }).waitFor();
+  await reviewResolved.waitFor();
   assert.equal(await reviewPrompt.count(), 0);
 
   storeChannel = "firefox";
@@ -450,6 +489,7 @@ try {
   await openReviewFixture(eligibleReview, firefoxStoreId);
   assert.match(await reviewLink.getAttribute("href"), /^https:\/\/addons\.mozilla\.org\/.+\/reviews\/$/);
   assert.equal(await reviewPrompt.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.getByText("Bridge connected", { exact: true }).waitFor();
   await page.screenshot({ path: path.join(screenshotDir, "store-review-firefox-narrow.png") });
   const destination = await reviewLink.getAttribute("href");
   await page.context().route(destination, route => route.fulfill({ body: "Synthetic store listing" }));
@@ -583,17 +623,22 @@ try {
   await page.locator("#memory-reindex").click();
   await page.getByText("Fixture request failed", { exact: false }).waitFor();
 
-  uploadReadDelayMs = 1100;
-  await page.reload();
-  await settings();
-  await page.locator("#open-uploads").getByText(fixtureMessages.loadingSettings).waitFor();
-  await capture("settings-loading");
-  await page.locator("#open-uploads").click();
+  const uploadReply = Promise.withResolvers();
+  uploadReadBarrier = uploadReply.promise;
+  try {
+    await page.reload();
+    await settings();
+    await page.locator("#open-uploads").getByText(fixtureMessages.loadingSettings).waitFor();
+    await capture("settings-loading");
+    await page.locator("#open-uploads").click();
+  } finally {
+    uploadReadBarrier = undefined;
+    uploadReply.resolve();
+  }
   const ask = page.getByRole("radio", { name: new RegExp(fixtureMessages.alwaysAskUploads) });
   const allow = page.getByRole("radio", { name: new RegExp(fixtureMessages.uploadsWithoutAsking) });
   await ask.waitFor();
   assert.equal(await ask.isChecked(), true);
-  uploadReadDelayMs = 0;
   failedSummaryTypes.add("SET_UPLOAD_SETTINGS");
   await allow.click();
   await page.getByRole("alert").getByText(fixtureMessages.uploadSaveFail).waitFor();
@@ -678,6 +723,7 @@ try {
   await page.locator("#purge-days").fill("21");
   polledQuotaBytes = 600 * 1024 * 1024;
   // The slider updates in the same effect that would reset the edited purge value.
+  await page.clock.fastForward(2500);
   await page.locator("#quota-now").filter({ hasText: /^600\.0 MiB$/ }).waitFor();
   await page.waitForFunction(() => document.querySelector("#quota-slider")?.value === "600");
   polledQuotaBytes = undefined;
@@ -791,6 +837,7 @@ try {
   const worker = components.filter({ hasText: fixtureMessages.componentWorker });
   await worker.getByText("1.9.2", { exact: true }).waitFor({ timeout: 4000 });
   runtimeUpdates.components.find(component => component.component === "active-worker").version = "1.9.3";
+  await page.clock.fastForward(10000);
   await worker.getByText("1.9.3", { exact: true }).waitFor();
   assert.equal(await page.getByText(fixtureMessages.updatePrefSaved, { exact: true }).isVisible(), true, "successful feedback survives the 10-second update poll");
 
@@ -936,24 +983,31 @@ try {
         assert.ok(measured.contentWidth <= measured.availableWidth, locale + " " + route + " fits " + width + "px");
         layouts.push({ locale, width, route, ...measured });
       }
-      async function fitScreens(screens, prefix = "") {
-        for (const [trail, selector] of screens) {
-          for (const id of trail) await page.locator("#" + prefix + id).click();
-          await page.locator(selector).first().waitFor();
-          await fits(trail.join("/"));
-          for (const _ of trail) await page.locator(".back-button").click();
+      async function fitScreens(screens, prefix = "", parent = "") {
+        for (const [id, selector, children] of screens) {
+          await page.locator("#" + prefix + id).click();
+          const route = parent ? `${parent}/${id}` : id;
+          if (selector) {
+            await page.locator(selector).first().waitFor();
+            await fits(route);
+          }
+          if (children) await fitScreens(children, prefix, route);
+          await page.locator(".back-button").click();
         }
       }
-      const screens = [
-        [["uploads"], ".policy-choices"], [["capture"], "#open-sharing"],
-        [["assistance"], "#memory-enabled:not(:disabled)"], [["maintenance"], "#diagnostics-title"],
-        [["assistance", "decision"], "#decision-provider:not(:disabled)"], [["assistance", "decision", "advancedDecision"], "#decision-key-env"],
-        [["assistance", "models"], "#search-model:not(:disabled)"], [["assistance", "models", "advancedModels"], "#search-mode"],
-        [["assistance", "models", "advancedModels", "deepModels"], ".model-options"], [["assistance", "models", "developer"], "#semantic-dev-details"],
-        [["maintenance", "storage"], "#purge-days:not(:disabled)"], [["maintenance", "updates"], ".release-notes-link"],
-        [["maintenance", "connection"], ".bridge-details"],
-      ];
-      await fitScreens(screens, "open-");
+      await fitScreens([
+        ["uploads", ".policy-choices"], ["capture", "#open-sharing"],
+        ["assistance", "#memory-enabled:not(:disabled)", [
+          ["decision", "#decision-provider:not(:disabled)", [["advancedDecision", "#decision-key-env"]]],
+          ["models", "#search-model:not(:disabled)", [
+            ["advancedModels", "#search-mode", [["deepModels", ".model-options"]]],
+            ["developer", "#semantic-dev-details"],
+          ]],
+        ]],
+        ["maintenance", "#diagnostics-title", [
+          ["storage", "#purge-days:not(:disabled)"], ["updates", ".release-notes-link"], ["connection", ".bridge-details"],
+        ]],
+      ], "open-");
       if (locale === "en") {
         await page.locator("main").evaluate(el => { el.style.zoom = "1.25"; el.style.width = "80%"; });
         await fits("125% settings");
@@ -962,11 +1016,11 @@ try {
       await page.locator(".back-button").click();
       if (locale === "en") await capture("home-" + width);
       const homeScreens = [
-        [["open-profiles", "rename-profile"], "#profile-label"], [["open-profiles", "rename-profile", "open-profileDetails"], ".bridge-details"],
-        [["open-find"], ".permission-card"], [["open-fill"], ".permission-card"], [["open-activity"], ".usage-metrics"],
-        [["open-activity", "open-statistics"], "#statistics-scope"],
+        ["open-profiles", null, [["rename-profile", "#profile-label", [["open-profileDetails", ".bridge-details"]]]]],
+        ["open-find", ".permission-card"], ["open-fill", ".permission-card"],
+        ["open-activity", ".usage-metrics", [["open-statistics", "#statistics-scope"]]],
       ];
-      if (width === 320) homeScreens.push([["open-connections"], ".agent-row"]);
+      if (width === 320) homeScreens.push(["open-connections", ".agent-row"]);
       await fitScreens(homeScreens);
     }
   }

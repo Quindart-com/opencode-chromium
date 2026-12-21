@@ -4,7 +4,7 @@ import { record } from "../../../shared/values.ts";
 import { browserRequest } from "../../client.ts";
 import { defineTabOperation,type BrowserOperationDependencies as Dependencies } from "../../operation-definition.ts";
 import { createFileInputOperation } from "../../uploads.ts";
-import { focusExpression } from '../interaction-helpers.ts';
+import { focusExpression,interactionExpression } from '../interaction-helpers.ts';
 import { pageInspectExpression,visualMapExpression } from '../inspection-expressions.ts';
 import { pageStateExpression } from '../page-state.ts';
 import { pageSearchUnitsExpression } from '../snapshot-expressions.ts';
@@ -19,7 +19,7 @@ export async function freshSearch<P extends { observation?: unknown }, R>(captur
 }
 
 export function createInspectionOperations(dependencies: Dependencies) {
-  const { sessionParams, markProfileUsed, resolveSessionProfileId, cdp, enableCdpDomains, activate, pointCursor, resolveCursorPoint, shapePageSearchRanking, runtimeEvaluate, agentContextId, grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult, performClick, focusWithPointer, domNodeClickExpression, domNodeEditableExpression, selectorClickExpression, selectorEditableExpression, selectorTextExpression, insertTextAndVerify, fillFocusedEditable } = dependencies;
+  const { sessionParams, markProfileUsed, resolveSessionProfileId, cdp, enableCdpDomains, activate, pointCursor, shapePageSearchRanking, runtimeEvaluate, agentContextId, grantClipboardPermission, shouldRunVisualModel, captureVisualMapScreenshot, mergeVisualMapModelResult, performClick, focusWithPointer, domNodeClickExpression, domNodeEditableExpression, locatorTextExpression, insertTextAndVerify, fillFocusedEditable } = dependencies;
   type DomTarget = { nodeId: string } | { selector: string };
   const clip = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional();
   const scope = z.enum(["auto", "page", "viewport", "focused"]).default("auto");
@@ -36,27 +36,44 @@ export function createInspectionOperations(dependencies: Dependencies) {
     return runtimeEvaluate(context, tabId, expression, { timeoutMs: 5000, world: "page" });
   }
 
-  async function pointAtTarget(context: BrowserContext, tabId: number, target: DomTarget, action: "click" | "text") {
+  async function pointAtTarget(context: BrowserContext, tabId: number, target: DomTarget, action: "click" | "text", mode?: "append" | "replace" | "focus") {
     await activate(context, tabId);
-    await pointCursor(context, tabId, await resolveCursorPoint(context, tabId, target), action);
-    return (trusted: boolean) => "nodeId" in target
-      ? domNodeClickExpression(target.nodeId, { trusted })
-      : selectorClickExpression(target.selector, { trusted });
+    const lookup = "nodeId" in target
+      ? `agentNodeById(${JSON.stringify(target.nodeId)})`
+      : `agentUnique(${JSON.stringify(target.selector)})`;
+    const pinned = await runtimeEvaluate(context, tabId, interactionExpression(`
+      const element = ${lookup};
+      ${mode && mode !== "focus" ? `if (!editableKind(element, ${mode === "replace"}))
+        agentFail('ELEMENT_NOT_INTERACTABLE', 'Target is not editable. Inspect it and choose the enabled text field.');` : ""}
+      const nodeId = agentNodeId(element);
+      // Cursor placement is optional. Locator resolution is authoritative.
+      let point = null;
+      try { point = hoverTarget(element); } catch {}
+      return { nodeId, point };
+    `));
+    await pointCursor(context, tabId, pinned.point, action);
+    return pinned.nodeId as string;
   }
 
   async function clickTarget(context: BrowserContext, tabId: number, locator: DomTarget) {
-    const click = await pointAtTarget(context, tabId, locator, "click");
-    const { point: target, inputRoute } = await performClick(context, tabId, click);
+    const nodeId = await pointAtTarget(context, tabId, locator, "click");
+    const { point: target, inputRoute } = await performClick(context, tabId, (trusted: boolean) => domNodeClickExpression(nodeId, { trusted }));
     return { clicked: true, tabId, ...locator, target, inputRoute };
   }
 
   async function editTarget(context: BrowserContext, tabId: number, locator: DomTarget, value: string, mode: "append" | "replace" | "focus") {
-    const click = await pointAtTarget(context, tabId, locator, "text");
-    await focusWithPointer(context, tabId, () => click(true));
-    if (mode === "focus") return await runtimeEvaluate(context, tabId, focusExpression(locator));
-    const options = { selectAll: mode === "replace", cursorAtEnd: mode === "append", includeSelect: mode === "replace" };
-    const expression = "nodeId" in locator ? domNodeEditableExpression(locator.nodeId, options) : selectorEditableExpression(locator.selector, options);
-    const before = await runtimeEvaluate(context, tabId, expression);
+    const nodeId = await pointAtTarget(context, tabId, locator, "text", mode);
+    const pressed = await focusWithPointer(context, tabId, () => domNodeClickExpression(nodeId, { trusted: true }));
+    const expression = mode === "focus" ? focusExpression({ nodeId }) : domNodeEditableExpression(nodeId, {
+      selectAll: mode === "replace", cursorAtEnd: mode === "append", includeSelect: mode === "replace",
+    });
+    const before = await runtimeEvaluate(context, tabId, expression).catch((error: unknown) => {
+      if (!pressed) throw error;
+      throw Object.assign(new Error("Pointer input ran, but the original edit target could not be prepared. Observe its current state before retrying.", { cause: error }), {
+        code: "INPUT_VERIFICATION_FAILED", executionState: "unknown", uncertain: true, retryable: false,
+      });
+    });
+    if (mode === "focus") return before;
     if (mode === "replace") return await fillFocusedEditable(context, tabId, before, value);
     const after = await insertTextAndVerify(context, tabId, before, value);
     return { typed: true, tabId, ...locator, length: value.length, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash };
@@ -186,7 +203,7 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
         },
       }),
       browser_dom_click: defineTabOperation({
-        description: "Click a DOM node ID returned by browser_dom_snapshot.",
+        description: "Dispatch a click to an observed DOM node. Observe or assert to verify the page effect.",
         args: {
           nodeId: z.string(),
         },
@@ -212,14 +229,14 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
         },
       }),
       browser_locator_click: defineTabOperation({
-        description: "Click the first element matching a CSS selector in a controlled tab.",
+        description: "Dispatch a click to a unique CSS match. Use an observation or assertion to verify the page effect.",
         args: {
           selector: z.string(),
         },
         execute: ({ tabId, selector }, context) => clickTarget(context, tabId, { selector }),
       }),
       browser_locator_fill: defineTabOperation({
-        description: "Focus, append to, or replace the first editable element matching a CSS selector.",
+        description: "Focus, append to, or replace the editable element identified by a unique CSS match.",
         args: {
           selector: z.string(),
           value: z.string(),
@@ -228,11 +245,15 @@ selector: z.string().optional().describe("CSS selector to inspect when nodeId is
         execute: ({ tabId, selector, value, mode }, context) => editTarget(context, tabId, { selector }, value, mode),
       }),
       browser_locator_text: defineTabOperation({
-        description: "Read text from the first element matching a CSS selector in a controlled tab.",
+        description: "Read text from a current nodeId or a unique CSS match in the selected frame.",
         args: {
-          selector: z.string(),
+          selector: z.string().optional(),
+          nodeId: z.string().optional(),
         },
-        execute: (args, context) => runtimeEvaluate(context, args.tabId, selectorTextExpression(args.selector)),
+        execute: (args, context) => {
+          if (!args.nodeId && !args.selector) throw new Error("Text extraction requires a nodeId or selector.");
+          return runtimeEvaluate(context, args.tabId, locatorTextExpression(args), { userGesture: false });
+        },
       }),
       browser_set_file_input: createFileInputOperation({ cdp, enableCdpDomains, agentContextId }),
       browser_clipboard_read_text: defineTabOperation({

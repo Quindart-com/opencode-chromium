@@ -342,7 +342,7 @@ function mergeVisualMapModelResult(mapInput: unknown, visualInput: unknown, orig
 
 const interactionRuntime = createInteractionRuntime({ cdp, runtimeEvaluate, pointCursor, moveCursor, inputGesture, activate, extensionRequest, finiteNumber, pageBackend, pointerInput, agentContextId });
 const { sleep } = interactionRuntime;
-async function waitForPageReady(context: BrowserContext, tabId: number, waitUntil: string = "domcontentloaded", timeoutMs: number = 15000) {
+async function waitForPageReady(context: BrowserContext, tabId: number, waitUntil: string = "domcontentloaded", timeoutMs: number = 15000, previousTimeOrigin?: number) {
   if (waitUntil === "none") return { waitUntil, readyState: null };
   const expected = waitUntil === "load" ? ["complete"] : ["interactive", "complete"];
   const deadline = Date.now() + timeoutMs;
@@ -351,7 +351,10 @@ async function waitForPageReady(context: BrowserContext, tabId: number, waitUnti
 
   while (Date.now() < deadline) {
     try {
-      lastState = await runtimeEvaluate(context, tabId, "document.readyState", { timeoutMs: Math.min(2000, timeoutMs), runtimeTimeoutMs: 1000 });
+      const readyState = await runtimeEvaluate(context, tabId, previousTimeOrigin === undefined ? "document.readyState" :
+        `performance.timeOrigin === ${JSON.stringify(previousTimeOrigin)} ? "previous document" : document.readyState`,
+      { timeoutMs: Math.min(2000, timeoutMs), runtimeTimeoutMs: 1000 });
+      lastState = readyState;
       if (expected.includes(lastState)) return { waitUntil, readyState: lastState };
     } catch (error) {
       lastError = error;

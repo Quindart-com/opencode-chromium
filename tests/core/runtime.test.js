@@ -623,6 +623,41 @@ test("stale target with a selector is re-resolved once", async () => {
   });
 });
 
+test("a stale query-based click is never re-ranked or dispatched again", async () => {
+  const runtime = fakeRuntime();
+  delete runtime.executeStep;
+  let resolutions = 0;
+  let clicks = 0;
+  runtime.resolveTarget = async () => {
+    resolutions += 1;
+    return { nodeId: "stale", selector: "#save" };
+  };
+  const stale = new Error("Element is detached");
+  runtime.clickTarget = async () => {
+    clicks += 1;
+    throw stale;
+  };
+  await withRuntime(runtime, async () => {
+    await assert.rejects(runtime.executeStep({ action: "click", target: { query: "save" } }, 42, new Map(), runtime.getSession("stale-query")), stale);
+    assert.equal(resolutions, 1);
+    assert.equal(clicks, 1);
+  });
+});
+
+test("typing at explicit coordinates dispatches to the point rather than current focus", async () => {
+  const runtime = fakeRuntime();
+  delete runtime.executeStep;
+  runtime.invoke = async (name, args) => {
+    assert.equal(name, "browser_point_type");
+    assert.deepEqual(args, { tabId: 42, x: 3, y: 5, text: "Draft", mode: "append" });
+    return { typed: true };
+  };
+  await withRuntime(runtime, async () => {
+    const result = await runtime.executeStep({ action: "type", target: { x: 3, y: 5 }, value: "Draft" }, 42, new Map(), runtime.getSession("point-type"));
+    assert.equal(result.typed, true);
+  });
+});
+
 test("opening a named profile returns its tabs immediately", async () => {
   const runtime = fakeRuntime();
   runtime.connectedProfiles = async () => [{ profileId: "work-id", profileLabel: "Work" }];
@@ -1091,6 +1126,24 @@ test("artifact body delivery spills network bodies into the artifact store", asy
   });
 });
 
+test("targeted extract uses the specified node and frame without ranking or selector fallback", async () => {
+  const runtime = fakeRuntime();
+  const session = runtime.getSession("extract-node");
+  session.activeTabId = 42;
+  const nodeId = "node:child%3A1:document:2";
+  runtime.invoke = async (name, args) => {
+    assert.equal(name, "browser_locator_text");
+    assert.deepEqual(args, { tabId: 42, nodeId });
+    assert.equal(runtime.operationScope.getStore().frameId, "child:1");
+    return { text: "Exact node" };
+  };
+  await withRuntime(runtime, async () => {
+    const result = await runtime.observe({ sessionId: session.sessionId, mode: "extract", target: { nodeId, selector: ".shared" } });
+    assert.equal(result.ok, true);
+    assert.equal(result.result.text, "Exact node");
+  });
+});
+
 test("diagnostic record stores the trace artifact and returns insights", async () => {
   const runtime = fakeRuntime();
   runtime.getSession("diag").activeTabId = 42;
@@ -1107,6 +1160,19 @@ test("diagnostic record stores the trace artifact and returns insights", async (
   });
 });
 
+test("diagnostic record returns a retrievable artifact when inline analysis fails", async () => {
+  const runtime = fakeRuntime();
+  runtime.getSession("diag-incomplete").activeTabId = 42;
+  const trace = '[{"name":"navigationStart","ph":"R","ts":1000000}]';
+  runtime.invoke = async () => ({ recorded: true, trace, analysisError: { code: "TRACE_ANALYZE_FAILED" } });
+  await withRuntime(runtime, async () => {
+    const result = await runtime.observe({ sessionId: "diag-incomplete", mode: "diagnostic", diagnostic: { type: "performance", action: "record" } });
+    assert.equal(result.ok, true);
+    assert.equal(result.result.analysisError.code, "TRACE_ANALYZE_FAILED");
+    assert.equal(runtime.artifacts.require(result.result.traceArtifact, { sessionId: "diag-incomplete" }).data.toString(), trace);
+  });
+});
+
 test("diagnostic inspect analyzes a stored trace artifact", async () => {
   const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-diag-test-")) });
 const runtime = new AgentBrowserRuntime({ artifactStore: store });
@@ -1120,9 +1186,10 @@ const runtime = new AgentBrowserRuntime({ artifactStore: store });
     return { insights: [{ id: "lcp" }] };
   };
   await withRuntime(runtime, async () => {
-    const result = await runtime.observe({ sessionId: "diag-inspect", mode: "diagnostic", diagnostic: { type: "performance", action: "inspect", artifact: artifact.uri, insight: "lcp" } });
+    const result = await runtime.observe({ sessionId: "diag-inspect", mode: "diagnostic", diagnostic: { type: "performance", action: "inspect", artifact: artifact.uri, insight: "lcp", timeoutMs: 1500 } });
     assert.equal(result.ok, true);
     assert.equal(analyzeArgs.insight, "lcp");
+    assert.equal(analyzeArgs.timeoutMs, 1500);
     assert.match(analyzeArgs.trace, /navigationStart/);
   });
 });

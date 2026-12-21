@@ -1,4 +1,5 @@
 import { browserRequest,closeBrowserClients } from "../browser/client.ts";
+import { siteWriteScope, type SiteWritePlan } from "../browser/site-page-write.ts";
 import { LADYBIRD_PROFILE,unsupportedLadybird } from "../browser/ladybird/config.ts";
 import { record } from "../shared/values.ts";
 import { prepareTabClaim,type TabClaimApproval } from "./claim-approval.ts";
@@ -9,7 +10,7 @@ import { summarizeAccessibilitySnapshot } from './observation-projection.ts';
 import { publicProfile,implicitBrowserProfile } from "./profiles.ts";
 import { fullToolInput } from "./schema-adapters.ts";
 import type { FinalizeInput,MemoryQueryInput,MemorySearchInput,MemoryStatusInput,ObserveInput,RunInput,SessionInput,Step } from "./registry.ts";
-import { requiresApproval,validateSteps } from './run-validation.ts';
+import { requiresApproval,siteWriteStep,validateSteps } from './run-validation.ts';
 import { READ_ACTIONS,callerSessionId,clamp,completedStepCount,contextSessionId,navigationWithoutDocument,summarizeStepResult,type RunStepResult,type StepOutcome } from "./runtime-foundation.ts";
 import { RuntimeMemory } from "./runtime-memory.ts";
 import type { RuntimeOptions,RuntimeSession } from "./runtime-types.ts";
@@ -41,14 +42,22 @@ function leanStepResult(item: RunStepResult) {
 }
 
 export class AgentBrowserRuntime extends RuntimeMemory {
+  private readonly siteApprovals = new WeakMap<object, SiteWritePlan>();
+
   async run(args: RunInput, context: BrowserContext = {}) {
     let request = { ...args, steps: args.steps ?? [] };
     let sessionId = contextSessionId(args, context);
     let approved = false;
+    let sitePlan: SiteWritePlan | undefined;
     try {
       if (args.approvalToken !== undefined) {
         const extraKeys = Object.keys(args).filter((key) => !["approvalToken", "approvalDecision", "sessionId"].includes(key) && record(args)[key] !== undefined);
         if (extraKeys.length > 0) throw new Error("An approval follow-up must contain only approvalToken and an optional decline decision");
+        const pending = this.approvals.get(args.approvalToken);
+        sitePlan = pending && this.siteApprovals.get(pending);
+        if (pending && sitePlan && ((args.sessionId && args.sessionId !== pending.sessionId) ||
+            pending.callerSessionId !== callerSessionId(context)))
+          throw new BrowserRuntimeError("This approval belongs to another browser session or client session.", { code: "APPROVAL_SESSION_MISMATCH" });
         const stored = this.takeApproval(args.approvalToken, args.sessionId, callerSessionId(context));
         sessionId = stored.sessionId;
         if (args.approvalDecision === "decline") {
@@ -64,7 +73,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
           const result = await this.runScope.run(claimed, async () => {
             const tab = await this.commitTabClaim(session, claim, stored.expiresAt);
             if (!stored.request) return { ...contractMetadata(), ok: true, status: "ready", sessionId, profileId: claim.profileId, activeTabId: tab.id, environment: session.environment ?? {}, result: tab };
-            return this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context.deadlineAt, claimed);
+            return this.runRequest({ ...stored.request, steps: stored.request.steps ?? [] }, sessionId, true, context, claimed);
           });
           return this.finishRead(result, stored.request?.tab?.finalize, context);
         }
@@ -79,10 +88,11 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       if (request.tab?.mode === "new" && request.steps.some(siteStep))
         throw new BrowserRuntimeError("Site APIs require an existing tab. Use the current controlled tab or request a claim.", { code: "SITE_TAB_REQUIRED" });
       const reasons = requiresApproval(request.steps);
+      const siteWrite = request.steps.some(siteWriteStep);
       if ((request.tab?.finalize || request.tab?.mode === "reclaim") &&
           (request.postObserve || request.steps.some(step => step.action !== "capability" || step.capability !== "site.call")))
         throw Error("Reclaim and inline finalization require only site.call steps");
-      if (request.tab?.mode === "claim" || request.tab?.mode === "reclaim") {
+      if (!sitePlan && (request.tab?.mode === "claim" || request.tab?.mode === "reclaim")) {
         const { tabId } = request.tab;
         if (!tabId) throw new Error("Claim or reclaim requires tab.tabId");
         if (request.steps.some(step => step.action === "capability" && record(step.input).tabId !== undefined && record(step.input).tabId !== tabId)) {
@@ -91,14 +101,14 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         const profile = await this.selectProfile(this.getSession(sessionId), request.profile);
         if (request.tab.mode === "claim") {
           const claim = await prepareTabClaim(this.hostRequest, profile, sessionId, tabId, this.urlPolicy);
-          return this.approvalResult(request, sessionId, ["claim existing tab", ...reasons], claim, callerSessionId(context));
+          return this.approvalResult(request, sessionId, ["claim existing tab", ...(siteWrite ? [] : reasons)], claim, callerSessionId(context));
         }
         await this.reclaim(this.getSession(sessionId), profile.profileId, tabId);
         noteTabUse("tab_reclaim");
         request.profile = profile.profileId;
       }
-      if (reasons.length > 0 && !approved) return this.approvalResult(request, sessionId, reasons);
-      const result = await this.runRequest(request, sessionId, approved, context.deadlineAt);
+      if (reasons.length > 0 && !approved && !siteWrite) return this.approvalResult(request, sessionId, reasons);
+      const result = await this.runRequest(request, sessionId, approved, context, undefined, sitePlan);
       return this.finishRead(result, request.tab?.finalize, context);
     } catch (error) {
       return this.failure(sessionId, error);
@@ -121,7 +131,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
 
   private async commitTabClaim(session: RuntimeSession, claim: TabClaimApproval, expiresAt: number) {
     if (session.profileId !== claim.profileId) throw new BrowserRuntimeError("The selected profile changed. Request approval in the intended profile.", { code: "TAB_CLAIM_PROFILE_MISMATCH" });
-    if (Date.now() >= expiresAt) throw new BrowserRuntimeError("The tab approval expired. Request it again.", { code: "APPROVAL_TOKEN_INVALID" });
+    if (Date.now() >= expiresAt) throw new BrowserRuntimeError("The tab approval expired. Request it again.", { code: "APPROVAL_TOKEN_INVALID", details: { reason: "expired" } });
     const deadlineAt = Math.min(expiresAt, Date.now() + 10000);
     const result = await this.operationScope.run({ deadlineAt }, () =>
       this.invoke("browser_claim_tab", { profileId: claim.profileId, tabId: claim.tab.id, claimToken: claim.claimToken }, session.sessionId));
@@ -130,8 +140,9 @@ export class AgentBrowserRuntime extends RuntimeMemory {
     return result;
   }
 
-  private async runRequest(request: RunInput & { steps: Step[] }, sessionId: string, approved: boolean, deadlineAt?: number, claimedSession?: RuntimeSession) {
+  private async runRequest(request: RunInput & { steps: Step[] }, sessionId: string, approved: boolean, context: BrowserContext, claimedSession?: RuntimeSession, sitePlan?: SiteWritePlan) {
     const owner = this.getSession(sessionId);
+    const { deadlineAt } = context;
     const run = async (session: RuntimeSession) => {
       // A new tab whose first step opens a page an agent tab already shows reuses that tab and skips the
       // navigation, keeping its state. An explicit reload step still refreshes it.
@@ -146,6 +157,32 @@ export class AgentBrowserRuntime extends RuntimeMemory {
       if (hasSiteStep && request.steps.some(step => siteStep(step) && record(step.input).tabId !== undefined && record(step.input).tabId !== tabId))
         throw new BrowserRuntimeError("All Site API steps must target the same controlled tab.", { code: "SITE_HANDLE_MISMATCH" });
       if (!claimedSession && owner.profileId === session.profileId) owner.activeTabId = tabId;
+      if (first && siteWriteStep(first)) {
+        const gate: { apply?: true; plan?: SiteWritePlan } = sitePlan ? { apply: true, plan: sitePlan } : {};
+        const until = Math.min(deadlineAt ?? Infinity, Date.now() + clamp(first.timeoutMs, sitePlan ? 120000 : 15000, 250, 120000));
+        const value = await siteWriteScope.run(gate, () => this.operationScope.run({ deadlineAt: until }, () =>
+          this.invoke("browser_site_call", { ...record(first.input), tabId }, sessionId)))
+          .finally(() => this.invoke("browser_turn_end", {}, sessionId).catch(() => {}));
+        const plan = gate.plan;
+        if (!plan) throw new BrowserRuntimeError("The page changed before the write plan could be prepared.", { code: "SITE_PAGE_CHANGED" });
+        if (!sitePlan && plan.preview.includes("ready")) {
+          const pinned = { ...request, profile: session.profileId ?? request.profile, tab: { ...request.tab, mode: "current" as const, tabId } };
+          const pause = this.approvalResult(pinned, sessionId, requiresApproval(request.steps), undefined, callerSessionId(context));
+          this.siteApprovals.set(this.approvals.get(pause.approvalToken)!, structuredClone(plan));
+          return { ...pause, sitePlan: { site: plan.site, tabId, profileId: session.profileId, revision: plan.revision, name: plan.operation.name,
+            write: plan.operation.write, rows: plan.operation.rows, columns: plan.operation.columns,
+            changes: plan.changes.map((change, index) => ({ ...change, status: plan.preview[index] })) } };
+        }
+        const result = record(value);
+        const complete = result.complete === true;
+        const observation = request.postObserve && complete && sitePlan
+          ? await this.observeAfterRun(request.postObserve, tabId, session, true, deadlineAt) : undefined;
+        const ok = complete && !observation?.failed;
+        return this.compact({ ok, status: ok ? "completed" : "partial", sessionId, profileId: session.profileId, tabId,
+          results: [{ index: 0, action: first.action, ok, result: sitePlan ? value : { ...result, status: complete ? "verified" : "partial" } }],
+          ...(observation?.value === undefined ? {} : { observation: observation.value }) },
+          sessionId, clamp(request.maxChars, 5000, 512, 20000), "run");
+      }
       let correctiveCandidate: number | null = null;
       // Site capabilities use live consent and receipts. A learned page recipe
       // cannot stand in for their results or replay a proposal.
@@ -275,8 +312,7 @@ export class AgentBrowserRuntime extends RuntimeMemory {
         return { ...contractMetadata(), ok: true, status: "capabilities", sessionId, result: registry.manifest(args.pack ?? "core") };
       }
       if (args.mode === "artifact") {
-        const artifact = this.artifacts.read(args.uri ?? "", { sessionId });
-        if (!artifact) throw new Error("Artifact expired, missing, or belongs to another browser session.");
+        const artifact = this.artifacts.require(args.uri ?? "", { sessionId });
         const isText = artifact.mimeType.startsWith("text/") || artifact.mimeType === "application/json";
         const preview = isText ? artifact.data.toString("utf8").slice(0, clamp(args.maxChars, 4096, 256, 20000)) : null;
         const { data, ...metadata } = artifact;
