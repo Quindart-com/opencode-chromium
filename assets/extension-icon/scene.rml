@@ -1,0 +1,157 @@
+<Rive version="1" kind="fragment">
+    <Artboard name="Cobalt Browser Relay" width="128" height="128" x="0" id="0:1" styleId="0:2" defaultStateMachineId="0:3">
+        <LayoutComponentStyle id="0:2"/>
+
+        <Shape name="Right relay light" x="75" y="70">
+            <Rectangle width="16" height="10" cornerRadiusTL="5"/>
+            <Fill><SolidColor colorValue="FFB9FF17"/></Fill>
+        </Shape>
+        <Shape name="Left relay light" x="54" y="70">
+            <Rectangle width="16" height="10" cornerRadiusTL="5"/>
+            <Fill><SolidColor colorValue="FFB9FF17"/></Fill>
+        </Shape>
+        <Shape name="Browser viewport" x="64" y="70">
+            <Rectangle width="58" height="37" cornerRadiusTL="8"/>
+            <Fill><SolidColor colorValue="FF071C4A"/></Fill>
+        </Shape>
+        <Shape name="Browser window" x="64" y="63">
+            <Rectangle width="76" height="64" cornerRadiusTL="14"/>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+        </Shape>
+        <Shape name="Cobalt tile" x="64" y="64">
+            <Rectangle width="116" height="116" cornerRadiusTL="27"/>
+            <Fill><SolidColor colorValue="FF073FEF"/></Fill>
+        </Shape>
+
+        <StateMachine name="Preview" id="0:3">
+            <StateMachineLayer name="Static">
+                <AnyState x="200" y="-120"/>
+                <ExitState x="400" y="-120"/>
+                <EntryState>
+                    <StateTransition stateToId="0:5"/>
+                </EntryState>
+                <AnimationState x="200" animationId="0:4" id="0:5"/>
+            </StateMachineLayer>
+        </StateMachine>
+        <LinearAnimation duration="1" name="Static" id="0:4"/>
+    </Artboard>
+
+    <Artboard name="Ink Mascot" width="128" height="128" x="160" id="1:1" styleId="1:2" defaultStateMachineId="1:3">
+        <LayoutComponentStyle id="1:2"/>
+
+        <Shape name="Eye" x="86" y="58">
+            <Ellipse width="8" height="8"/>
+            <Fill><SolidColor colorValue="FF0A0D11"/></Fill>
+        </Shape>
+        <Shape name="Fish silhouette">
+            <PointsPath isClosed="true">
+                <CubicDetachedVertex x="29" y="61" inRotation="-2.15880" inDistance="7.211" outRotation="0.64350" outDistance="10.000"/>
+                <CubicDetachedVertex x="54" y="45" inRotation="3.05845" inDistance="12.042" outRotation="-0.40489" outDistance="15.232"/>
+                <CubicDetachedVertex x="92" y="52" inRotation="-2.60117" inDistance="11.662" outRotation="0.50710" outDistance="10.296"/>
+                <CubicDetachedVertex x="103" y="70" inRotation="-0.69474" inDistance="7.810" outRotation="2.23184" outDistance="11.402"/>
+                <CubicDetachedVertex x="70" y="84" inRotation="0.00000" inDistance="17.000" outRotation="3.06482" outDistance="13.038"/>
+                <CubicDetachedVertex x="37" y="76" inRotation="0.46365" inDistance="13.416" outRotation="-2.60117" outDistance="5.831"/>
+                <CubicDetachedVertex x="24" y="82" inRotation="-0.38051" inDistance="5.385" outRotation="2.89661" outDistance="8.246"/>
+                <CubicDetachedVertex x="19" y="59" inRotation="2.27942" inDistance="9.220" outRotation="-1.10715" outDistance="4.472"/>
+            </PointsPath>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+            <Stroke thickness="6" cap="round" join="round"><SolidColor colorValue="FF0A0D11"/></Stroke>
+        </Shape>
+        <Shape name="Dorsal fin">
+            <PointsPath isClosed="true">
+                <CubicDetachedVertex x="46" y="48" inRotation="1.10715" inDistance="4.472" outRotation="-1.48014" outDistance="11.045"/>
+                <CubicDetachedVertex x="59" y="30" inRotation="-3.01724" inDistance="8.062" outRotation="-0.11066" outDistance="9.055"/>
+                <CubicDetachedVertex x="76" y="47" inRotation="-2.03444" inDistance="13.416" outRotation="1.57080" outDistance="2.000"/>
+            </PointsPath>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+            <Stroke thickness="6" cap="round" join="round"><SolidColor colorValue="FF0A0D11"/></Stroke>
+        </Shape>
+        <Shape name="Lower fin">
+            <PointsPath isClosed="true">
+                <CubicDetachedVertex x="51" y="77" inRotation="-2.03444" inDistance="2.236" outRotation="1.42890" outDistance="7.071"/>
+                <CubicDetachedVertex x="63" y="95" inRotation="-2.97644" inDistance="6.083" outRotation="0.00000" outDistance="7.000"/>
+                <CubicDetachedVertex x="77" y="80" inRotation="2.07789" inDistance="10.296" outRotation="-1.10715" outDistance="4.472"/>
+            </PointsPath>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+            <Stroke thickness="6" cap="round" join="round"><SolidColor colorValue="FF0A0D11"/></Stroke>
+        </Shape>
+        <Shape name="White tile" x="64" y="64">
+            <Rectangle width="116" height="116" cornerRadiusTL="27"/>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+        </Shape>
+
+        <StateMachine name="Preview" id="1:3">
+            <StateMachineLayer name="Static">
+                <AnyState x="200" y="-120"/>
+                <ExitState x="400" y="-120"/>
+                <EntryState>
+                    <StateTransition stateToId="1:5"/>
+                </EntryState>
+                <AnimationState x="200" animationId="1:4" id="1:5"/>
+            </StateMachineLayer>
+        </StateMachine>
+        <LinearAnimation duration="1" name="Static" id="1:4"/>
+    </Artboard>
+
+    <Artboard name="Garden Display" width="128" height="128" x="320" id="2:1" styleId="2:2" defaultStateMachineId="2:3">
+        <LayoutComponentStyle id="2:2"/>
+
+        <Shape name="Eye" x="86" y="58">
+            <Ellipse width="8" height="8"/>
+            <Fill><SolidColor colorValue="FF073FEF"/></Fill>
+        </Shape>
+        <Shape name="Fish silhouette">
+            <PointsPath isClosed="true">
+                <CubicDetachedVertex x="29" y="61" inRotation="-2.15880" inDistance="7.211" outRotation="0.64350" outDistance="10.000"/>
+                <CubicDetachedVertex x="54" y="45" inRotation="3.05845" inDistance="12.042" outRotation="-0.40489" outDistance="15.232"/>
+                <CubicDetachedVertex x="92" y="52" inRotation="-2.60117" inDistance="11.662" outRotation="0.50710" outDistance="10.296"/>
+                <CubicDetachedVertex x="103" y="70" inRotation="-0.69474" inDistance="7.810" outRotation="2.23184" outDistance="11.402"/>
+                <CubicDetachedVertex x="70" y="84" inRotation="0.00000" inDistance="17.000" outRotation="3.06482" outDistance="13.038"/>
+                <CubicDetachedVertex x="37" y="76" inRotation="0.46365" inDistance="13.416" outRotation="-2.60117" outDistance="5.831"/>
+                <CubicDetachedVertex x="24" y="82" inRotation="-0.38051" inDistance="5.385" outRotation="2.89661" outDistance="8.246"/>
+                <CubicDetachedVertex x="19" y="59" inRotation="2.27942" inDistance="9.220" outRotation="-1.10715" outDistance="4.472"/>
+            </PointsPath>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+        </Shape>
+        <Shape name="Dorsal fin">
+            <PointsPath isClosed="true">
+                <CubicDetachedVertex x="46" y="48" inRotation="1.10715" inDistance="4.472" outRotation="-1.48014" outDistance="11.045"/>
+                <CubicDetachedVertex x="59" y="30" inRotation="-3.01724" inDistance="8.062" outRotation="-0.11066" outDistance="9.055"/>
+                <CubicDetachedVertex x="76" y="47" inRotation="-2.03444" inDistance="13.416" outRotation="1.57080" outDistance="2.000"/>
+            </PointsPath>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+        </Shape>
+        <Shape name="Lower fin">
+            <PointsPath isClosed="true">
+                <CubicDetachedVertex x="51" y="77" inRotation="-2.03444" inDistance="2.236" outRotation="1.42890" outDistance="7.071"/>
+                <CubicDetachedVertex x="63" y="95" inRotation="-2.97644" inDistance="6.083" outRotation="0.00000" outDistance="7.000"/>
+                <CubicDetachedVertex x="77" y="80" inRotation="2.07789" inDistance="10.296" outRotation="-1.10715" outDistance="4.472"/>
+            </PointsPath>
+            <Fill><SolidColor colorValue="FFFFFFFF"/></Fill>
+        </Shape>
+        <Shape name="Lime status light" x="104" y="106">
+            <Ellipse width="10" height="10"/>
+            <Fill><SolidColor colorValue="FFB9FF17"/></Fill>
+        </Shape>
+        <Shape name="Cobalt screen" x="64" y="63">
+            <Rectangle width="106" height="100" cornerRadiusTL="22"/>
+            <Fill><SolidColor colorValue="FF073FEF"/></Fill>
+        </Shape>
+        <Shape name="Monitor shell" x="64" y="64">
+            <Rectangle width="120" height="116" cornerRadiusTL="27"/>
+            <Fill><SolidColor colorValue="FF0A0D11"/></Fill>
+        </Shape>
+
+        <StateMachine name="Preview" id="2:3">
+            <StateMachineLayer name="Static">
+                <AnyState x="200" y="-120"/>
+                <ExitState x="400" y="-120"/>
+                <EntryState>
+                    <StateTransition stateToId="2:5"/>
+                </EntryState>
+                <AnimationState x="200" animationId="2:4" id="2:5"/>
+            </StateMachineLayer>
+        </StateMachine>
+        <LinearAnimation duration="1" name="Static" id="2:4"/>
+    </Artboard>
+</Rive>

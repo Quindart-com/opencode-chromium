@@ -1,19 +1,16 @@
 # OpenCode
 
-The package root is a native OpenCode plugin for both OpenCode 1.x and 2.x. Its default export, `{ id, server, setup }`, serves both versions:
-
-| OpenCode | Loads | Config key |
-| --- | --- | --- |
-| 1.18, 1.19 | `server()`, which returns the four tools | `plugin` |
-| 2.x | `setup`, which registers the four tools through one `tool.transform` and removes them on cleanup | `plugins` |
-
 ## Setup
+
+Install the [browser extension](../README.md#quick-start), then run this command in a terminal.
 
 ```sh
 npx -y opencode-chromium@latest setup --targets opencode
 ```
 
-Setup and `opencode-chromium link` detect the installed OpenCode version and write the matching key. For 2.x, the entry points to the launcher's `v2` directory, whose `index.ts` re-exports the launcher's default export.
+Reopen OpenCode and try the [first prompt](../README.md#try-your-first-prompt). If you use Firefox, [enable the Remote Agent](firefox.md#guided-setup) before testing the connection.
+
+Setup detects the installed OpenCode version and writes the matching configuration. OpenCode 1.18 and 1.19 use the `plugin` key. OpenCode 2.x uses `plugins` and loads the managed launcher’s `v2` directory.
 
 ## Manual configuration
 

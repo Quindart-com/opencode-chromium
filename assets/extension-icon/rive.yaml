@@ -1,0 +1,5 @@
+name: extension-icon
+main: Cobalt Browser Relay
+logs:
+  file: build/rive.log
+  problems: build/problems.log

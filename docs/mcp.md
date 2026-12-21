@@ -1,6 +1,27 @@
 # MCP integration
 
-The canonical MCP server is `opencode-browser-plugin` at `src/adapters/mcp/server.ts`.
+For [supported clients](../README.md#agent-setup), setup writes the MCP configuration for you. Use the following example for an MCP client that accepts a JSON `mcpServers` configuration.
+
+## Manual configuration
+
+Complete the [browser setup](../README.md#quick-start) to install the extension and local bridge. Add this server to your client’s MCP configuration, keeping any existing server entries.
+
+```json
+{
+  "mcpServers": {
+    "opencode-browser-plugin": {
+      "command": "npx",
+      "args": ["-y", "opencode-chromium@latest", "mcp"]
+    }
+  }
+}
+```
+
+Reconnect MCP and try the [first prompt](../README.md#try-your-first-prompt). Look for `browser_run`, `browser_observe`, `browser_session`, and `browser_finalize` in your client’s tool list.
+
+## Running from source
+
+From a development checkout, choose the first command for stdio or the second for HTTP.
 
 ```powershell
 bun src/adapters/mcp/server.ts
@@ -40,7 +61,7 @@ Programmatic clients can use `structuredContent` for the complete reply. The tex
 
 - **Refs** work with `click`, `hover`, `fill`, `replaceText` and `type`. The control is located again when the action runs, so a scroll since the read cannot misplace it. Raw `x`/`y` points are valid only until the page moves.
 - **Repeat reads** of the same page return only `+` added, `~` changed and `-` removed lines. Pass `detail: "full"` for the whole view, `query` to keep matching lines, or `fullPage: true` to include content beyond the viewport.
-- **No page script runs**, so the read works on sites that block automation and on hidden tabs. On a host marked `PAGE_PROTECTION_SUSPECTED`, page search uses this view and every action returns its change summary automatically.
+- **Reads work in background tabs** without running page scripts. Browser restrictions still apply to protected pages. On a host marked `PAGE_PROTECTION_SUSPECTED`, page search uses this view and every action returns its change summary automatically.
 
 Prefer reads to screenshots, which cost far more tokens. Use screenshots for images, canvas and layout questions. Background agent tabs keep rendering without being brought forward, so pointer input and screenshots work there, and several agents can work in parallel.
 
@@ -75,6 +96,8 @@ Name tab groups with `browser_session` action `open`, `name: "Checkout review"`,
 For Chromium performance traces, use `browser_observe` with `mode: "diagnostic"`, `diagnostic: { "type": "performance", "action": "record", "durationMs": 1000 }`. The trace stays in a local artifact and the result includes timing insights. Re-analyze with action `inspect` and `artifact` set to that URI. Firefox reports tracing as unsupported.
 
 ## Codex configuration
+
+For the published package, use the [Codex guide](codex.md#one-command-setup). The following example uses a local development build.
 
 ```toml
 [mcp_servers.opencode-browser-plugin]

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="422" font-family="Arial" fill="white">
+<rect width="1440" height="422" rx="28" fill="#073fef"/>
+<g fill="none" stroke="#4776ff" stroke-width="1.6" transform="rotate(-25 1030 220)">
+<ellipse cx="1030" cy="220" rx="405" ry="234"/><ellipse cx="1030" cy="220" rx="452" ry="267"/><ellipse cx="1030" cy="220" rx="499" ry="300"/>
+</g>
+<text x="64" y="81" font-size="24" font-weight="bold" fill="#b9ff17" letter-spacing="2">YOU</text>
+<g font-size="37" font-weight="bold" letter-spacing="-1">
+<text x="62" y="139">Open example.com in a new tab.</text>
+<text x="62" y="185">Tell me the main heading and</text>
+<text x="62" y="231">leave the tab open for review.</text></g>
+<path d="M64 269H637" stroke="#7097ff"/>
+<g transform="translate(64 303)"><rect width="64" height="54" rx="12"/><rect x="7" y="17" width="50" height="31" rx="7" fill="#071c4a"/><path stroke="#b9ff17" stroke-linecap="round" stroke-width="8" d="M21 32h6m11 0h6"/></g>
+<text x="149" y="322" font-size="29" font-weight="bold">The heading is <tspan fill="#b9ff17">Example Domain.</tspan></text>
+<text x="149" y="358" font-size="27">I left the tab open for you.</text>
+<rect x="740" y="60" width="636" height="320" rx="20" fill="#0329af"/>
+<rect x="740" y="50" width="636" height="320" rx="20" fill="#091c49"/>
+<g fill="#9baaca"><circle cx="776" cy="88" r="6"/><circle cx="798" cy="88" r="6"/><circle cx="820" cy="88" r="6"/></g>
+<rect x="852" y="67" width="498" height="42" rx="12" fill="#1a3266"/>
+<text x="877" y="96" font-size="23">example.com</text>
+<path fill="#f5f6f9" d="M740 126h636v224q0 20-20 20H760q-20 0-20-20Z"/>
+<rect x="795" y="166" width="327" height="53" rx="7" fill="#d9ff80"/>
+<text x="805" y="204" font-size="36" font-weight="bold" fill="#071c4a" letter-spacing="-1">Example Domain</text>
+<g font-size="23" fill="#36415a"><text x="805" y="257">This domain is for use in documentation</text><text x="805" y="286">examples without needing permission.</text><text x="805" y="332" fill="#073fef">Learn more</text></g>
+<path d="M1114 177l16 53 10-17 18 19 11-11-18-19 19-5Z" stroke-linejoin="round" stroke="#071c4a" stroke-width="4" fill="#b9ff17"/>
+</svg>

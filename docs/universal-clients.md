@@ -1,27 +1,58 @@
-# Universal clients
+# Connect an agent
 
-All supported clients call the same `AgentBrowserRuntime`.
+Start with the [agent setup commands](../README.md#agent-setup). OpenCode uses its native plugin by default. Codex can use either [standard setup or the marketplace plugin](codex.md). Other supported clients use MCP.
 
-```js
-import { createBrowserAgent } from "opencode-chromium/sdk";
+## Custom client configuration
 
-const agent = createBrowserAgent();
-const tools = agent.tools("openai");
-const result = await agent.call("browser_run", {
-  profile: "Work",
-  steps: [
-    { id: "target", action: "find", value: "Settings" },
-    { action: "click", target: { fromStep: "target" } }
-  ]
-});
-agent.close();
+To use a different configuration file for one setup command, pass `--config client-id=/absolute/path`. To use that file for future updates, set the corresponding environment variable where setup and the runtime can read it.
+
+### VS Code
+
+Setup writes the default profile’s `mcp.json`. To use a different profile, open **MCP: Open User Configuration** and pass the path to the file you opened.
+
+```sh
+npx -y opencode-chromium@latest setup --targets vscode --config vscode=/absolute/path/to/mcp.json
 ```
 
-Use `openai`, `anthropic`, `gemini`, or `mcp` for provider-specific schema syntax. These adapters change only field names and result envelopes; Snowflake-default search, safety, profiles, retries, and artifacts stay in the core.
+Set `OPENCODE_BROWSER_VSCODE_CONFIG` for future updates. Copilot can forward eligible servers from the editor profile. [VS Code MCP forwarding](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
 
-OpenCode 1.18, 1.19 and 2.x load the native package root export ([OpenCode](opencode.md)). Codex, Claude Code, Claude Desktop, Google Antigravity and other clients use the universal MCP server. Codex can also load the native plugin. The tool surface is always the same four tools.
+### Windsurf and Devin Desktop
 
-The same runtime also supports lazy capabilities. Every client requests the network manifest through `browser_observe` and executes `network.inspect` as a `browser_run` capability step; no client-specific fifth tool or schema is added. This includes OpenCode, Codex/MCP, direct OpenAI/Anthropic/Gemini SDK adapters, and the HTTP MCP deployment used by cloud clients.
+Setup uses the current Devin configuration when available. It also recognizes an existing `~/.codeium/windsurf/mcp_config.json`. Set `OPENCODE_BROWSER_WINDSURF_CONFIG` for a custom path, or supply it once.
+
+```sh
+npx -y opencode-chromium@latest setup --targets windsurf --config windsurf=/absolute/path/to/mcp_config.json
+```
+
+[Windsurf MCP configuration](https://docs.devin.ai/windsurf/plugins/cascade/mcp#mcp-config-json)
+
+### Cline
+
+If you installed only the IDE extension, automatic discovery may miss Cline. Open **Configure MCP Servers** in Cline, then pass the path to your settings file.
+
+```sh
+npx -y opencode-chromium@latest setup --targets cline --config cline=/absolute/path/to/cline_mcp_settings.json
+```
+
+For older Cline installations in VS Code on Windows, use PowerShell.
+
+```powershell
+npx -y opencode-chromium@latest setup --targets cline --config "cline=$env:APPDATA\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json"
+```
+
+Set `OPENCODE_BROWSER_CLINE_CONFIG` to reuse the same file. [Cline MCP configuration](https://docs.cline.bot/mcp/mcp-overview#manual-config) · [Legacy paths](https://github.com/cline/cline-community#for-cline-in-vs-codecursor)
+
+### Google Antigravity
+
+Run `npx -y opencode-chromium@latest setup --targets antigravity`, then reopen Antigravity. Setup uses `~/.gemini/config/mcp_config.json` or the existing legacy file at `~/.gemini/antigravity/mcp_config.json`.
+
+### DeepSeek Harness
+
+Run `npx -y opencode-chromium@latest setup --targets dsh` to register the MCP server in the Cordis profile patch. Its default path is `~/.dsh/profiles/web/cordis.patch.yml`.
+
+## Other clients
+
+Use [manual MCP configuration](mcp.md#manual-configuration) for other MCP clients or the [JavaScript SDK](direct-sdk.md) for a custom agent. The SDK accepts `openai`, `anthropic`, `gemini`, and `mcp` schema formats. All four use the same browser runtime and support [optional capabilities](mcp.md#optional-capabilities).
 
 ## Agent Skills surface
 

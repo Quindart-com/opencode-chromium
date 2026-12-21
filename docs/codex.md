@@ -1,95 +1,74 @@
-# Codex
+# Codex CLI and Codex Desktop
 
-## T3 Code
+Codex CLI and Desktop share the browser integration. Choose [one-command setup](#one-command-setup) for the standard installation or [the native plugin](#native-plugin) to manage it through the Codex marketplace.
 
-T3 Code uses the Codex app-server and its effective Codex home to load this plugin. Connections appear as Codex in the extension; no additional automation adapter is required. If T3 uses a custom home, configure that home instead of assuming `~/.codex`.
+## One-command setup
 
-T3 can retain a failed MCP connection across a window reload. See [T3 recovery](../skills/opencode-browser-plugin/references/recovery.md#t3-code) for diagnostics and the host-owned MCP reload boundary. A fresh standalone CLI probe does not prove that the affected T3 conversation has tools.
+1. Install [Node.js](https://nodejs.org/) 24 or newer and the extension from the [Chrome Web Store](https://chromewebstore.google.com/detail/opencode-chromium/hdljmmpfnhojebplbbgdgejoobmjcbml) or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/opencode-browser-plugin/).
+2. Run the following in a terminal. If you already ran `setup --all` and Codex was detected, skip this step.
+
+   ```sh
+   npx -y opencode-chromium@latest setup --targets codex
+   ```
+
+   Setup backs up changed configuration files, registers the local browser bridge, and installs the browser tools and skill. To preview the changes, append `--dry-run --json`.
+3. In Codex CLI, reconnect MCP or start a new terminal session. In Codex Desktop, quit and reopen the app. If you use Firefox, complete the [Remote Agent setup](firefox.md#guided-setup).
+
+Ask Codex to test the connection.
+
+> Open https://example.com in a new tab and tell me the page heading.
+
+The expected heading is **Example Domain**. To select a particular browser, add the name shown in the extension’s **Profiles** panel to your prompt.
 
 ## Native plugin
 
-Install the plugin from this repository's marketplace:
+The marketplace plugin bundles the browser skill and MCP configuration. Codex downloads the plugin from GitHub, so you can install it without a local checkout.
+
+Install the browser extension and Node.js as described above. Then run these commands with the Codex CLI.
 
 ```sh
 codex plugin marketplace add Quindart-com/opencode-chromium --ref master --sparse .codex-plugin --sparse .agents/plugins --sparse skills --sparse docs --sparse assets
 codex plugin add opencode-browser-plugin@quindart-browser
+npx -y opencode-chromium@latest setup --targets codex
 ```
 
-The native manifest at `.codex-plugin/plugin.json` bundles the browser skill
-and `.mcp.json`. The MCP configuration starts the local runtime that setup
-installs; Node.js 24 or later is required. Sparse checkout includes the plugin
-resources and documentation without fetching the development source directories.
-Install the browser extension and run `npx -y opencode-chromium@latest setup --targets codex`
-before controlling a browser. Setup installs that runtime and registers the native
-host. If it has not run, the plugin's MCP server exits with
-`MCP_RUNTIME_SETUP_REQUIRED`. See [Firefox setup](firefox.md) for Firefox profiles.
+The last command installs the local runtime and registers the browser bridge. When setup detects the enabled native plugin, it removes the duplicate manual browser server registration and uses the bundled skill. Reopen Codex and try the [connection test](#one-command-setup).
 
-If you already registered the same MCP server manually, remove that registration
-with `codex mcp remove opencode-browser-plugin` before enabling the native plugin
-to avoid duplicate tools. Setup recognizes an enabled native plugin, removes a
-duplicate manual browser MCP registration, and does not copy a second browser
-skill. Choose either native plugin installation or manual MCP registration below.
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| `MCP_RUNTIME_SETUP_REQUIRED` | Run the setup command above to install the local runtime. |
+| Codex Desktop lists the skill but the chat has no browser tools | Open **Plugins → OpenCode Browser Plugin → Manage**, disable the plugin, then enable it and invoke the skill again in the same chat. |
+| Codex CLI has no browser tools | Run `codex mcp list` to check manual registrations. Reconnect MCP or relaunch the CLI after changing the configuration. |
+| The tools are available but the browser is missing | Open the extension, check **Overview**, and follow [connection recovery](runtime-updates.md#connection-recovery). |
+| Browser tools appear twice | Check for both the native plugin and a manual server registration. If you use the plugin, remove the duplicate registration with `codex mcp remove opencode-browser-plugin`. |
+
+For startup errors, see the [diagnostic guide](../skills/opencode-browser-plugin/references/recovery.md).
 
 ## Marketplace updates and recovery
 
-The marketplace installation above points directly to GitHub. Users do not need
-to clone this repository or load a local development directory. Codex downloads a
-snapshot; the `source.path: "./"` entry refers to the plugin inside that snapshot.
-It does not mean the user must supply a local checkout.
-
-To refresh that Git source:
+The marketplace catalog and local runtime have separate versions. Production setup and managed MCP startup attempt a catalog refresh once per new runtime version when you use the native plugin from `quindart-browser`. To refresh the GitHub catalog yourself, run this command.
 
 ```sh
 codex plugin marketplace upgrade quindart-browser
 ```
 
-Production setup and managed MCP startup run this supported refresh automatically once per new runtime version when the native browser plugin is enabled from `quindart-browser`. A missing CLI or failed network refresh leaves the manual command available. The runtime never edits Codex's installed-plugin cache or unrelated marketplace configuration.
-
-Reopen Codex's plugin browser, choose **Quindart Browser**, and install/update the
-displayed release. Start a new chat after reconnecting. Updating npm or the managed
-runtime does not refresh Codex's plugin listing. A development checkout on an old
-branch can also expose an older project catalog; `doctor` reports a project
-listing that differs from the CLI version. Use the Git marketplace for releases.
-
-Release checks already keep the plugin manifest and pinned npm version aligned.
-They cannot force existing clients to refresh immediately. Git-backed catalogs
-are supported by [OpenAI's marketplace documentation](https://developers.openai.com/plugins/build/plugins).
-
-If the skill appears but tools are missing, follow the
-[startup recovery guide](../skills/opencode-browser-plugin/references/recovery.md)
-before repeatedly reinstalling or reloading. It distinguishes startup failures,
-damaged npm cache entries, browser discovery, and permission errors.
-
-## One-command setup
-
-For a Codex MCP connection and browser skill without marketplace installation:
-
-```sh
-npx -y opencode-chromium@latest setup --targets codex
-```
-
-Setup registers the native messaging host for installed browsers, preserves other
-servers and settings, and keeps backups of changed files. Reconnect MCP or reopen
-Codex afterward. Preview the changes with `--dry-run --json`; use `setup --all`
-instead to connect every detected, supported agent app.
+Reopen the plugin browser, select **Quindart Browser**, install the available update, and start a new chat. If a local development checkout lists an older version, run `npx -y opencode-chromium@latest doctor --json` to compare the project listing with the CLI version.
 
 ## Manual MCP registration
 
-Register the required MCP server named `opencode-browser-plugin` from the npm package:
+Use this option if you manage your own Codex MCP configuration and already have the browser bridge installed. Register the server once.
 
-```powershell
+```sh
 codex mcp add opencode-browser-plugin -- npx -y opencode-chromium@latest mcp
 codex mcp list
 ```
 
-The `mcp` command starts the MCP server shipped inside `opencode-chromium`. The
-separate `opencode-chromium-mcp` npm package was removed in 2.0. Replace any
-registration that still uses it.
+The `mcp` command ships with `opencode-chromium`. Replace legacy registrations that reference the retired `opencode-chromium-mcp` package.
 
-From a local checkout, register `dist/adapters/mcp/server.js` with Bun instead:
+For a local development build, use the following PowerShell command with the absolute path to the built server.
 
 ```powershell
 codex mcp add opencode-browser-plugin -- bun C:\absolute\path\to\dist\adapters\mcp\server.js
 ```
-
-The Codex skill is `skills/opencode-browser-plugin/SKILL.md`. It tells the agent to reuse sessions, batch actions, pass a selected profile early, request capabilities only when needed, use approval tokens exactly once, retrieve artifacts, and finalize owned tabs.
