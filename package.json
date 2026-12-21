@@ -189,7 +189,7 @@
     "publish-browser-extension": "6.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "typescript-eslint": "^8.71.0",
     "web-ext": "^10.7.0",
     "webdriver-bidi-protocol": "1.0.2",
