@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile,execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parseRuntimeActivation } from "../control/state.ts";
@@ -204,23 +204,25 @@ export function linkRuntime({ root = packageRoot(), dir = runtimeDir(), dryRun =
   return { root: resolvedRoot, dir, manifest, launchers, nativeHost, skills };
 }
 
-export function runtimeStatus({ root = packageRoot() } = {}) {
+export async function runtimeStatus({ root = packageRoot() } = {}) {
   const dir = runtimeDir();
   const manifest = readRuntimeManifest(dir);
   const resolvedRoot = path.resolve(root);
+  const checkout = Promise.all([
+    git(["rev-parse", "--abbrev-ref", "HEAD"], resolvedRoot),
+    git(["rev-parse", "--short", "HEAD"], resolvedRoot),
+    git(["status", "--porcelain"], resolvedRoot),
+  ]);
   const canonicalSkill = directoryHash(skillSourceDirectory()).sha256;
   const wrapper = path.join(dir, process.platform === "win32" ? "opencode-browser-host.cmd" : "opencode-browser-host");
   const installed = installedBrowsers();
-  return {
+  const status = {
     hostName: HOST_NAME,
     runtimeDir: dir,
     linked: manifest !== null && samePath(manifest.root, resolvedRoot),
     manifest,
     root: resolvedRoot,
     version: packageInfo().version ?? null,
-    branch: git(["rev-parse", "--abbrev-ref", "HEAD"], resolvedRoot),
-    revision: git(["rev-parse", "--short", "HEAD"], resolvedRoot),
-    dirty: (git(["status", "--porcelain"], resolvedRoot) ?? "") !== "",
     // Whether the browser will actually load us, not merely that a file exists.
     browserHost: { path: wrapper, installed: fs.existsSync(wrapper) },
     installedBrowsers: installed,
@@ -233,14 +235,16 @@ export function runtimeStatus({ root = packageRoot() } = {}) {
     })),
     hosts: runningHosts(resolvedRoot),
   };
+  const [branch, revision, changes] = await checkout;
+  return { ...status, branch, revision, dirty: Boolean(changes) };
 }
 
 function git(args: readonly string[], cwd: string) {
-  try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch {
-    return null;
-  }
+  return new Promise<string | null>(resolve => {
+    execFile("git", args, { cwd, encoding: "utf8", windowsHide: true }, (error, stdout) => {
+      resolve(error ? null : stdout.trim());
+    });
+  });
 }
 
 // Best effort: when the OS will not let us enumerate processes we report null

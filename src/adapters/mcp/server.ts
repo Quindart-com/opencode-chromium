@@ -138,7 +138,7 @@ export async function registerCoreTools(server: McpServer, runtime: AgentBrowser
         const images = mcpImageContent(result, runtime);
         const structuredContent = record(sanitizeImagePayloads(result));
         return {
-          content: [{ type: "text", text: artifactResultText(structuredContent, 4000, "Read artifact.uri for the full result.", record(parsed).profile) }, ...images],
+          content: [{ type: "text", text: artifactResultText(structuredContent, 4000, "Read artifact.uri for the full result.", parsed) }, ...images],
           structuredContent,
           isError: record(result).ok === false && record(result).status !== "approval_required",
         };

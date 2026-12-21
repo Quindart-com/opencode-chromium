@@ -85,10 +85,14 @@ rpc.register("inputGesture", executeInputGesture);
 rpc.register("activateTab", async (params) => {
     const tabId = tabIdFromParams(params);
     const sessionId = requiredSessionId(params);
-    await verifyControlledTab(sessionId, tabId);
+    const activation = resolveTabActivation(params);
+    if (activation.active || IS_FIREFOX) await verifyControlledTab(sessionId, tabId);
     return commandHealth.run(tabId, async () => {
-        await ensureControlledTab(params, tabId);
-        const { tab, activationError } = await focusTab(tabId, resolveTabActivation(params), async () => {
+        const owner = await ensureControlledTab(params, tabId);
+        // Passive activation only records the logical selection. Its ownership
+        // check already fetched the live Chromium tab inside the command lock.
+        if (!activation.active && owner.tab) return normalizeTab(owner.tab);
+        const { tab, activationError } = await focusTab(tabId, activation, async () => {
             const live = IS_FIREFOX ? await getTab(tabId) : undefined;
             return (await verifyControlledTab(sessionId, tabId, live)).tab ?? await getTab(tabId);
         });
@@ -226,8 +230,9 @@ rpc.register("getTabs", async (params) => {
     const busyTabIds: number[] = [];
     for (const tabId of [...session.tabIds]) {
         try {
-            const tab = await getTab(tabId);
-            await verifyControlledTab(id, tabId, tab);
+            const firefoxTab = IS_FIREFOX ? await getTab(tabId) : undefined;
+            const owner = await verifyControlledTab(id, tabId, firefoxTab);
+            const tab = owner.tab ?? await getTab(tabId);
             if (isBrowserInternalUrl(tab.url))
                 continue;
             try {

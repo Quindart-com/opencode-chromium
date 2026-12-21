@@ -5,7 +5,7 @@ import { browserRequest,listBrowserProfiles } from "../browser/client.ts";
 import { createFilePolicy,filePolicyFromEnv } from "../browser/file-policy.ts";
 import type { LadybirdBackend } from "../browser/ladybird/backend.ts";
 import { LADYBIRD_PROFILE,assertLadybirdPolicy } from "../browser/ladybird/config.ts";
-import type { BrowserOperation } from "../browser/operation-definition.ts";
+import { parseOperationInput,type BrowserOperation } from "../browser/operation-definition.ts";
 import { nodeFrameId } from "../browser/operations/page-state.ts";
 import { assertNavigationAllowed,combineUrlPolicyConfig,createUrlPolicy,urlPolicyFromEnv } from "../browser/url-policy.ts";
 import { authorizationQuestion } from "../shared/authorization.ts";
@@ -234,7 +234,7 @@ export class RuntimeFoundation {
     const tools = await this.legacyToolsPromise;
     const definition = (this.observationOperations as Record<string, BrowserOperation>)[name] ?? tools[name];
     if (!definition) throw new Error(`Legacy operation is unavailable: ${name}`);
-    const parsed = z.object(definition.args).parse(args ?? {});
+    const parsed = parseOperationInput(definition, args ?? {});
     const run = this.runScope.getStore();
     const owner = run?.sessionId === sessionId ? run : this.sessions.get(sessionId);
     const scope = this.operationScope.getStore();
@@ -282,6 +282,7 @@ export class RuntimeFoundation {
   }
 
   async validateCapabilitySteps(steps: Step[]) {
+    if (!steps.some(step => step.action === "capability")) return;
     const capabilityRegistry = await this.capabilities();
     for (const step of steps) {
       if (step.action !== "capability") continue;
