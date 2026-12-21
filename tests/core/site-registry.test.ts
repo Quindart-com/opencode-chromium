@@ -481,9 +481,17 @@ test("short lists wait for the page to settle and report rows they leave out", a
   }));
   const call = async (action: string, input: object) =>
     JSON.parse(await api["browser_site_" + action]!.execute({ tabId: 1, ...input }, { sessionId: "test" }));
+  const realSetTimeout = globalThis.setTimeout;
+  let polls = 0;
+  spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== 200) return realSetTimeout(callback, delay, ...args);
+    polls++;
+    return realSetTimeout(callback, 0, ...args);
+  }) as typeof setTimeout);
   async function read(next: object[], limit = 10) {
-    reads = next; count = 0;
+    reads = next; count = 0; polls = 0;
     const result = await call("call", { name: "listItems", params: { limit } });
+    expect(polls).toBe(count - 1);
     return { ...result, count };
   }
   expect(await read([page(12)])).toMatchObject({ matched: 12, count: 1 });

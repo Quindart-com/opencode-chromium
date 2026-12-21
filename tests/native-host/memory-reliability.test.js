@@ -116,6 +116,7 @@ test("schema migration creates a consistent snapshot with committed WAL data", (
   first.writeMeta("schema_version", 2);
   opened.push(new MemoryStore({ root: first.root }));
   assert.equal(opened[1].status().schema_version, SCHEMA_VERSION);
+  assert.equal(opened[1].meta.schema_version, String(SCHEMA_VERSION));
   const backup = fs.readdirSync(first.root).find((name) => name.startsWith("memory.db.backup-"));
   assert.ok(backup);
   const snapshot = new (sqliteImplementation().Database)(path.join(first.root, backup));

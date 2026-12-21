@@ -16,7 +16,7 @@ function run(args) {
     .finally(() => runtime.close?.());
 }
 
-test("a rejected request reports a bounded failure with one actionable hint", async () => {
+test("a rejected request reports only a bounded failure and one actionable hint", async () => {
   const text = await run({ steps: [{ action: "click" }] });
   assert.ok(text.length <= 320, `an invalid request stays small, got ${text.length} characters`);
   const body = JSON.parse(text);
@@ -26,22 +26,16 @@ test("a rejected request reports a bounded failure with one actionable hint", as
   assert.ok(body.error.message.length <= FAILURE_MESSAGE_LIMIT);
   assert.equal(typeof body.error.hint, "string");
   assert.ok(body.error.hint.length > 0 && body.error.hint.length <= 120, "the hint is one line");
-  assert.equal(body.status, body.status.toLowerCase(), "the status stays the lowercase code");
-});
-
-test("the failure envelope carries nothing the error already states", async () => {
-  const body = JSON.parse(await run({ steps: [{ action: "click" }] }));
+  assert.equal(body.status, "invalid_request");
   assert.equal("results" in body, false, "an invalid request never reaches the step loop");
   assert.equal("observation" in body, false, "nothing was inspected");
-  assert.equal(Object.keys(body.error).sort().join(","), "code,hint,message,retryable,uncertain");
+  assert.deepEqual(Object.keys(body.error).sort(), ["code", "hint", "message", "retryable", "uncertain"]);
 });
 
 test("page errors lose their stack frames and keep the useful first line", () => {
   const raw = "Error: No element matches selector: #missing\n    at querySelectorStrict (<anonymous>:25:27)\n    at <anonymous>:263:21";
   const detail = errorDetails(new Error(raw));
   assert.equal(detail.message, "Error: No element matches selector: #missing");
-  assert.doesNotMatch(detail.message, /\n\s*at\s/, "stack frames are removed");
-  assert.doesNotMatch(detail.message, /<anonymous>/, "evaluated-script frames are removed");
 
   const multiLine = errorDetails(new Error("first line\nsecond line\nthird line"));
   assert.equal(multiLine.message, "first line second line third line", "non-stack text keeps its content on one line");

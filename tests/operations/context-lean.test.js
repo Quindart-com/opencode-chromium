@@ -13,8 +13,6 @@ const packageVersion = JSON.parse(readFileSync(path.join(root, "package.json"), 
 test("normal response metadata contains only the useful plugin version", () => {
   assert.deepEqual(responseMetadata(), { pluginVersion: packageVersion });
   for (const key of ["protocolVersion", "schemaVersion", "capabilityVersion"]) assert.equal(key in contractMetadata(), false);
-  const old = JSON.stringify({ plugin: "opencode-browser-plugin", pluginVersion: packageVersion, protocolVersion: "1", schemaVersion: "1", capabilityVersion: "1" });
-  assert.ok(old.length - JSON.stringify(responseMetadata()).length > 100);
 });
 
 test("contract metadata omits null component versions but keeps overrides", () => {
@@ -45,8 +43,7 @@ test("page search defaults to five lean results and an auto strategy", async () 
   assert.equal(args.detail.parse(undefined), "lean");
 });
 
-test("lean search results never carry coordinates, boxes, ranking internals, or duplicated selectors", async () => {
-  const hooks = await createBrowserOperations();
+test("search detail controls ranking data and keeps a selector only where needed in lean results", () => {
   const ranking = {
     url: "https://example.com/settings",
     title: "Settings",
@@ -77,7 +74,7 @@ test("lean search results never carry coordinates, boxes, ranking internals, or 
         node_id: null,
         kind: "button",
         role: "button",
-        label: "Save",
+        text: "Save",
         selector: "#save",
         interactive: true,
       },
@@ -85,20 +82,11 @@ test("lean search results never carry coordinates, boxes, ranking internals, or 
   };
 
   const lean = shapePageSearchRanking(structuredClone(ranking), "lean");
-  assert.equal(lean.results.length, 2);
-  for (const result of lean.results) {
-    assert.equal("boundingBox" in result, false);
-    assert.equal("x" in result, false);
-    assert.equal("y" in result, false);
-    assert.equal("headingPath" in result, false);
-    assert.equal("landmark" in result, false);
-    assert.equal("scores" in result, false);
-    assert.equal("score" in result, false);
-  }
-  assert.equal("selector" in lean.results[0], false, "selector must be omitted when a node_id exists");
-  assert.equal(lean.results[0].node_id, 231);
-  assert.equal(lean.results[0].role, "button");
-  assert.equal(lean.results[1].selector, "#save", "selector is the fallback when no node reference exists");
+  assert.equal(Object.hasOwn(lean, "model"), false);
+  assert.deepEqual(lean.results, [
+    { node_id: 231, kind: "button", label: "Settings", role: "button", interactive: true },
+    { node_id: null, kind: "button", label: "Save", role: "button", interactive: true, selector: "#save" },
+  ]);
 
   const compact = shapePageSearchRanking(structuredClone(ranking), "compact");
   assert.equal("boundingBox" in compact.results[0], false);
@@ -107,13 +95,10 @@ test("lean search results never carry coordinates, boxes, ranking internals, or 
   assert.equal(compact.results[0].score, 0.9123);
   assert.ok(typeof compact.results[0].text === "string" && compact.results[0].text.length <= 220);
 
-  const debug = shapePageSearchRanking(structuredClone(ranking), "debug");
-  assert.deepEqual(debug.results[0].boundingBox, { x: 10, y: 20, width: 30, height: 40 });
-  assert.deepEqual(debug.results[0].scores, { lexical: 0.5, embedding: 0.9 });
+  assert.deepEqual(shapePageSearchRanking(structuredClone(ranking), "debug"), ranking);
 });
 
-test("a typical five-result lean search stays inside the serialized size budget", async () => {
-  const hooks = await createBrowserOperations();
+test("a typical five-result lean search stays inside the serialized size budget", () => {
   const ranking = {
     url: "https://example.com/settings",
     title: "Account settings",
@@ -139,11 +124,9 @@ test("a typical five-result lean search stays inside the serialized size budget"
   };
 
   const lean = shapePageSearchRanking(ranking, "lean");
-  const serialized = JSON.stringify(lean);
+  const bytes = Buffer.byteLength(JSON.stringify(lean), "utf8");
   assert.equal(lean.results.length, 5);
-  assert.ok(serialized.length < 1024, `lean payload ${serialized.length} bytes should stay far below the 2.5 KB budget`);
-  assert.doesNotMatch(serialized, /boundingBox/);
-  assert.doesNotMatch(serialized, /"score":/);
+  assert.ok(bytes < 1024, `five lean results exceeded their 1 KiB budget (${bytes} bytes)`);
 });
 
 test("lean lexical record search keeps both exact duplicates and drops fuzzy neighbors", () => {

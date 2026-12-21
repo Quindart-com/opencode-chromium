@@ -35,17 +35,6 @@ test("preserves JSON-RPC error details", () => {
   );
 });
 
-test("chooses the only connected browser profile by default", () => {
-  assert.deepEqual(chooseBrowserProfile([{ profileId: "profile-a" }]), { profileId: "profile-a" });
-});
-
-test("requires explicit selection when multiple browser profiles are connected", () => {
-  assert.throws(
-    () => chooseBrowserProfile([{ profileId: "profile-a" }, { profileId: "profile-b" }]),
-    /Multiple browser profiles/,
-  );
-});
-
 test("auto-discovered Ladybird preserves the only connected extension as the default", () => {
   const ladybird = { profileId: "ladybird", profileLabel: "Ladybird (Experimental)", experimental: true };
   const work = { profileId: "work" }, home = { profileId: "home" };

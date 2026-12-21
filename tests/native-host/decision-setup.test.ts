@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -91,19 +91,38 @@ test("usage keeps known costs separate from missing costs and includes abstentio
 
 test("image decisions can finish beyond the text deadline without widening subsequent text calls", async () => {
   const previousFetch = globalThis.fetch;
+  const previousKey = process.env.SYNTHETIC_DECISION_KEY;
   configureProvider({ provider: "openai-decisions", route: "openai", shareText: true, shareImages: true, keyEnv: "SYNTHETIC_DECISION_KEY" });
   process.env.SYNTHETIC_DECISION_KEY = secret;
+  let signalSent: () => void;
+  let aborted = 0;
+  jest.useFakeTimers();
   globalThis.fetch = (async (_url, init) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => resolve(Response.json({ model: "gpt-6-luna", answers: [{ type: "choice", name: "decision", choice: "ready", confidence: 0.99,
       probabilities: [{ value: "ready", probability: 0.99 }, { value: "__abstain", probability: 0.01 }] }], usage: { input_tokens: 10, output_tokens: 0 } })), 3300);
-    init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true });
+    init?.signal?.addEventListener("abort", () => { aborted++; clearTimeout(timer); reject(new Error("aborted")); }, { once: true });
+    signalSent();
   })) as typeof fetch;
   const request = { purpose: "verify" as const, context: "Synthetic readiness test", instructions: "Select ready", candidates: [{ id: "ready", description: "Ready button" }] };
+  async function finish(input: Parameters<typeof decide>[0]) {
+    const sent = new Promise<void>(resolve => { signalSent = resolve; });
+    const result = decide(input);
+    await Promise.race([sent, result]);
+    jest.advanceTimersByTime(3300);
+    return result;
+  }
   try {
-    expect(await decide({ ...request, image: "data:image/png;base64,AA==" })).toMatchObject({ status: "selected", candidateId: "ready" });
-    expect(await decide(request)).toMatchObject({ status: "abstained", reason: "timeout" });
-  } finally { globalThis.fetch = previousFetch; delete process.env.SYNTHETIC_DECISION_KEY; }
-}, 15000);
+    expect(await finish({ ...request, image: "data:image/png;base64,AA==" })).toMatchObject({ status: "selected", candidateId: "ready" });
+    expect(aborted).toBe(0);
+    expect(await finish(request)).toMatchObject({ status: "abstained", reason: "timeout" });
+    expect(aborted).toBe(1);
+  } finally {
+    jest.useRealTimers();
+    globalThis.fetch = previousFetch;
+    if (previousKey === undefined) delete process.env.SYNTHETIC_DECISION_KEY;
+    else process.env.SYNTHETIC_DECISION_KEY = previousKey;
+  }
+});
 
 test("recipe decisions resolve finite IDs and reject stale or uncertain recipes", async () => {
   configureProvider(settings); process.env.SYNTHETIC_DECISION_KEY = secret;

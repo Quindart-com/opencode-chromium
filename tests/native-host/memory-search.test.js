@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createMemoryRoot,removeMemoryRoot } from "../fixtures/memory-root.js";
-import { EmbedQueue, MemoryStore, SCHEMA_VERSION } from "../../native-host/src/memory/index.ts";
+import { EmbedQueue, MemoryStore } from "../../native-host/src/memory/index.ts";
 import { chainV2Fingerprint,recipeRecord,shortFingerprint } from "../../native-host/src/memory/recipe.ts";
 import { sessionMemoryCommand } from "../../native-host/src/memory/session-commands.ts";
 import { candidateRecipes } from "../../native-host/src/memory/store-query.ts";
@@ -208,6 +208,7 @@ test("v2 chains record one step per high-level action and stay replayable", with
 }));
 
 test("legacy v1 data is not served as replayable memory by default", withMemorySearch(async ({ store }) => {
+  assert.equal(store.status().legacy_v1_tagged, false);
   store.record({ success: true, capability: "browser.tab.create", hostname: "checkout.stripe.com", label: "Start" });
   store.ensureChain({ chainId: "chain-legacy", intent: "legacy checkout" });
   store.record({ success: true, capability: "browser.input.gesture", hostname: "checkout.stripe.com", label: "Pay", chainId: "chain-legacy", stepIndex: 0 });
@@ -218,12 +219,6 @@ test("legacy v1 data is not served as replayable memory by default", withMemoryS
 
   const legacy = await store.search({ query: "checkout stripe pay gesture tab", kind: "chain", limit: 5, includeLegacy: true });
   assert.ok(legacy.results.some((item) => item.kind === "chain"), "opt-in legacy view still works");
-}));
-
-test("memory database reports the current additive schema version", withMemorySearch(async ({ store }) => {
-  const status = store.status();
-  assert.equal(status.schema_version, SCHEMA_VERSION);
-  assert.equal(status.legacy_v1_tagged, false);
 }));
 
 test("search without embed queue degrades with the documented code", async () => {
