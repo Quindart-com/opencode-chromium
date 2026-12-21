@@ -1,20 +1,8 @@
 import { browser } from "wxt/browser";
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
+import { siteApiHostname as hostname } from "../../site-api-host";
 import { sendMessage, type Profile } from "./api";
-
-// Never put page paths, credentials, queries or arbitrary user text in a prompt.
-function hostname(input: string) {
-  try {
-    const url = new URL(input.includes("://") ? input : "https://" + input);
-    const host = url.hostname;
-    if (url.protocol !== "https:" || url.username || url.password || url.port || host.length > 120 ||
-        !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(host) ||
-        host.split(".").some(label => label.startsWith("xn--")) ||
-        /\.(?:localhost|local|internal|lan|invalid|home|corp|private|intranet|onion|arpa|alt|localdomain|test)$/.test(host)) return "";
-    return host;
-  } catch { return ""; }
-}
 
 type ActivePage = { site: string; tabId: number };
 
@@ -35,17 +23,27 @@ function agentPrompt(sites: string[], profile: string | undefined, page?: Active
 
 export default function GenerateApis() {
   const [target, setTarget] = useState<string | null>(null);
-  const [page, setPage] = useState<ActivePage>();
+  const [availability, setAvailability] = useState<{ page?: ActivePage; available?: boolean } | null>(null);
   const [feedback, setFeedback] = useState("");
   const [manual, setManual] = useState("");
   useEffect(() => {
-    if (!browser.tabs?.query) return;
-    void browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-      if (!tab?.id || !tab.url || tab.incognito || tab.pendingUrl) return;
-      const site = hostname(tab.url);
-      if (site) setPage({ site, tabId: tab.id });
-    }).catch(() => {});
+    const tabs = browser.tabs;
+    if (!tabs?.query) { setAvailability({}); return; }
+    let mounted = true;
+    async function checkActivePage() {
+      const [tab] = await tabs.query({ active: true, currentWindow: true }).catch(() => []);
+      if (!mounted) return;
+      const site = tab?.url && tab.incognito === false && !tab.pendingUrl ? hostname(tab.url) : "";
+      if (!site || !tab?.id) { setAvailability({}); return; }
+      const page = { site, tabId: tab.id };
+      const available = await sendMessage<{ result?: boolean }>({ type: "GET_SITE_API_AVAILABILITY", params: page })
+        .then(reply => reply.result === true).catch(() => false);
+      if (mounted) setAvailability({ page, available });
+    }
+    void checkActivePage();
+    return () => { mounted = false; };
   }, []);
+  const page = availability?.page;
   async function copy(value: string) {
     const sites = [...new Set(value.trim().split(/[,\s]+/).map(hostname))];
     setManual("");
@@ -58,6 +56,13 @@ export default function GenerateApis() {
     try { await navigator.clipboard.writeText(prompt); setFeedback("apiPromptCopied"); }
     catch { setFeedback("apiPromptManual"); setManual(prompt); }
   }
+  if (!availability) return null;
+  if (availability.available && page) return <section className="generate-apis" aria-labelledby="generate-apis-title">
+    <div className="api-prompt-heading">
+      <h3 id="generate-apis-title">{t("siteApiAvailable")}</h3>
+      <p className="site-api-host">{page.site}</p>
+    </div>
+  </section>;
   const value = target ?? page?.site ?? "";
   return <section className="generate-apis" aria-labelledby="generate-apis-title">
     <div className="api-prompt-heading">

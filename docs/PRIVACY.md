@@ -30,7 +30,10 @@ off. Enable Site APIs in Settings to use Generate APIs and allow submissions for
 current browser profile. Copying the prompt stays local. It includes the extension
 profile ID, hostname and matching active tab ID.
 
-- **Community definitions.** Discovery and calls send the hostname to Convex.
+- **Community definitions.** With Site APIs enabled, opening the extension panel
+  checks availability by sending the active tab's public HTTPS hostname to Convex.
+  Manual entries stay local when typed or copied. Discovery and calls also send
+  the hostname to Convex.
   Saving automatically sends validated definition names and selectors for maintainer
   review. Full URLs, account identifiers, page values, cookies, credentials and
   executable code are excluded. The host checks definitions against the active page

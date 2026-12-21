@@ -10,7 +10,9 @@ import { errorMessage } from "../../src/core/errors.ts";
 import { instanceIpcPath,isUnixSocketPath } from "../../src/shared/node-files.ts";
 import { FrameDecoder,writeFrame } from "../../src/shared/node-framing.ts";
 import { PRODUCT } from "../../src/shared/product.ts";
-import { configureSite, siteEnabled } from "../../src/site-registry/client.ts";
+import { configureSite, siteEnabled, siteGrant } from "../../src/site-registry/client.ts";
+import { communitySite } from "../../src/site-registry/catalog.ts";
+import { requestOperationCatalog } from "../../src/site-registry/operation-catalog.ts";
 import { normalizeProfileRegistration,readProfileRegistrations } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
 import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
@@ -177,6 +179,15 @@ const relay: RpcRelay = new RpcRelay({
     if (method === "repositoryStar.confirm") {
       const { createRepositoryStar } = await import("./repository-star.ts");
       return createRepositoryStar().confirm();
+    }
+    if (method === "siteSettings.available") {
+      const profile = activeProfileId;
+      const input = z.strictObject({ site: communitySite }).safeParse(params);
+      const grant = fromExtension && profile && patterns?.grant(profile) ? siteGrant(profile) : null;
+      if (!profile || !grant || !input.success) return false;
+      const current = await requestOperationCatalog(profile, grant, input.data.site, { timeoutMs: 2000 });
+      return activeProfileId === profile && siteGrant(profile) === grant && Boolean(patterns?.grant(profile)) &&
+        Boolean(current.operations?.length || (current.pendingToken && current.pending?.length));
     }
     if (["siteSettings.status", "siteSettings.configureApis", "siteSettings.configure", "siteSettings.sharePatterns", "siteSettings.enableMemory"].includes(method)) {
       const profile = activeProfileId;

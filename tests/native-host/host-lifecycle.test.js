@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { spyOn, test as bunTest } from "bun:test";
 import fs from "node:fs";
@@ -138,6 +139,46 @@ test("only the merged Site APIs RPC can grant consent, and either legacy switch 
     assert.deepEqual([revoked.enabled, revoked.sharing], [false, false]);
   }
   child.stdin.end();
+});
+
+test("Site API availability sees published operations and the current profile's draft", { timeout: 10000 }, async (t) => {
+  const traffic = [];
+  const operation = { name: "countItems", rows: "li", mode: "count", columns: [] };
+  const server = createServer(async (req, res) => {
+    const { site, ...body } = await new Response(req).json();
+    traffic.push({ url: req.url, review: req.headers["x-site-review"], body, site });
+    const published = site === "published.example.com";
+    const own = site === "own.example.com";
+    const pending = own || site === "foreign.example.com";
+    res.end(JSON.stringify({ v: 2, site, revision: published ? 1 : 0,
+      operations: published ? [operation] : null, pending: pending ? [operation] : null, pendingToken: own ? "own-draft" : null }));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const { child, root } = startHost(t);
+  fs.writeFileSync(path.join(root, "site-registry-origin"), `http://127.0.0.1:${server.address().port}`);
+  let reply, id = 0;
+  const decoder = new FrameDecoder({ onMessage(message) { if (message.id === id) reply(message); } });
+  child.stdout.on("data", chunk => decoder.push(chunk));
+  const request = (method, params = {}) => new Promise(resolve => {
+    reply = resolve;
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: ++id, method, params }));
+  });
+  const available = async site => (await request("siteSettings.available", { site })).result;
+  assert.equal((await request("profile.hello", { profileId: "fixture" })).result.registered, true);
+  const { result: { consentScope } } = await request("siteSettings.status");
+  assert.equal(await available("published.example.com"), false);
+  assert.deepEqual(traffic, []);
+  assert.equal((await request("siteSettings.configureApis", { enabled: true, consentScope })).result.enabled, true);
+  assert.equal(await available("https://published.example.com/private?q=secret"), false);
+  assert.equal(await available("intranet.company.local"), false);
+  assert.deepEqual(traffic, []);
+  for (const [name, expected] of [["published", true], ["own", true], ["foreign", false], ["missing", false]]) {
+    const site = name + ".example.com";
+    assert.equal(await available(site), expected, name);
+    assert.deepEqual(traffic.at(-1), { url: "/v1/community", review: "1", body: { v: 2 }, site });
+  }
+  assert.equal(traffic.length, 4);
 });
 
 for (const browserName of ["Chromium", "Firefox"]) {

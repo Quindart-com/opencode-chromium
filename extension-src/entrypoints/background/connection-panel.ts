@@ -7,6 +7,7 @@ const capabilityCache = new WeakMap<NativeRpc, { generation: number; value: Capa
 /** Connection controls are restricted to our panel, never content scripts or pages. */
 export async function connectionPanelMessage(message: { type: string; params?: Record<string, unknown>; enabled?: unknown }, sender: { id?: string; tab?: { url?: string }; url?: string; frameId?: number }, dependencies: {
   extensionId: string; panelUrl?: string; rpc: NativeRpc; idle(): boolean; telemetryAllowed?(): Promise<boolean>; rememberRepositoryStar?(): Promise<void>;
+  siteApiScope?(tabId: number, site: string): Promise<string | null>;
 }) {
   const fromPanel = dependencies.panelUrl && sender.url === dependencies.panelUrl && (sender.frameId === undefined || sender.frameId === 0);
   const ownPanelTab = fromPanel && sender.tab?.url === dependencies.panelUrl && sender.frameId === 0;
@@ -20,6 +21,17 @@ export async function connectionPanelMessage(message: { type: string; params?: R
   if (["SET_SITE_APIS", "SET_PATTERN_SHARING", "SET_SITE_SETTINGS", "ENABLE_MEMORY_WITH_PATTERNS"].includes(message.type) && !fromPanel)
     throw Error("Manage task sharing from the extension panel");
   if(message.type==="GET_SITE_SETTINGS") return dependencies.rpc.request("siteSettings.status",{}, {timeoutMs:2500});
+  if (message.type === "GET_SITE_API_AVAILABILITY") {
+    if (!fromPanel) throw Error("Check Site APIs from the extension panel");
+    const { tabId, site } = message.params ?? {};
+    if (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 1 || typeof site !== "string" || !site) return false;
+    const scope = await dependencies.siteApiScope?.(tabId, site);
+    if (!scope) return false;
+    const generation = dependencies.rpc.connectionGeneration();
+    const available = await dependencies.rpc.request("siteSettings.available", { site }, { timeoutMs: 2500 });
+    return available === true && await dependencies.siteApiScope?.(tabId, site) === scope &&
+      dependencies.rpc.connectionGeneration() === generation;
+  }
   const consentScope = message.params?.consentScope;
   if (message.type === "SET_SITE_APIS") {
     if (typeof message.enabled !== "boolean") throw Error("Invalid Site APIs setting");

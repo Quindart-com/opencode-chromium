@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { registryRequest } from "../site-registry/client.ts";
 import { communitySite } from "../site-registry/catalog.ts";
+import { requestOperationCatalog } from "../site-registry/operation-catalog.ts";
 import { operationChange, operationCatalog, operations, pageChecks, pageOperation, privateFields, selector, shareable, type PageOperation } from "../site-registry/page-operations.ts";
 import { noteCatalogUsage, noteTelemetryRetry } from "../core/telemetry.ts";
 import { BrowserRuntimeError } from "../core/errors.ts";
@@ -110,12 +110,8 @@ const rows = z.object({ items: z.array(z.record(z.string(), z.string().nullable(
 const missingCell = z.object({ column: z.number().int(), matches: z.number().int(), skipped: z.number().default(0), scanned: z.number().default(0), nodes: z.number().default(0) });
 // The agent needs a skipped count only when rows were left out.
 const report = ({ nodes: _nodes, personal: _personal, loading: _loading, skipped, ...data }: z.infer<typeof rows>) => ({ ...data, ...(skipped && { skipped }) });
-async function catalog(target: Target, change?: Omit<z.infer<typeof operationChange>, "v" | "site">) {
-  const site = target.url.hostname;
-  const result = operationCatalog.parse(await registryRequest(target.profile,
-    change ? "community-publish" : "community", { v: 2, site, ...change }, AbortSignal.timeout(5000), target.grant));
-  if (result.site !== site) throw siteError("SITE_CATALOG_MISMATCH");
-  return result;
+function catalog(target: Target, change?: Omit<z.infer<typeof operationChange>, "v" | "site">) {
+  return requestOperationCatalog(target.profile, target.grant, target.url.hostname, { change });
 }
 
 function effective(current: Catalog) {

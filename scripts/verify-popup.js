@@ -44,6 +44,7 @@ let siteSettings = { consentScope: fixtureConsentScope, mergedApisSupported: tru
 let siteSettingsBarrier;
 const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
 const registryTraffic = [];
+let communityAvailability;
 let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadBarrier;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
@@ -80,6 +81,22 @@ fs.writeFileSync(path.join(process.env.AGENT_BROWSER_PROVIDER_DIR, "usage.jsonl"
 const server = http.createServer(async (req, res) => {
   try {
     if (req.url.startsWith("/v1/")) {
+      if (req.url === "/v1/community") {
+        let text = "";
+        for await (const chunk of req) text += chunk;
+        const lookup = JSON.parse(text);
+        registryTraffic.push(lookup);
+        assert.deepEqual(lookup, { v: 2, site: "docs.example.org" });
+        assert.equal(req.headers["x-site-review"], "1");
+        assert.ok(req.headers["x-install"], "lookups use the profile's signing identity");
+        const operations = [{ name: "countItems", rows: "li", mode: "count", columns: [] }];
+        return res.setHeader("Content-Type", "application/json").end(JSON.stringify({
+          ...lookup, revision: communityAvailability === "published" ? 1 : 0,
+          operations: communityAvailability === "published" ? operations : null,
+          pending: communityAvailability === "own" ? operations : null,
+          pendingToken: communityAvailability === "own" ? "current-profile" : null,
+        }));
+      }
       registryTraffic.push(req.url);
       res.setHeader("Content-Type", "application/json");
       if (req.url === "/v1/demand-index") return res.end(JSON.stringify({
@@ -256,6 +273,17 @@ async function verifySiteApis(screenshotDir) {
     assert.doesNotMatch(current, /Never open, navigate|never navigate/i);
     assert.doesNotMatch(current, /new-tab|additional pages/);
     assert.doesNotMatch(current, /article|token=secret|#private/);
+    assert.deepEqual(registryTraffic, [{ v: 2, site: "docs.example.org" }], "Only the active site's hostname went to the registry");
+    for (const source of ["published", "own"]) {
+      communityAvailability = source;
+      await active.bringToFront();
+      await panel.reload();
+      const available = panel.getByRole("region", { name: fixtureMessages.siteApiAvailable });
+      await available.getByText("docs.example.org", { exact: true }).waitFor();
+      assert.equal(await sites.count(), 0, `The ${source} Site API replaces the generation form`);
+    }
+    communityAvailability = undefined;
+    registryTraffic.length = 0;
     await active.close();
     await panel.reload();
     await sites.fill("https://example.org/private?q=secret#test, docs.example.org, example.org");
