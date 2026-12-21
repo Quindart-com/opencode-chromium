@@ -196,6 +196,7 @@ test("Site API telemetry separates approval, pending submission, dry runs and ob
   const save = { action: "capability", capability: "site.save", input: {} };
   const write = { action: "capability", capability: "site.call", input: { changes: [{ match: "private-first" }, {}, {}] } };
   const run = { steps: [write] }, pending = { request: run };
+  const approvalToken = randomUUID();
   await measureTool(reporter, "browser_run", { steps: [save] }, {}, () => {
     noteTelemetryOperationResult("browser_site_save", {}, { state: "awaiting_confirmation" });
     return { ok: true };
@@ -203,9 +204,9 @@ test("Site API telemetry separates approval, pending submission, dry runs and ob
   await measureTool(reporter, "browser_run", run, {}, () => {
     noteTelemetryApproval("requested", ["website mutation batch"], pending);
     noteTelemetryOperationResult("browser_site_call", write.input, { status: "dry_run", items: [{ status: "ready" }, { status: "missing" }, { status: "ready" }] });
-    return { ok: false, status: "approval_required", approvalToken: "private-token" };
+    return { ok: false, status: "approval_required", approvalToken };
   });
-  await measureTool(reporter, "browser_run", { approvalToken: "private-token" }, {}, () => {
+  await measureTool(reporter, "browser_run", { approvalToken }, {}, () => {
     noteTelemetryApproval("granted", [], pending);
     noteTelemetryOperationResult("browser_site_call", write.input, { status: "partial", items: [{ status: "verified" }, { status: "already_present" }, { status: "uncertain" }] });
     return { ok: false, status: "partial", results: [{ index: 0, action: "capability", ok: false }] };
@@ -219,6 +220,7 @@ test("Site API telemetry separates approval, pending submission, dry runs and ob
   ]);
   expect(reports[1]).not.toHaveProperty("site_batch_completed");
   expect(JSON.stringify(reports)).not.toContain("private-");
+  expect(JSON.stringify(reports)).not.toContain(approvalToken);
 });
 
 test("the Site API runtime preserves telemetry across a batch approval and token-only resume", async () => {
