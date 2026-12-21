@@ -246,11 +246,13 @@ async function verifySiteApis(screenshotDir) {
     assert.match(current, /browser_finalize alone/);
     assert.match(current, /mode:'reclaim'/);
     assert.match(current, /one session and tab/);
-    assert.match(current, /Automatically explore the site in that same tab/);
+    assert.match(current, /Explore representative lists and details/);
     assert.match(current, /exact hostname/);
-    assert.match(current, /Do not stop at a title, count or existing API/);
-    assert.match(current, /Before leaving each view.*site.share/);
-    assert.match(current, /Continue exploring other views/);
+    assert.match(current, /Before leaving each view.*site\.save/);
+    assert.match(current, /maintainer review/);
+    assert.match(current, /Continue exploring while review is pending/);
+    assert.match(current, /Inspect forms and controls without submitting them during generation/);
+    assert.match(current, /Make live edits only when asked/);
     assert.doesNotMatch(current, /Never open, navigate|never navigate/i);
     assert.doesNotMatch(current, /new-tab|additional pages/);
     assert.doesNotMatch(current, /article|token=secret|#private/);
@@ -263,11 +265,18 @@ async function verifySiteApis(screenshotDir) {
     assert.ok(prompt.includes(JSON.stringify({ profile: profileId })));
     assert.match(prompt, /https:\/\/example\.org\/, https:\/\/docs\.example\.org\/\./);
     assert.doesNotMatch(prompt, /private\?q|secret|#test|claim-tab/);
-    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "localOnly", "site.test", "validateOnly:true", "site.share", "site.save", "site.call", "browser_finalize"])
+    for (const tool of ["browser_session", "browser_observe", "browser_run", "site.discover", "site.test", "validateOnly:true", "site.save", "site.call", "browser_finalize"])
       assert.ok(prompt.includes(tool));
-    assert.match(prompt, /automatically submit safe definitions/);
-    assert.match(prompt, /Never extract or send cookies/);
-    assert.doesNotMatch(prompt, /No edits or publishing|ask before publishing/i);
+    assert.match(prompt, /site\.save automatically submits definitions for maintainer review/);
+    assert.match(prompt, /Keep cookies, credentials, headers, URLs, account identifiers and page values out/);
+    assert.match(prompt, /Preview 1 to 50 changes for one operation with site\.call.*dryRun:true/);
+    assert.match(prompt, /Repeat the same call without dryRun to request one plan approval/);
+    assert.match(prompt, /Reuse explicit authorization where the harness permits it/);
+    assert.match(prompt, /resume with only approvalToken in the same session/);
+    assert.match(prompt, /Verify the first applied change before continuing/);
+    assert.match(prompt, /report only exceptions/);
+    assert.match(prompt, /20 steps, or up to six three-step edits/);
+    assert.doesNotMatch(prompt, /localOnly|site\.share/);
     assert.deepEqual(registryTraffic, [], "Copying requires no actions or registry traffic");
 
     const memory = new MemoryStore({ root: path.join(fixture, "memory") });

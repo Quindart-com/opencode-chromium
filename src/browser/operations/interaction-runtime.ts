@@ -6,7 +6,7 @@ import { record } from "../../shared/values.ts";
 import { domNodeHoverTargetExpression,focusExpression,interactionExpression,selectionSnapshotExpression,selectorHoverTargetExpression } from './interaction-helpers.ts';
 
 type EditableOptions = { selectAll?: boolean; cursorAtEnd?: boolean; includeSelect?: boolean };
-type PointClickOptions = { button?: "left" | "middle" | "right"; focusTextControl?: boolean };
+type PointClickOptions = { button?: "left" | "middle" | "right"; editMode?: "append" | "replace" | "focus" };
 type InputGestureStep = { method: string; commandParams: object; cursor?: unknown; delayMs?: number };
 
 export function selectorClickTargetExpression(selector: string) {
@@ -36,25 +36,26 @@ function domNodeEditableExpression(nodeId: string, options: EditableOptions = {}
   return interactionExpression(`return prepareEditable(nodeByIdStrict(${JSON.stringify(nodeId)}), ${JSON.stringify(options)});`);
 }
 
-function selectorClickExpression(selector: string, options: { trusted?: boolean } = {}) {
-  return backgroundClickExpression(`querySelectorStrict(${JSON.stringify(selector)})`, options);
-}
-
-function pointInteractionExpression(x: number, y: number, dispatch: string, click: boolean) {
+function pointInteractionExpression(x: number, y: number, dispatch: string, click: boolean, editMode?: PointClickOptions["editMode"]) {
   finiteNumber(x, "x");
   finiteNumber(y, "y");
   return interactionExpression(`
     const point = { x: ${JSON.stringify(x)}, y: ${JSON.stringify(y)} };
     const element = ${click ? "pointerHit(point.x, point.y)" : "document.elementFromPoint(point.x, point.y)"};
-    if (!element) throw new Error('No element at viewport point: ' + point.x + ', ' + point.y);
+    if (!element) agentFail('TARGET_NOT_FOUND', 'No element at the viewport point. Refresh the visual map and check the selected frame.');
     ${click ? "if (element.matches('iframe,frame')) agentFail('FRAME_TARGET_REQUIRED', 'Choose a frameId from frames.list before interacting with embedded controls.');" : ""}
     assertPointerInteractable(element);
     visibleRect(element);
+    ${editMode ? `const editable = element.closest('input,textarea,[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"],select') ?? element.closest('label')?.control;
+    if (!editableKind(editable, ${editMode !== "append"}))
+      agentFail('ELEMENT_NOT_INTERACTABLE', 'Viewport point does not identify an editable control. Refresh the visual map and choose the editor.');
+    const editableNodeId = agentNodeId(editable);` : ""}
     ${dispatch}
     return {
       x: point.x,
       y: point.y,
       ${click && !dispatch ? "nodeId: agentNodeId(element)," : ""}
+      ${editMode ? "editableNodeId," : ""}
       tagName: element.localName,
       text: (element.innerText || element.value || element.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
     };
@@ -62,31 +63,36 @@ function pointInteractionExpression(x: number, y: number, dispatch: string, clic
 }
 
 function clickAtPointExpression(x: number, y: number, options: PointClickOptions & { trusted?: boolean; clickCount?: number } = {}) {
-  const clickOptions = { button: options.button ?? "left", clickCount: options.clickCount ?? 1, focusTextControl: options.focusTextControl };
-  return pointInteractionExpression(x, y, options.trusted ? "" : `backgroundClick(element, point, ${JSON.stringify(clickOptions)});`, true);
+  const clickOptions = { button: options.button ?? "left", clickCount: options.clickCount ?? 1 };
+  const dispatch = options.trusted ? "" : `${options.editMode ? "editable.focus({ preventScroll: true });" : ""}
+    backgroundClick(element, point, ${JSON.stringify(clickOptions)});`;
+  return pointInteractionExpression(x, y, dispatch, true, options.editMode);
 }
 
 function hoverAtPointExpression(x: number, y: number) {
   return pointInteractionExpression(x, y, "backgroundHover(element, point);", false);
 }
 
-function selectorEditableExpression(selector: string, options: EditableOptions = {}) {
-  return interactionExpression(`return prepareEditable(querySelectorStrict(${JSON.stringify(selector)}), ${JSON.stringify(options)});`);
-}
-
-function selectorTextExpression(selector: string) {
+function locatorTextExpression(target: { nodeId?: string; selector?: string }) {
+  const lookup = target.nodeId
+    ? `agentNodeById(${JSON.stringify(target.nodeId)})`
+    : `agentUnique(${JSON.stringify(target.selector)})`;
   return interactionExpression(`
-    const element = querySelectorStrict(${JSON.stringify(selector)});
-    return { text: (element.innerText || element.value || element.textContent || '').trim(), observation: agentObservation('selector') };
+    const element = ${lookup};
+    const value = element.matches('input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]') ? '' : element.value;
+    return { text: (element.innerText || value || element.textContent || '').trim(), observation: agentObservation(${JSON.stringify(target.nodeId ? "node" : "selector")}) };
   `);
 }
 
-function focusedEditableSnapshotExpression(options: { includeSelect?: boolean } = {}) {
+function focusedEditableSnapshotExpression(options: { includeSelect?: boolean; nodeId?: string; selectAll?: boolean } = {}) {
   return interactionExpression(`
-    const element = focusedEditableElement(${JSON.stringify(Boolean(options.includeSelect))});
+    const element = ${options.nodeId ? "deepActiveElement()" : `focusedEditableElement(${Boolean(options.includeSelect)})`};
     if (!element) throw new Error('No editable element is focused');
     const kind = editableKind(element, ${JSON.stringify(Boolean(options.includeSelect))});
-    if (kind === 'select' && !${JSON.stringify(Boolean(options.includeSelect))}) throw new Error('Focused element is not text-editable');
+    if (!kind) throw new Error('Focused element is not text-editable');
+    ${options.nodeId ? `if (agentNodeId(element) !== ${JSON.stringify(options.nodeId)})
+      throw new Error('Pointer input did not focus the intended editable control');` : ""}
+    ${options.selectAll ? "if (kind !== 'select') selectEditableText(element, kind);" : ""}
     return editableSnapshot(element, kind);
   `);
 }
@@ -138,11 +144,13 @@ async function performClick(context: BrowserContext, tabId: number, expression: 
 // would, before the helper focuses and prepares it. Selects are left alone so no
 // native popup opens.
 async function focusWithPointer(context: BrowserContext, tabId: number, expression: (trusted: boolean) => string) {
-  if (await pointerInput.route(context, tabId) !== "pointer" || await pointerInput.isGecko(context)) return "dom" as const;
-  await pointerInput.click(context, tabId, expression, { skip: (point: Record<string, unknown>) => point.tagName === "select" }).catch((error: unknown) => {
-    if (record(error).uncertain === true) throw error;
-  });
-  return "pointer" as const;
+  if (await pointerInput.route(context, tabId) !== "pointer" || await pointerInput.isGecko(context)) return false;
+  let skipped = false;
+  await pointerInput.click(context, tabId, expression, { skip: (point: Record<string, unknown>) => {
+    skipped = point.tagName === "select";
+    return skipped;
+  } });
+  return !skipped;
 }
 
 async function clickPoint(context: BrowserContext, tabId: number, x: number, y: number, options: PointClickOptions = {}) {
@@ -204,9 +212,20 @@ async function fillFocusedEditable(context: BrowserContext, tabId: number, befor
 
   if (value.length === 0 && before.value.length > 0) {
     const parsed = parseKeyPress("Backspace");
-    for (const event of keyDispatchEvents(parsed)) await cdp(context, tabId, "Input.dispatchKeyEvent", event);
-    const after = await runtimeEvaluate(context, tabId, verifyFocusedEditableExpression(before, { expectedValue: "" }));
-    return { filled: true, tabId, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash };
+    let dispatched = false;
+    try {
+      for (const event of keyDispatchEvents(parsed)) {
+        await cdp(context, tabId, "Input.dispatchKeyEvent", event);
+        dispatched = true;
+      }
+      const after = await runtimeEvaluate(context, tabId, verifyFocusedEditableExpression(before, { expectedValue: "" }));
+      return { filled: true, tabId, kind: after.kind, valueLength: after.value.length, valueHash: after.valueHash };
+    } catch (error) {
+      if (!dispatched) throw error;
+      throw Object.assign(new Error("Backspace was dispatched, but clearing the editor could not be verified. Observe the editor before trying again.", { cause: error }), {
+        code: "INPUT_VERIFICATION_FAILED", executionState: "unknown", uncertain: true, retryable: false,
+      });
+    }
   }
 
   const after = await insertTextAndVerify(context, tabId, before, value, { expectedValue: value });
@@ -325,5 +344,5 @@ async function scrollTab(context: BrowserContext, tabId: number, args: { scrollX
   return { scrolled: didScroll(result.before, result.after), fallbackUsed: true, tabId, ...point, scrollX: args.scrollX, scrollY: args.scrollY, before, after: result.after };
 }
 
-  return { performClick, focusWithPointer, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, selectorClickExpression, clickAtPointExpression, selectorHoverTargetExpression, selectorEditableExpression, selectorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab };
+  return { performClick, focusWithPointer, domNodeClickExpression, domNodeHoverTargetExpression, domNodeEditableExpression, clickAtPointExpression, selectorHoverTargetExpression, locatorTextExpression, focusedEditableSnapshotExpression, focusedEditableTargetExpression, clickPoint, hoverPoint, insertTextAndVerify, fillFocusedEditable, pressKey, sleep, scrollTab };
 }

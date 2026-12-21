@@ -1,6 +1,7 @@
 import { summarizeTelemetryBatches } from "../../src/telemetry/collector.ts";
 import { afterEach,expect,test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,12 +9,17 @@ import { createTelemetry } from "../../native-host/src/telemetry/index.ts";
 import { setTelemetryPreference,telemetryPreference } from "../../src/telemetry/settings.ts";
 import { createTelemetryCollector } from "../../src/telemetry/collector.ts";
 import { stageSetup } from "../../src/telemetry/funnel.ts";
-import { measureTelemetryStage,measureTool,noteCatalogUsage,noteMemoryReuse,notePostObservation,noteTelemetryDispatch,noteTelemetryRetry } from "../../src/core/telemetry.ts";
+import { measureTelemetryStage,measureTool,noteCatalogUsage,noteMemoryReuse,notePostObservation,noteTelemetryApproval,noteTelemetryDispatch,noteTelemetryOperationResult,noteTelemetryRetry } from "../../src/core/telemetry.ts";
 import { createLocalDiagnostics,summarizeLocalDiagnostics } from "../../src/telemetry/local.ts";
 import { telemetryBatchSchema,telemetrySampleSchema,type TelemetrySample } from "../../src/shared/telemetry-schema.ts";
 import { telemetryPermission } from "../../extension-src/telemetry-permission.ts";
 import { zarazPayload } from "../../native-host/src/telemetry/zaraz.ts";
 import { decisionSample,embeddingObservation,embeddingObservationSchema } from "../../native-host/src/telemetry/usage.ts";
+import { createSiteOperations } from "../../src/browser/site-operations.ts";
+import { ArtifactStore } from "../../src/core/artifacts.ts";
+import { AgentBrowserRuntime } from "../../src/core/runtime.ts";
+import { configureSite } from "../../src/site-registry/client.ts";
+import { registerCoreTools } from "../../src/adapters/mcp/server.ts";
 
 const roots: string[] = [], clients: ReturnType<typeof createTelemetry>[] = [];
 function directory() { const value = fs.mkdtempSync(path.join(os.tmpdir(), "diagnostics-test-")); roots.push(value); return value; }
@@ -171,6 +177,189 @@ test("tool telemetry counts real retries, preserves results and excludes all inp
   expect(await measureTool({ telemetry() { throw new Error("diagnostic failed"); } }, "browser_session", {}, {}, () => unchanged)).toBe(unchanged);
 });
 
+test("Site API validation rejection survives a successful step and summary projection", async () => {
+  const reports: TelemetrySample[] = [];
+  const reporter = { telemetry: (summary: TelemetrySample) => { reports.push(summary); } };
+  const step = { action: "capability", capability: "site.test", input: { validateOnly: true, operation: { rows: "#private-selector" } } };
+  const response = { ok: true, status: "completed", results: [{ index: 0, action: "capability", ok: true }] };
+  expect(await measureTool(reporter, "browser_run", { steps: [step], returnMode: "summary" }, {}, () => {
+    noteTelemetryOperationResult("browser_site_test", step.input, { matched: 65, shareable: false, issues: ["site", "private-value"] });
+    return response;
+  })).toBe(response);
+  expect(reports).toMatchObject([{ site_stage: "test", site_status: "rejected", outcome: "failure", error_code: "SITE_PRIVATE_HOST", failure_stage: "action" }]);
+  expect(JSON.stringify(reports)).not.toContain("private-");
+});
+
+test("Site API telemetry separates approval, pending submission, dry runs and observed write progress", async () => {
+  const reports: TelemetrySample[] = [];
+  const reporter = { telemetry: (summary: TelemetrySample) => { reports.push(summary); } };
+  const save = { action: "capability", capability: "site.save", input: {} };
+  const write = { action: "capability", capability: "site.call", input: { changes: [{ match: "private-first" }, {}, {}] } };
+  const run = { steps: [write] }, pending = { request: run };
+  await measureTool(reporter, "browser_run", { steps: [save] }, {}, () => {
+    noteTelemetryOperationResult("browser_site_save", {}, { state: "awaiting_confirmation" });
+    return { ok: true };
+  });
+  await measureTool(reporter, "browser_run", run, {}, () => {
+    noteTelemetryApproval("requested", ["website mutation batch"], pending);
+    noteTelemetryOperationResult("browser_site_call", write.input, { status: "dry_run", items: [{ status: "ready" }, { status: "missing" }, { status: "ready" }] });
+    return { ok: false, status: "approval_required", approvalToken: "private-token" };
+  });
+  await measureTool(reporter, "browser_run", { approvalToken: "private-token" }, {}, () => {
+    noteTelemetryApproval("granted", [], pending);
+    noteTelemetryOperationResult("browser_site_call", write.input, { status: "partial", items: [{ status: "verified" }, { status: "already_present" }, { status: "uncertain" }] });
+    return { ok: false, status: "partial", results: [{ index: 0, action: "capability", ok: false }] };
+  });
+  expect(reports).toMatchObject([
+    { site_stage: "save", site_status: "pending", site_destination: "registry", outcome: "success" },
+    { site_stage: "call", site_status: "dry_run", site_batch_size: "2_5", site_batch_unresolved: "one", outcome: "approval_required",
+      approval_state: "requested", approval_reason: "website_mutation_batch" },
+    { site_stage: "call", site_status: "partial", site_batch_size: "2_5", site_batch_completed: "2_5", site_batch_unresolved: "one",
+      outcome: "partial", error_code: "SITE_WRITE_UNCERTAIN", approval_state: "granted", approval_reason: "website_mutation_batch" },
+  ]);
+  expect(reports[1]).not.toHaveProperty("site_batch_completed");
+  expect(JSON.stringify(reports)).not.toContain("private-");
+});
+
+test("the Site API runtime preserves telemetry across a batch approval and token-only resume", async () => {
+  const profile = "site-approval-diagnostics", site = "catalog.example", url = `https://${site}/tasks`;
+  const edit = { name: "editTasks", mode: "write", rows: "section.task", columns: [{ name: "title", select: ".title" }],
+    write: { kind: "edit", key: "title", open: { enter: ".title" }, editor: 'textarea[aria-label="Task title"]', commit: "enter" } };
+  const server = createServer((req, res) => {
+    req.resume();
+    res.end(JSON.stringify({ v: 2, site, revision: 1, operations: [edit], pending: null }));
+  });
+  await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready));
+  const restoreRuntime = process.env.OPENCODE_BROWSER_RUNTIME_DIR;
+  const restoreRegistry = process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
+  process.env.OPENCODE_BROWSER_RUNTIME_DIR = directory();
+  process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+  const api = createSiteOperations(async () => ({ profile, url, incognito: false }), async (_, __, script) => ({
+    url, epoch: 1, data: script.includes('"chunk":true') ? "verified" : { rows: 1, available: true, statuses: ["ready"] },
+  }));
+  const runtime = new AgentBrowserRuntime({ artifactStore: new ArtifactStore({ root: directory() }),
+    operationFactory: async () => ({ tool: api }) });
+  const samples: TelemetrySample[] = [];
+  runtime.telemetry = value => { samples.push(value); };
+  runtime.selectProfile = async session => { session.profileId = profile; return { profileId: profile }; };
+  runtime.ensureTab = async () => 1;
+  const caller = { sessionId: "local-worker" };
+  const measure = (input: Parameters<typeof runtime.run>[0]) => measureTool(runtime, "browser_run", input, caller, () => runtime.run(input, caller));
+  try {
+    configureSite(profile, true);
+    const pause = await measure({ steps: [{ action: "capability", capability: "site.call", input: {
+      name: "editTasks", changes: [{ match: "private-old", value: "private-new" }],
+    } }] });
+    expect(pause.status).toBe("approval_required");
+    expect(await measure({ approvalToken: (pause as { approvalToken: string }).approvalToken })).toMatchObject({ ok: true, status: "completed" });
+    expect(samples).toMatchObject([
+      { outcome: "approval_required", approval_state: "requested", approval_reason: "website_mutation_batch",
+        site_stage: "call", site_status: "dry_run", site_batch_size: "one", site_batch_unresolved: "zero" },
+      { outcome: "success", approval_state: "granted", approval_reason: "website_mutation_batch",
+        site_stage: "call", site_status: "verified", site_batch_size: "one", site_batch_completed: "one", site_batch_unresolved: "zero" },
+    ]);
+    expect(JSON.stringify(samples)).not.toMatch(/private-|local-worker|section\.task|editTasks/);
+  } finally {
+    runtime.close();
+    if (restoreRuntime === undefined) delete process.env.OPENCODE_BROWSER_RUNTIME_DIR;
+    else process.env.OPENCODE_BROWSER_RUNTIME_DIR = restoreRuntime;
+    if (restoreRegistry === undefined) delete process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN;
+    else process.env.OPENCODE_BROWSER_SITE_REGISTRY_ORIGIN = restoreRegistry;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test("approval failures distinguish expired, already-used and unknown tokens without retaining token values in reports", async () => {
+  const runtime = new AgentBrowserRuntime({ artifactStore: new ArtifactStore({ root: directory() }), approvalTtlMs: 10000 });
+  const samples: TelemetrySample[] = [];
+  const reporter = { telemetry: (summary: TelemetrySample) => { samples.push(summary); } };
+  const ask = () => runtime.approvalResult(null, "session", ["claim existing tab"]).approvalToken;
+  try {
+    const used = ask();
+    runtime.takeApproval(used);
+    const expired = ask(), unknown = randomUUID();
+    runtime.pruneApprovals(Date.now() + 20000);
+    for (const [approvalToken, reason] of [[expired, "expired"], [used, "already_used"], [unknown, "unknown"]]) {
+      const input = { approvalToken };
+      const response = await measureTool(reporter, "browser_run", input, {}, () => runtime.run(input));
+      expect(response).toMatchObject({ ok: false, error: { code: "APPROVAL_TOKEN_INVALID", details: { reason } } });
+    }
+    expect(samples.map(({ approval_reason }) => approval_reason)).toEqual(["token_expired", "token_already_used", "token_unknown"]);
+    for (const token of [used, expired, unknown]) expect(JSON.stringify(samples)).not.toContain(token);
+    runtime.pruneApprovals(Date.now() + 360000);
+    expect(await runtime.run({ approvalToken: used })).toMatchObject({ error: { details: { reason: "unknown" } } });
+  } finally {
+    runtime.close();
+  }
+});
+
+test("recorded traces with recoverable analysis errors are partial and retain the diagnostic stage", async () => {
+  const reports: TelemetrySample[] = [];
+  const reporter = { telemetry: (summary: TelemetrySample) => { reports.push(summary); } };
+  await measureTool(reporter, "browser_observe", { mode: "diagnostic", diagnostic: { action: "record" } }, {}, () => ({
+    ok: true, result: { traceArtifact: "browser://sessions/private", analysisError: { code: "TRACE_TIMEOUT", details: { diagnosticStage: "analyze" } } },
+  }));
+  await measureTool(reporter, "browser_observe", { mode: "diagnostic", diagnostic: { action: "record" } }, {}, () => ({
+    ok: false, error: { code: "TRACE_TIMEOUT", details: { diagnosticStage: "record" } },
+  }));
+  expect(reports).toMatchObject([
+    { outcome: "partial", error_code: "TRACE_TIMEOUT", diagnostic_stage: "analyze" },
+    { outcome: "timeout", error_code: "TRACE_TIMEOUT", diagnostic_stage: "record" },
+  ]);
+  expect(JSON.stringify(reports)).not.toContain("private");
+});
+
+test("tab blockers and search fallback use observed, bounded values", async () => {
+  const reports: TelemetrySample[] = [];
+  const reporter = { telemetry: (summary: TelemetrySample) => { reports.push(summary); } };
+  await measureTool(reporter, "browser_run", {}, {}, () => ({
+    ok: false, status: "partial", results: [{ ok: false, action: "click", error: {
+      code: "TAB_UNHEALTHY", recovery: { healthy: true, next: "private recovery detail" },
+      details: { phase: "queue", method: "inputGesture", blocker: { ageMs: 1200, method: "Input.dispatchMouseEvent" }, tabId: "private-tab" },
+    } }],
+  }));
+  await measureTool(reporter, "browser_observe", { mode: "search" }, {}, () => {
+    noteTelemetryOperationResult("browser_page_search", { mode: "semantic" }, { mode: "lexical", results: [{ nodeId: "private-element" }] });
+    return { ok: true };
+  });
+  expect(reports).toMatchObject([
+    { error_code: "TAB_UNHEALTHY", outcome: "partial", command: "pointer", command_phase: "queue", blocker_age_bucket: "lt_2s", recovery: "recovered" },
+    { search_result: "fallback_matches", outcome: "success" },
+  ]);
+  expect(JSON.stringify(reports)).not.toContain("private");
+});
+
+test("timeout and adapter validation diagnostics record categories without values", async () => {
+  const samples: TelemetrySample[] = [];
+  const reporter = { telemetry: (summary: TelemetrySample) => { samples.push(summary); } };
+  await measureTool(reporter, "browser_run", {}, {}, () => ({
+    ok: false, status: "partial", results: [{ ok: false, action: "click", error: {
+      code: "SETTLE_TIMEOUT", details: { condition: "contains", lastObservedState: "text_mismatch", expected: "private text" },
+    } }],
+  }));
+  const runtime = new AgentBrowserRuntime({ artifactStore: new ArtifactStore({ root: directory() }) });
+  runtime.telemetry = reporter.telemetry;
+  let validate: ((value: unknown) => unknown) | undefined;
+  const mcp = {
+    registerTool(name: string, definition: { inputSchema: { "~standard": { validate(value: unknown): unknown } } }) {
+      if (name === "browser_run") validate = definition.inputSchema["~standard"].validate;
+    },
+    registerResource() {},
+  };
+  try {
+    await registerCoreTools(mcp as unknown as Parameters<typeof registerCoreTools>[0], runtime, "mcp-fixture");
+    expect(validate?.({ steps: "private input" })).toMatchObject({ issues: expect.any(Array) });
+    await new Promise<void>(resolve => setImmediate(resolve));
+  } finally {
+    runtime.close();
+  }
+  expect(samples).toMatchObject([
+    { outcome: "timeout", error_code: "SETTLE_TIMEOUT", failure_stage: "settle", failure_reason: "contains_text_mismatch" },
+    { outcome: "failure", error_code: "INVALID_REQUEST", failure_stage: "adapter", failure_reason: "invalid_type", adapter: "mcp" },
+  ]);
+  expect(JSON.stringify(samples)).not.toContain("private");
+});
+
 test("decision totals are bucketed after aggregation and never enter the sample schema", async () => {
   const payloads: unknown[] = [];
   const fetcher = (async (_url, init) => {
@@ -196,13 +385,15 @@ test("decision totals are bucketed after aggregation and never enter the sample 
   expect(telemetryBatchSchema.parse(payloads[1]).events[0]!.dimensions).toMatchObject({ decision_tokens_bucket: "zero", decision_cost_bucket: "zero" });
 });
 
-test("embedding observation exposes a fixed family, coarse size and a bounded failure code", () => {
-  const observation = embeddingObservation("custom/private-model", "memory", 510, 16, "inference_failed");
-  expect(observation).toEqual({ embedding_model: "other", embedding_source: "memory", duration_bucket: "lt_2s", embedding_size_bucket: "6_16", embedding_error: "inference_failed" });
+test("embedding observation exposes a fixed family, coarse size and bounded failure categories", () => {
+  const observation = embeddingObservation("custom/private-model", "memory", 510, 16, "inference_failed", "inference");
+  expect(observation).toEqual({ embedding_model: "other", embedding_source: "memory", duration_bucket: "lt_2s", embedding_size_bucket: "6_16",
+    embedding_error: "inference_failed", embedding_reason: "inference" });
   expect(embeddingObservationSchema.safeParse({ ...observation, query: "private content" }).success).toBe(false);
   expect(telemetrySampleSchema.safeParse({ ...sample, embedding_model: "custom/private-model" }).success).toBe(false);
   expect(telemetrySampleSchema.safeParse({ ...sample, memory_enabled: true }).success).toBe(false);
   expect(telemetrySampleSchema.safeParse({ ...sample, observation_mode: "private URL" }).success).toBe(false);
+  expect(embeddingObservationSchema.safeParse({ ...observation, embedding_reason: "private reason" }).success).toBe(false);
 });
 
 test("one local terminal sample retains profile and post-action errors without storing payloads", async () => {
@@ -292,7 +483,9 @@ test("collector strips network identity, rotates batch IDs and keeps GA credenti
 test("dead host markers report an unclean exit once; normal shutdown clears its marker", async () => {
   const root = directory(), markerDir = path.join(root, "running");
   fs.mkdirSync(markerDir);
-  fs.writeFileSync(path.join(markerDir, "2147483647-dead-beef.json"), JSON.stringify({ generation: "initial", release: "2.0.4" }));
+  fs.writeFileSync(path.join(markerDir, "2147483647-dead-beef.json"), JSON.stringify({
+    generation: "initial", release: "2.0.4", phase: "shutdown_started", extensionVersion: "2.0.3",
+  }));
   const payloads: string[] = [];
   const value = client({ directory: root, fetcher: (async (_url, init) => { payloads.push(String(init?.body)); return new Response(null, { status: 204 }); }) as typeof fetch });
   await value.start("2.0.5"); await value.start("2.0.5"); await value.flush();
@@ -301,8 +494,12 @@ test("dead host markers report an unclean exit once; normal shutdown clears its 
     [event.dimensions.operation, event.dimensions.release, event.count])).toEqual([
     ["unclean_exit", "2.0.4", 1], ["host_start", "2.0.5", 1],
   ]);
+  expect(body.events[0]?.dimensions).toMatchObject({ exit_phase: "shutdown_started", error_code: "HOST_EXIT_UNOBSERVED",
+    host_version: "2.0.4", extension_version: "2.0.3" });
   expect(payloads[0]).not.toMatch(/2147483647|generation|dead-beef/);
   expect(fs.readdirSync(markerDir)).toHaveLength(1);
+  value.beginShutdown();
+  expect(JSON.parse(fs.readFileSync(path.join(markerDir, fs.readdirSync(markerDir)[0]!), "utf8")).phase).toBe("shutdown_started");
   await value.close(); expect(fs.readdirSync(markerDir)).toHaveLength(0);
 });
 
@@ -313,7 +510,7 @@ test("setup, profile connection, a successful browser call and returns are bound
     events.push(...telemetryBatchSchema.parse(JSON.parse(String(init?.body))).events);
     return new Response(null, { status: 204 });
   }) as typeof fetch };
-  await stageSetup(root, "2.0.5", ["codex", "opencode"], false);
+  await stageSetup(root, "2.0.5", ["codex", "opencode"], false, { setup_stage: "native_host_register", error_code: "EACCES" });
   await stageSetup(root, "2.0.5", ["codex", "opencode"], true);
   await stageSetup(root, "2.0.6", ["codex"], true);
 
@@ -326,6 +523,8 @@ test("setup, profile connection, a successful browser call and returns are bound
   expect(events.filter(({ dimensions }) => dimensions.operation === "setup_completed").map(({ dimensions }) =>
     [dimensions.release, dimensions.outcome, dimensions.harness_target, dimensions.browser_family]))
     .toEqual([["2.0.5", "success", "multiple", "chromium"], ["2.0.5", "failure", "multiple", "chromium"]]);
+  expect(events.find(({ dimensions }) => dimensions.operation === "setup_completed" && dimensions.outcome === "failure")?.dimensions)
+    .toMatchObject({ setup_stage: "native_host_register", error_code: "EACCES" });
   for (const host of [first, concurrent]) host.handle("telemetry.record", { ...sample, deadlineAt: 100 });
   await Promise.all([first.close(), concurrent.close()]);
   expect(events.filter(({ dimensions }) => dimensions.operation === "extension_connected")).toHaveLength(1);
@@ -369,6 +568,68 @@ test("the counter cap and rejection by an older collector cannot mix or discard 
   await host.flush();
   expect(batches.slice(-2)).toEqual([["run"], ["first_tool_call"]]);
   expect(fs.existsSync(path.join(root, "funnel-first_tool_call"))).toBe(true);
+});
+
+test("a strict v1 collector can accept the bounded legacy shape after rejecting new diagnostics fields", async () => {
+  const reports: ReturnType<typeof telemetryBatchSchema.parse>["events"] = [];
+  const host = client({ hostVersion: "2.0.7", environment: () => ({ browserName: "Chromium", extensionVersion: "2.0.6" }),
+    fetcher: (async (_url, init) => {
+      const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
+      reports.push(...events);
+      return new Response(null, { status: events[0]?.dimensions.site_stage ? 400 : 204 });
+    }) as typeof fetch });
+  host.record({ ...sample, outcome: "failure", error_code: "SITE_PAGE_CHANGED", plugin_version: "2.0.5",
+    site_stage: "test", site_status: "rejected" });
+  await host.flush();
+  expect(reports).toHaveLength(2);
+  expect(reports[0]!.dimensions).toMatchObject({ plugin_version: "2.0.5", extension_version: "2.0.6", host_version: "2.0.7",
+    site_stage: "test", error_code: "SITE_PAGE_CHANGED" });
+  expect(reports[1]!.dimensions).toMatchObject({ release: "2.0.5", outcome: "failure", error_code: "OTHER" });
+  expect(reports[1]!.dimensions).not.toHaveProperty("site_stage");
+});
+
+test("browser permission is checked again before a legacy collector retry", async () => {
+  let allowed = true, deliveries = 0;
+  const host = client({ allowed: async () => allowed, fetcher: (async () => {
+    deliveries++;
+    allowed = false;
+    return new Response(null, { status: 400 });
+  }) as typeof fetch });
+  host.record({ ...sample, plugin_version: "2.0.5" });
+  await host.flush();
+  expect(deliveries).toBe(1);
+});
+
+test("dense diagnostics retain their site outcomes within GA4's event parameter budget", async () => {
+  const payloads: { events: { params: object }[] }[] = [];
+  const handle = createTelemetryCollector({ measurementId: "G-TEST1", apiSecret: "test",
+    fetcher: (async (_url, init) => {
+      payloads.push(JSON.parse(String(init?.body)));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch });
+  const dimensions = { ...sample, browser_family: "chromium", browser_major: 142, os_family: "windows",
+    outcome: "partial", retry_count: 2, error_code: "SITE_WRITE_UNCERTAIN", failure_stage: "action",
+    plugin_version: "2.0.5", extension_version: "2.0.6", host_version: "2.0.7",
+    site_stage: "call", site_status: "partial", site_destination: "registry",
+    site_batch_size: "6_16", site_batch_completed: "2_5", site_batch_unresolved: "one",
+    approval_state: "granted", approval_reason: "website_mutation_batch", post_observation_mode: "search",
+    search_result: "fallback_matches", search_selection: "explicit_index", command: "click", command_phase: "queue",
+  };
+  const body = { schema_version: 1, events: [{ dimensions, count: 4 }] };
+  const result = await handle(new Request("https://collector.example/v1/diagnostics", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+  expect(result.status).toBe(204);
+  const params = payloads[0]!.events[0]!.params;
+  expect(Object.keys(params).length).toBeLessThanOrEqual(25);
+  expect(params).toMatchObject({ occurrences: 4, retry_count: 2, approval_state: "granted",
+    site_stage: "call", site_status: "partial", site_batch_size: "6_16", site_batch_completed: "2_5", site_batch_unresolved: "one",
+    plugin_version: "2.0.5", host_version: "2.0.7", extension_version: "2.0.6" });
+  const zaraz = zarazPayload(body, "https://collector.example/zaraz");
+  expect(zaraz.events[0]?.client).toMatchObject(dimensions);
+  const toolActionFields = ["plugin_version", "extension_version", "host_version", "site_stage", "site_status", "site_batch_size",
+    "site_batch_completed", "site_batch_unresolved", "approval_state", "approval_reason", "diagnostic_stage", "command_phase", "search_result",
+    "tool", "operation", "outcome", "error_code", "failure_stage", "release", "occurrences", "retry_count", "edge_country", "edge_region"];
+  expect(new Set([...toolActionFields, "session_id", "engagement_time_msec"]).size).toBe(25);
 });
 
 test("one host at a time can deliver a pending setup and a failed request releases the claim", async () => {

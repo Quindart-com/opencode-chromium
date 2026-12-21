@@ -46,7 +46,7 @@ export class NativeRpc {
       this.options.status({ state: "connecting", error: null, nextRetryMs: null, versionChecked: false, nativeHostVersion: null, clientVersions: [], unknownClientVersion: false,
         browserCompatible: undefined,browserContractVersion: undefined,runtimeBrowserContractVersions: undefined });
       const port = this.#port;
-      port.onMessage.addListener((message: unknown) => { if (this.#port === port) void this.#handleMessage(message); });
+      port.onMessage.addListener((message: unknown) => { if (this.#port === port) void this.#handleMessage(port, message).catch(() => {}); });
       port.onDisconnect.addListener(() => {
         if (this.#port !== port) return;
         this.#markedConnected = false; this.#generation++;
@@ -125,12 +125,16 @@ export class NativeRpc {
     this.#pending.clear();
   }
 
-  async #handleMessage(value: unknown): Promise<void> {
+  async #handleMessage(port: Browser.runtime.Port, value: unknown): Promise<void> {
     const message = record(value);
     if (typeof message.method === "string") {
       const handler = this.#handlers.get(message.method);
       const id = typeof message.id === "number" || typeof message.id === "string" ? message.id : undefined;
-      if (!handler) { if (id !== undefined) this.#post({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${message.method}` } }); return; }
+      const reply = (body: object) => {
+        if (id === undefined || this.#port !== port) return;
+        port.postMessage({ jsonrpc: "2.0", id, ...body });
+      };
+      if (!handler) { reply({ error: { code: -32601, message: `Method not found: ${message.method}` } }); return; }
       const observer = message.method === "runtime.canReconnect";
       try {
         const params = commandParamsSchema.parse(message.params ?? {});
@@ -139,12 +143,12 @@ export class NativeRpc {
           try { return await handler(params); }
           finally { if (!observer) this.#activeHandlers--; }
         }, (params.deadlineAt ?? Date.now() + 120000) + 100 + (message.method === "inputGesture" ? GESTURE_CLEANUP_TIMEOUT_MS : 0), { method: message.method, tabId: params.tabId ?? params.target?.tabId, phase: "extension handler" });
-        if (id !== undefined) this.#post({ jsonrpc: "2.0", id, result });
+        reply({ result });
       } catch (error) {
         const fields = record(error);
         if (message.method === "inputGesture" && fields.code === "TIMEOUT" && record(fields.details).phase === "extension handler")
           fields.details = { ...record(fields.details), inputCleanup: "pending" };
-        if (id !== undefined) this.#post({ jsonrpc: "2.0", id, error: { code: -32000, message: error instanceof Error ? error.message : String(error), data: { code: fields.code, uncertain: fields.uncertain, retryable: fields.retryable, executionState: fields.executionState, details: fields.details } } });
+        reply({ error: { code: -32000, message: error instanceof Error ? error.message : String(error), data: { code: fields.code, uncertain: fields.uncertain, retryable: fields.retryable, executionState: fields.executionState, details: fields.details } } });
       }
       return;
     }

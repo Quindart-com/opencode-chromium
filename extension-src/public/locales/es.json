@@ -1,7 +1,7 @@
 {
   "siteApisUpdateRequired": "Actualiza el entorno de ejecución para gestionar las API de sitios.",
   "generateApisTitle": "Generar API",
-  "generateApisHelp": "Pega el prompt en tu agente para probar y compartir la API.",
+  "generateApisHelp": "Pega el prompt en tu agente para probar y enviar definiciones a revisión.",
   "apiPromptSites": "Sitios para generar API",
   "apiPromptCopy": "Copiar prompt",
   "apiPromptCopied": "Copiado. Pégalo en tu agente.",

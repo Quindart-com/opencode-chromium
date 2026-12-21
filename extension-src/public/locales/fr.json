@@ -1,7 +1,7 @@
 {
   "siteApisUpdateRequired": "Mettez à jour le runtime pour gérer les API de sites.",
   "generateApisTitle": "Générer des API",
-  "generateApisHelp": "Collez le prompt dans votre agent pour tester et partager l’API.",
+  "generateApisHelp": "Collez le prompt dans votre agent pour tester et soumettre les définitions à validation.",
   "apiPromptSites": "Sites pour la génération d’API",
   "apiPromptCopy": "Copier le prompt",
   "apiPromptCopied": "Copié. Collez-le dans votre agent.",

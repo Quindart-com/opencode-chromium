@@ -35,6 +35,150 @@ test("CDP times out as not started while final authorization is pending", async 
   assert.equal(b.effects.some(effect => effect.method === "Page.reload"), false);
 });
 
+test("a hung read permits another attach and finalization before its late callback", async () => {
+  const b = await fixture();
+  const read = b.pauseOperation("Page.getLayoutMetrics");
+  const pending = b.call("executeCdp", { tabId: b.tabId, method: "Page.getLayoutMetrics", timeoutMs: 60 });
+  await read.entered;
+  try {
+    assert.equal((await pending).error.data.code, "TIMEOUT");
+    await b.ok("attach", { tabId: b.tabId });
+    await b.ok("executeCdp", { tabId: b.tabId, method: "Page.getLayoutMetrics" });
+    assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "released");
+  } finally { read.resume(); }
+  assert.equal(b.attached.has(b.tabId), false);
+});
+
+test("a hung attach preflight leaves a new attachment free to proceed", async () => {
+  const b = await fixture();
+  await b.ok("detach", { tabId: b.tabId });
+  const lookup = b.pauseTabRead(b.tabId);
+  const pending = b.call("attach", { tabId: b.tabId, deadlineAt: Date.now() + 110 });
+  await lookup.entered;
+  try {
+    assert.equal((await pending).error.data.executionState, "not_started");
+    await b.ok("attach", { tabId: b.tabId });
+  } finally { lookup.resume(); }
+  await b.ok("executeCdp", { tabId: b.tabId, method: "Page.getLayoutMetrics" });
+  assert.equal(b.effects.filter(effect => effect.method === "attach").length, 2);
+});
+
+test("a pending write reports its blocker and prevents attach, detach and finalization", async () => {
+  const b = await fixture();
+  const write = b.pauseOperation("Page.reload");
+  const pending = b.call("executeCdp", { tabId: b.tabId, method: "Page.reload", timeoutMs: 60 });
+  await write.entered;
+  try {
+    assert.equal((await pending).error.data.executionState, "unknown");
+    const { health } = await b.ok("getTabs");
+    assert.equal(health[0].blocker.kind, "dispatch");
+    assert.equal(health[0].blocker.method, "Page.reload");
+    assert.ok(health[0].blocker.ageMs >= 0);
+    const { error } = await b.call("attach", { tabId: b.tabId });
+    assert.equal(error.data.code, "TAB_UNHEALTHY");
+    assert.equal(error.data.details.blocker.method, "Page.reload");
+    assert.equal((await b.call("detach", { tabId: b.tabId })).error.data.code, "TAB_OWNERSHIP_BUSY");
+    assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "blocked");
+    assert.equal(b.effects.filter(effect => effect.method === "Page.reload").length, 1);
+  } finally { write.resume(); }
+  await b.ok("attach", { tabId: b.tabId });
+  assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "released");
+});
+
+test("a detached setup callback cannot block or change a replacement attachment", async () => {
+  const b = await fixture();
+  await b.ok("detach", { tabId: b.tabId });
+  const setup = b.pauseOperation("Page.enable");
+  try {
+    const pending = b.call("attach", { tabId: b.tabId, deadlineAt: Date.now() + 120 });
+    await setup.entered;
+    b.disconnectDebugger(b.tabId);
+    assert.equal((await pending).error.data.code, "TIMEOUT");
+    await b.ok("attach", { tabId: b.tabId });
+  } finally { setup.resume(); }
+  await b.ok("executeCdp", { tabId: b.tabId, method: "Page.getLayoutMetrics" });
+  assert.equal(b.attached.has(b.tabId), true);
+});
+
+test("failed detach after setup timeout is retried before attaching again", async () => {
+  const b = await fixture();
+  await b.ok("detach", { tabId: b.tabId });
+  const setup = b.pauseOperation("Page.enable");
+  try {
+    await b.fault("detach", async () => {
+      const pending = b.call("attach", { tabId: b.tabId, deadlineAt: Date.now() + 120 });
+      await setup.entered;
+      assert.equal((await pending).error.data.code, "TIMEOUT");
+    });
+    assert.equal(b.attached.has(b.tabId), true);
+    await b.ok("attach", { tabId: b.tabId });
+  } finally { setup.resume(); }
+  assert.equal(b.effects.filter(effect => effect.method === "attach").length, 3);
+  assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "released");
+});
+
+test("late detach completion clears only its old debugger setup blocker", async () => {
+  const b = await fixture();
+  await b.ok("detach", { tabId: b.tabId });
+  const setup = b.pauseOperation("Page.enable");
+  const detach = b.pauseOperation("detach");
+  try {
+    const pending = b.call("attach", { tabId: b.tabId, deadlineAt: Date.now() + 150 });
+    await setup.entered;
+    await detach.entered;
+    assert.equal((await pending).error.data.code, "TIMEOUT");
+    const { error } = await b.call("attach", { tabId: b.tabId });
+    assert.equal(error.data.code, "TAB_UNHEALTHY");
+    assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "blocked");
+    detach.resume();
+    // Let the browser acknowledgement and the extension's cleanup handlers
+    // run before asking finalization to reserve the tab.
+    await new Promise(resolve => setImmediate(resolve));
+    const { health } = await b.ok("getCdpEvents", { tabId: b.tabId });
+    assert.equal(health.blocker, null);
+    assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "released");
+  } finally { detach.resume(); setup.resume(); }
+});
+
+test("a cursor cleanup whose reply never arrives releases its lock for finalization", async () => {
+  const b = await fixture();
+  await b.ok("moveMouse", { tabId: b.tabId, x: 2, y: 3 });
+  const cursor = b.pauseOperation("cursor.hide");
+  try {
+    const turn = b.call("turnEnded");
+    await cursor.entered;
+    assert.deepEqual((await turn).result.tabs[0].reasons, ["CURSOR_CLEANUP_FAILED"]);
+    assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "released");
+  } finally { cursor.resume(); }
+  assert.equal(b.effects.filter(effect => effect.method === "cursor" && effect.visible).length, 1);
+});
+
+test("a late cursor injection cannot publish an expired gesture state", async () => {
+  const b = await fixture();
+  const script = b.pauseOperation("script");
+  const pending = b.call("inputGesture", { tabId: b.tabId, timeoutMs: 60,
+    steps: [{ ...mouse("mouseMoved"), cursor: { x: 2, y: 3 } }] });
+  await script.entered;
+  try {
+    assert.equal((await pending).error.data.code, "TIMEOUT");
+    assert.equal((await b.ok("finalizeTabs")).tabs[0].status, "released");
+  } finally { script.resume(); }
+  assert.deepEqual(b.effects.filter(effect => effect.method === "cursor").map(effect => effect.visible), [false]);
+});
+
+test("a confirmed missing tab clears stale work and allows the connection to become idle", async () => {
+  const b = await fixture();
+  const write = b.pauseOperation("Page.reload");
+  const pending = b.call("executeCdp", { tabId: b.tabId, method: "Page.reload", timeoutMs: 60 });
+  await write.entered;
+  try {
+    assert.equal((await pending).error.data.code, "TIMEOUT");
+    b.tabs.delete(b.tabId);
+    assert.deepEqual((await b.ok("getTabs")).health, []);
+    assert.equal((await b.ok("runtime.canReconnect")).idle, true);
+  } finally { write.resume(); }
+});
+
 test("a press that expires in authorization neither dispatches nor needs cleanup", async () => {
   const b = await fixture();
   // Skip the attached-tab preflight and pause the raw press authorization.

@@ -18,23 +18,8 @@ export function interactionHelpersSource() {
       return false;
     };
 
-    const querySelectorStrict = (selector) => {
-      let element;
-      try {
-        element = agentUnique(selector);
-      } catch (error) {
-        throw new Error('Invalid selector: ' + selector + ': ' + (error && error.message ? error.message : String(error)));
-      }
-      if (!element) throw new Error('No element matches selector: ' + selector);
-      return element;
-    };
-
-    const nodeByIdStrict = (nodeId) => {
-      const node = agentNodeById(nodeId);
-      if (!node) throw new Error('Unknown DOM node id. Take a fresh browser_dom_snapshot first.');
-      if (!node.isConnected) throw new Error('DOM node is detached. Take a fresh browser_dom_snapshot first.');
-      return node;
-    };
+    const querySelectorStrict = agentUnique;
+    const nodeByIdStrict = agentNodeById;
 
     const disabledReason = (element) => {
       for(let parent=element;parent;parent=parent.parentElement||parent.getRootNode?.().host) if(parent.inert) return 'element is inert';
@@ -89,7 +74,7 @@ export function interactionHelpersSource() {
     };
 
     const visibleRect = (element) => {
-      if (!element.isConnected) throw new Error('Element is detached: ' + describeElement(element));
+      if (!element.isConnected) agentFail('STALE_TARGET', 'The element detached. Observe the selected frame again.');
       const style = getComputedStyle(element);
       if (style.display === 'none') throw new Error('Element is not visible: display is none: ' + describeElement(element));
       if (style.visibility === 'hidden' || style.visibility === 'collapse') throw new Error('Element is not visible: visibility is ' + style.visibility + ': ' + describeElement(element));
@@ -171,17 +156,11 @@ export function interactionHelpersSource() {
       });
 
       if (button === 'left') {
-        // A scripted click skips the pointer's default focus step.
-        const focusTextControl = options.focusTextControl && ['input', 'textarea'].includes(editableKind(element));
-        if (focusTextControl) element.focus({ preventScroll: true });
         const activate = typeof element.click === 'function'
           ? () => element.click()
           : () => element.dispatchEvent(new MouseEvent('click', { ...eventInit(0), buttons: 0, composed: true }));
         for (let count = 1; count <= clickCount; count += 1) activate();
         if (clickCount > 1) element.dispatchEvent(new MouseEvent('dblclick', eventInit(clickCount)));
-        if (focusTextControl && focusedEditableElement() !== element) {
-          agentFail('TARGET_NOT_FOCUSABLE', 'The text control at the requested point did not retain keyboard focus.');
-        }
       } else if (button === 'right') {
         element.dispatchEvent(new MouseEvent('contextmenu', eventInit(1)));
       } else {
@@ -308,8 +287,11 @@ export function verifyClickPointExpression(point: { x: number; y: number; nodeId
     const { x, y, nodeId } = ${JSON.stringify(point)};
     const element = nodeByIdStrict(nodeId);
     assertPointerInteractable(element);
-    if (!composedContains(element, pointerHit(x, y)))
-      agentFail('TARGET_OBSTRUCTED', 'The target moved or became covered before the pointer press.');
+    const hit = pointerHit(x, y);
+    if (!composedContains(element, hit))
+      agentFail('TARGET_OBSTRUCTED', hit
+        ? 'Press point is now over <' + hit.localName + '>. Observe the target and clear any overlay before retrying.'
+        : 'Press point no longer hits the target. Observe it again before retrying.');
     ${watch ? `
       const { token, button } = ${JSON.stringify(watch)};
       globalThis.__opencodePress?.controller.abort();

@@ -13,8 +13,9 @@ import { recipeSchema,type RecipeStep } from "../shared/memory-recipe.ts";
 import { record } from "../shared/values.ts";
 import type { TelemetrySample } from "../shared/telemetry-schema.ts";
 import { recordLocalDiagnostics } from "../telemetry/local.ts";
-import { measureTelemetryStage,noteTelemetryApproval,noteTelemetryProfile,noteTelemetryRetry,type CallMeasurement } from "./telemetry.ts";
+import { measureTelemetryStage,noteTelemetryApproval,noteTelemetryOperationError,noteTelemetryOperationResult,noteTelemetryProfile,noteTelemetryRetry,noteTelemetrySearchSelection,type CallMeasurement } from "./telemetry.ts";
 import { ArtifactStore } from "./artifacts.ts";
+import { invalidApprovalToken,pruneApprovalTokens,retireApprovalToken } from "./approval-token-diagnostics.ts";
 import { createCapabilityRegistry } from "./capabilities.ts";
 import { publicClaimTarget,type TabClaimApproval } from "./claim-approval.ts";
 import { BrowserRuntimeError,errorMessage } from "./errors.ts";
@@ -107,10 +108,11 @@ function selectedCandidate(candidates: ReturnType<typeof resultCandidates>, inde
   const other = candidates[1];
   if (mutating && index === undefined && typeof candidate?.score === "number" && typeof other?.score === "number" &&
       Math.abs(candidate.score - other.score) <= 0.015) {
+    noteTelemetrySearchSelection("ambiguous");
     throw Object.assign(new BrowserRuntimeError("Two targets match nearly equally. Read their context and choose an explicit reference.", { code: "AMBIGUOUS_TARGET" }),
       { executionState: "not_started" });
   }
-  return candidate;
+  return noteTelemetrySearchSelection(candidate === undefined ? "missing" : index === undefined ? "top_ranked" : "explicit_index", candidate);
 }
 
 export function usesLongSearchTimeout(strategy: string) {
@@ -242,9 +244,8 @@ export class RuntimeFoundation {
       ...(owner?.cursor === false ? { cursor: false } : {}),
       ...(owner?.guardedHosts.size ? { guardedHosts: owner.guardedHosts } : {}),
       ...(typeof args.frameId === "string" ? { frameId: args.frameId } : nodeFrameId(args.nodeId) ? { frameId: nodeFrameId(args.nodeId) } : {}) };
-    if (owner?.profileId === LADYBIRD_PROFILE) {
-      return parseOperationResult(name, await this.ladybird.execute(sessionId, name, parsed, context));
-    }
+    if (owner?.profileId === LADYBIRD_PROFILE)
+      return noteTelemetryOperationResult(name, parsed, parseOperationResult(name, await this.ladybird.execute(sessionId, name, parsed, context)));
     const checkTab = async (after = false) => {
       if (this.urlPolicy.allowedOrigins?.length === 0 && this.urlPolicy.blockedOrigins?.length === 0) return;
       if (!parsed.tabId || !tools.browser_get_tab || ["browser_claim_tab", "browser_reclaim_tab", "browser_close_tab", "browser_configure"].includes(name)) return;
@@ -259,14 +260,14 @@ export class RuntimeFoundation {
       try {
         const value = parseLegacyResult(await definition.execute(parsed, context));
         await checkTab(true);
-        return parseOperationResult(name, value);
+        return noteTelemetryOperationResult(name, parsed, parseOperationResult(name, value));
       } catch (error) {
         lastError = error;
-        if (record(error).retryable === false || stopsBrowserChain(error)) throw error;
+        if (record(error).retryable === false || stopsBrowserChain(error)) throw noteTelemetryOperationError(name, parsed, error);
         if (attempt + 1 < attempts) { noteTelemetryRetry(); await new Promise((resolve) => setTimeout(resolve, 40)); }
       }
     }
-    throw lastError;
+    throw noteTelemetryOperationError(name, parsed, lastError);
   }
 
   async capabilities() {
@@ -400,32 +401,29 @@ export class RuntimeFoundation {
   }
 
   pruneApprovals(now = Date.now()) {
-    for (const [token, approval] of this.approvals) if (approval.expiresAt <= now) this.approvals.delete(token);
+    pruneApprovalTokens(this.approvals, now);
   }
 
   takeApproval(token: string, requestedSessionId?: string | null, caller?: string) {
     const now = Date.now();
     this.pruneApprovals(now);
     const approval = this.approvals.get(token);
-    if (!approval) {
-      noteTelemetryApproval("invalid_or_expired");
-      throw new BrowserRuntimeError("Approval token is invalid or expired. Submit the action chain again for review.", { code: "APPROVAL_TOKEN_INVALID" });
-    }
+    if (!approval) throw invalidApprovalToken(this.approvals, token, now);
     if (approval.claim && ((requestedSessionId && requestedSessionId !== approval.sessionId) || (approval.callerSessionId && approval.callerSessionId !== caller))) {
       throw new BrowserRuntimeError("This approval belongs to another browser session or client session.", { code: "APPROVAL_SESSION_MISMATCH" });
     }
-    this.approvals.delete(token);
-    noteTelemetryApproval("granted");
+    retireApprovalToken(this.approvals, token, "already_used", now);
+    noteTelemetryApproval("granted", [], approval);
     return approval;
   }
 
   approvalResult(args: RunInput | null, sessionId: string, reasons: string[], claim?: TabClaimApproval, caller?: string) {
-    noteTelemetryApproval("requested");
     const now = Date.now();
     this.pruneApprovals(now);
     const approvalToken = randomUUID();
     const expiresAt = Math.min(now + this.approvalTtlMs, claim?.expiresAt ?? Infinity);
     this.approvals.set(approvalToken, { sessionId, callerSessionId: caller, request: args ? cloneRequest(args) : null, expiresAt, claim });
+    noteTelemetryApproval("requested", reasons, this.approvals.get(approvalToken));
     return {
       ...contractMetadata(),
       ok: false,

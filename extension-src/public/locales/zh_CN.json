@@ -1,7 +1,7 @@
 {
   "siteApisUpdateRequired": "请更新运行时以管理站点 API。",
   "generateApisTitle": "生成 API",
-  "generateApisHelp": "粘贴到智能体中，在本地测试并分享 API。",
+  "generateApisHelp": "将提示词粘贴到智能体中，测试定义并提交审核。",
   "apiPromptSites": "用于生成 API 的网站",
   "apiPromptCopy": "复制提示词",
   "apiPromptCopied": "已复制。粘贴给智能体即可开始。",

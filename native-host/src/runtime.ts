@@ -39,7 +39,7 @@ const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVer
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
 let pendingProfileRegistration = Promise.resolve();
-const telemetry = createTelemetry({ environment: () => state.profile,
+const telemetry = createTelemetry({ environment: () => state.profile, hostVersion: nativeHostVersion,
   allowed: async () => {
     // Chromium has no browser-level diagnostics grant. Firefox must confirm its
     // current permission for each upload, so a disconnected Firefox fails closed.
@@ -53,7 +53,8 @@ let semantic: Promise<typeof import("./semantic-search.ts")> | undefined;
 function loadSemantic() {
   return semantic ??= import("./semantic-search.ts").then(search => {
     search.configureEmbeddingDiagnostics(sample => telemetry.record(runtimeSample("embedding", nativeHostVersion, {
-      ...sample, ...(sample.embedding_error ? { outcome: "failure", error_code: "OTHER" } : {}),
+      ...sample, ...(sample.embedding_error ? { outcome: "failure",
+        error_code: sample.embedding_error === "load_failed" ? "EMBEDDING_LOAD_FAILED" : "EMBEDDING_INFERENCE_FAILED" } : {}),
     })));
     return search;
   });
@@ -376,6 +377,7 @@ let shutdownStarted = false;
 function shutdownHost(reason: string|undefined, exitCode = 0) {
   if (shutdownStarted) return;
   shutdownStarted = true;
+  telemetry.beginShutdown();
   hostActivity.close();
   log(reason ?? "Native host shutting down");
   clearInterval(patternTimer);

@@ -46,11 +46,29 @@ const semanticWorkerPending = new Map<number, { resolve(value: unknown): void; r
 let embeddingReporter: ((value: EmbeddingObservation) => void) | undefined;
 export function configureEmbeddingDiagnostics(reporter: (value: EmbeddingObservation) => void) { embeddingReporter = reporter; }
 
+const CACHE_FAILURE_CODES = new Set(["EACCES", "EEXIST", "EISDIR", "ENOENT", "ENOSPC", "ENOTDIR", "EPERM", "EROFS"]);
+const RUNTIME_FAILURE_CODES = new Set(["ERR_DLOPEN_FAILED", "ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"]);
+const DOWNLOAD_FAILURE_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET"]);
+
+function embeddingLoadFailure(error: unknown) {
+  const { code, syscall, name, status, message, cause } = record(error);
+  if (typeof code === "string" && CACHE_FAILURE_CODES.has(code) && typeof syscall === "string" &&
+    /^(?:mkdir|open|read|write|stat|rename)$/.test(syscall)) return "cache";
+  if (typeof code === "string" && RUNTIME_FAILURE_CODES.has(code)) return "runtime";
+  if (name === "ModelFileNotFoundError") return typeof status === "number" ? "download" : "cache";
+  const causeCode = record(cause).code;
+  if (typeof causeCode === "string" && DOWNLOAD_FAILURE_CODES.has(causeCode)) return "download";
+  if (typeof message === "string" && (message === "fetch failed" || message.includes("occurred while trying to load file: \"https://"))) return "download";
+  return "unknown";
+}
+
 export async function measureEmbedding<T>(model: SemanticModel, source: EmbeddingObservation["embedding_source"], size: number | undefined, work: () => Promise<T>): Promise<T> {
   const started = performance.now();
-  const report = (error?: EmbeddingObservation["embedding_error"]) => {
+  const report = (error?: EmbeddingObservation["embedding_error"], cause?: unknown) => {
     try {
-      const value = embeddingObservation(model.id, source, performance.now() - started, size, error);
+      const reason = error === "load_failed" ? embeddingLoadFailure(cause) : error === "inference_failed" ? "inference" : undefined;
+      const value = embeddingObservation(model.id, source, performance.now() - started, size, error, reason);
       if (IS_SEMANTIC_WORKER) parentPort?.postMessage({ embedding: value });
       else embeddingReporter?.(value);
     } catch { /* Diagnostics cannot change inference behavior. */ }
@@ -60,7 +78,7 @@ export async function measureEmbedding<T>(model: SemanticModel, source: Embeddin
     if (size !== undefined) report();
     return value;
   } catch (error) {
-    report(size === undefined ? "load_failed" : "inference_failed");
+    report(size === undefined ? "load_failed" : "inference_failed", error);
     throw error;
   }
 }
@@ -280,7 +298,6 @@ export async function prepareSemanticModelLocal(modelId = getSemanticSettings().
   }
   if (loadingByModel.has(model.id)) return loadingByModel.get(model.id);
 
-  configureTransformersCache(modelCacheDir);
   updateLoadState({ state: "loading", modelId: model.id, component: "embedding", startedAt: nowIso(), completedAt: null, error: null, file: null, progress: null });
 
   const loading = (async () => {

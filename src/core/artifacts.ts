@@ -2,11 +2,23 @@ import { createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID } fro
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { errorProperties } from "./errors.ts";
+import { BrowserRuntimeError,errorProperties } from "./errors.ts";
 
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
 const URI_PREFIX = "browser://sessions/";
+
+function artifactReference(identifier: string) {
+  const value = String(identifier ?? "").trim();
+  if (!value.startsWith("browser://")) return { id: value, sessionId: null };
+  const match = /^browser:\/\/sessions\/([^/?#]+)\/artifacts\/([^/?#]+)$/.exec(value);
+  if (!match) return null;
+  try {
+    return { id: decodeURIComponent(match[2]!), sessionId: decodeURIComponent(match[1]!) };
+  } catch {
+    return null;
+  }
+}
 
 function safeSegment(value: string) {
   return String(value ?? "default").replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 128) || "default";
@@ -52,11 +64,14 @@ export class ArtifactStore {
     const id = randomUUID();
     const safeSession = safeSegment(sessionId);
     const directory = path.join(this.root, safeSession);
-    fs.mkdirSync(directory, { recursive: true });
 
     const buffer = Buffer.isBuffer(data)
       ? data
       : Buffer.from(typeof data === "string" ? data : JSON.stringify(data, null, 2), "utf8");
+    if (buffer.length > this.maxBytes) {
+      throw new BrowserRuntimeError("Artifact exceeds the local storage budget. Request a smaller result.", { code: "ARTIFACT_TOO_LARGE" });
+    }
+    fs.mkdirSync(directory, { recursive: true });
     const filePath = path.join(directory, `${safeSegment(label)}-${id}${extensionForMime(mimeType)}`);
     const nonce = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.#key, nonce);
@@ -88,35 +103,52 @@ export class ArtifactStore {
   }
 
   read(identifier: string, { sessionId }: { sessionId?: string } = {}) {
-    const id = this.idFromIdentifier(identifier);
-    const meta = this.metadata.get(id);
-    const uriSessionId = this.sessionIdFromIdentifier(identifier);
-    if (meta && uriSessionId !== null && meta.sessionId !== uriSessionId) return null;
-    if (meta && sessionId !== undefined && meta.sessionId !== String(sessionId)) return null;
-    if (!meta || Date.parse(meta.expiresAt) <= Date.now() || !fs.existsSync(meta.filePath)) {
-      if (meta) this.#delete(meta);
-      return null;
-    }
-    const stored = fs.readFileSync(meta.filePath);
-    const decipher = createDecipheriv("aes-256-gcm", this.#key, stored.subarray(0, 12));
-    decipher.setAAD(Buffer.from(id));
-    decipher.setAuthTag(stored.subarray(12, 28));
-    const data = Buffer.concat([decipher.update(stored.subarray(28)), decipher.final()]);
-    return { ...this.publicMetadata(meta), data };
+    return this.#read(identifier, sessionId, false);
+  }
+
+  require(identifier: string, { sessionId }: { sessionId: string }) {
+    return this.#read(identifier, sessionId, true)!;
   }
 
   idFromIdentifier(identifier: string) {
-    const value = String(identifier ?? "");
-    if (!value.startsWith(URI_PREFIX)) return value;
-    const match = /\/artifacts\/([^/?#]+)$/.exec(value);
-    return match?.[1] ? decodeURIComponent(match[1]) : value;
+    return artifactReference(identifier)?.id ?? String(identifier ?? "");
   }
 
   sessionIdFromIdentifier(identifier: string) {
-    const value = String(identifier ?? "");
-    if (!value.startsWith(URI_PREFIX)) return null;
-    const match = new RegExp(`^${URI_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^/]+)/artifacts/`).exec(value);
-    return match?.[1] ? decodeURIComponent(match[1]) : null;
+    return artifactReference(identifier)?.sessionId ?? null;
+  }
+
+  #read(identifier: string, sessionId: string | undefined, required: boolean) {
+    const fail = (code: string, message: string) => {
+      if (required) throw new BrowserRuntimeError(message, { code });
+      return null;
+    };
+    const unavailable = () => fail("ARTIFACT_UNAVAILABLE", "Artifact is unavailable in this browser session. Use an artifact URI from a recent result in this session or recreate the result.");
+    const reference = artifactReference(identifier);
+    if (!reference) return fail("INVALID_REQUEST", "Use the complete browser artifact URI or artifact ID from the result.");
+    const { id, sessionId: uriSessionId } = reference;
+    if (!id) return fail("INVALID_REQUEST", "An artifact URI or artifact ID is required. Use the one returned by the producing operation.");
+    const meta = this.metadata.get(id);
+    if (!meta || (uriSessionId !== null && meta.sessionId !== uriSessionId) ||
+        (sessionId !== undefined && meta.sessionId !== sessionId)) return unavailable();
+    if (Date.parse(meta.expiresAt) <= Date.now()) {
+      this.#delete(meta);
+      return fail("ARTIFACT_EXPIRED", "Artifact expired. Recreate the result to get a fresh artifact.");
+    }
+    try {
+      const stored = fs.readFileSync(meta.filePath);
+      const decipher = createDecipheriv("aes-256-gcm", this.#key, stored.subarray(0, 12));
+      decipher.setAAD(Buffer.from(id));
+      decipher.setAuthTag(stored.subarray(12, 28));
+      const data = Buffer.concat([decipher.update(stored.subarray(28)), decipher.final()]);
+      return { ...this.publicMetadata(meta), data };
+    } catch (error) {
+      if (errorProperties(error).code === "ENOENT") {
+        this.metadata.delete(id);
+        return unavailable();
+      }
+      throw new BrowserRuntimeError("Stored artifact could not be read. Recreate the result.", { code: "ARTIFACT_READ_FAILED", cause: error });
+    }
   }
 
   cleanupSession(sessionId: string) {

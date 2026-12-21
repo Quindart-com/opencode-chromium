@@ -1,25 +1,26 @@
 import { z } from "zod/mini";
+import { beforeDeadline } from "../../../src/shared/deadline.ts";
 import type { CommandParams } from "./command-schema.ts";
 import type { CursorState } from "./cursor-state.ts";
 import { CURSOR_SCRIPTS,cursorIdFromParams,cursorState } from "./cursor-state.ts";
 import type { BackgroundRuntimeDependencies as Dependencies } from "./types.ts";
 
+export const CURSOR_CLEANUP_TIMEOUT_MS = 500;
+
 export function createCursorRuntime(dependencies: Dependencies) {
   const { chrome, cursorInjectedTabs, cursorArrivalWaiters, cursorStatesForTab, tabIdFromParams, ensureControlledTab, IS_FIREFOX, firefoxFrameRouting, frameRouting, assertSessionUrl, cursorStateByTabId, finiteNumber } = dependencies;
-async function injectCursor(tabId: number, options: {
-    force?: boolean;
-} = {}) {
-    if (!chrome.scripting?.executeScript)
-        return false;
-    if (!options.force && cursorInjectedTabs.has(tabId))
-        return true;
+async function injectCursor(tabId: number, deadlineAt: number, isCurrent: () => boolean) {
+    if (!chrome.scripting?.executeScript || !isCurrent()) return false;
+    if (cursorInjectedTabs.has(tabId)) return true;
     try {
-        await chrome.scripting.executeScript({ target: { tabId }, files: CURSOR_SCRIPTS, injectImmediately: true });
+        await beforeDeadline(() => chrome.scripting.executeScript({ target: { tabId }, files: CURSOR_SCRIPTS, injectImmediately: true }),
+            deadlineAt, { tabId, method: "cursor", phase: "injection" });
+        if (!isCurrent()) return false;
         cursorInjectedTabs.add(tabId);
         return true;
     }
-    catch {
-        cursorInjectedTabs.delete(tabId);
+    catch (error) {
+        if ((error as { code?: string })?.code === "TIMEOUT") throw error;
         return false;
     }
 }
@@ -43,23 +44,32 @@ async function waitForCursorArrival(tabId: number, cursorId: string, moveSequenc
         });
     });
 }
-async function publishCursorState(tabId: number, state: CursorState) {
-    const cursorId = state.cursorId ?? "default";
-    cursorStatesForTab(tabId).set(cursorId, { ...state, cursorId });
-    if (!(await injectCursor(tabId)))
-        throw new Error(`Could not inject cursor overlay into tab ${tabId}`);
+async function deliverCursorState(tabId: number, state: CursorState, deadlineAt: number) {
+    const { cursorId } = state;
+    const isCurrent = () => cursorStateByTabId.get(tabId)?.get(cursorId) === state;
+    const send = async () => {
+        if (!(await injectCursor(tabId, deadlineAt, isCurrent)) || !isCurrent())
+            throw new Error(`Could not inject cursor overlay into tab ${tabId}`);
+        return beforeDeadline(() => {
+            if (!isCurrent()) throw new Error(`Cursor state changed for tab ${tabId}`);
+            return chrome.tabs.sendMessage(tabId, { type: "OPENCODE_CURSOR_STATE", ...state });
+        }, deadlineAt, { tabId, method: "cursor", phase: "delivery" });
+    };
     try {
-        const response = await chrome.tabs.sendMessage(tabId, { type: "OPENCODE_CURSOR_STATE", ...state, cursorId });
+        const response = await send();
         return { delivered: true, retried: false, response };
     }
-    catch {
+    catch (error) {
+        if (!isCurrent() || (error as { code?: string })?.code === "TIMEOUT") throw error;
         cursorInjectedTabs.delete(tabId);
     }
-    if (await injectCursor(tabId, { force: true })) {
-        const response = await chrome.tabs.sendMessage(tabId, { type: "OPENCODE_CURSOR_STATE", ...state, cursorId });
-        return { delivered: true, retried: true, response };
-    }
-    throw new Error(`Could not deliver cursor state to tab ${tabId}`);
+    const response = await send();
+    return { delivered: true, retried: true, response };
+}
+function publishCursorState(tabId: number, state: CursorState, deadlineAt = Date.now() + 2000) {
+    const pending = { ...state, cursorId: state.cursorId ?? "default" };
+    cursorStatesForTab(tabId).set(pending.cursorId, pending);
+    return deliverCursorState(tabId, pending, deadlineAt);
 }
 async function framePoint(params: CommandParams) {
     const tabId = tabIdFromParams(params);
@@ -104,10 +114,13 @@ async function hideCursor(tabId: number, cursorId?: string) {
     const states = cursorStateByTabId.get(tabId);
     if (!states?.size && !cursorInjectedTabs.has(tabId)) return;
     const ids = cursorId ? [cursorId] : [...(states?.keys() ?? ["default"])];
-    for (const id of ids) {
+    const deadlineAt = Date.now() + CURSOR_CLEANUP_TIMEOUT_MS;
+    const hidden = ids.map(id => {
         const previous = states?.get(id) ?? { x: -100, y: -100, moveSequence: 0, cursorId: id, label: id, visible: false };
-        await publishCursorState(tabId, { ...previous, cursorId: id, visible: false, moveSequence: previous.moveSequence + 1 });
-    }
+        return { ...previous, cursorId: id, visible: false, moveSequence: previous.moveSequence + 1 };
+    });
+    for (const state of hidden) cursorStatesForTab(tabId).set(state.cursorId, state);
+    for (const state of hidden) await deliverCursorState(tabId, state, deadlineAt);
 }
   return { injectCursor, cursorWaiterKey, waitForCursorArrival, publishCursorState, framePoint, moveMouse, hideCursor };
 }

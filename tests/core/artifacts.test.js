@@ -34,6 +34,30 @@ test("artifact store enforces its byte budget", () => {
     const second = store.create({ sessionId: "s", data: "67890", mimeType: "text/plain" });
     assert.equal(store.read(first.uri), null);
     assert.equal(store.read(second.uri).data.toString(), "67890");
+    assert.throws(() => store.create({ sessionId: "s", data: "123456" }), { code: "ARTIFACT_TOO_LARGE" });
+    assert.equal(store.read(second.uri).data.toString(), "67890");
+  } finally {
+    store.close();
+  }
+});
+
+test("artifact lookup reports malformed and expired references without exposing another session", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-browser-artifacts-lookup-"));
+  const store = new ArtifactStore({ root, ttlMs: 0 });
+  try {
+    const own = store.create({ sessionId: "owner", data: "expired" });
+    let missing;
+    assert.throws(() => store.require("unknown-artifact", { sessionId: "caller" }), error => {
+      missing = error.message;
+      return error.code === "ARTIFACT_UNAVAILABLE";
+    });
+    for (const identifier of [own.uri, own.artifactId]) {
+      assert.throws(() => store.require(identifier, { sessionId: "caller" }), { code: "ARTIFACT_UNAVAILABLE", message: missing });
+    }
+    assert.throws(() => store.require(own.uri, { sessionId: "owner" }), { code: "ARTIFACT_EXPIRED" });
+    const malformed = "browser://sessions/%GG/artifacts/example";
+    assert.equal(store.read(malformed), null);
+    assert.throws(() => store.require(malformed, { sessionId: "owner" }), { code: "INVALID_REQUEST" });
   } finally {
     store.close();
   }

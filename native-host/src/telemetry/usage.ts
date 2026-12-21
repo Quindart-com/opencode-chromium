@@ -3,7 +3,7 @@ import type { ReportDecision } from "../decisions/index.ts";
 import { runtimeSample } from "./index.ts";
 
 export const embeddingObservationSchema = telemetrySampleSchema.pick({
-  embedding_model: true, embedding_source: true, embedding_error: true, embedding_size_bucket: true, duration_bucket: true,
+  embedding_model: true, embedding_source: true, embedding_error: true, embedding_reason: true, embedding_size_bucket: true, duration_bucket: true,
 }).required({ embedding_model: true, embedding_source: true });
 export type EmbeddingObservation = ReturnType<typeof embeddingObservationSchema.parse>;
 
@@ -12,10 +12,10 @@ export function embeddingModel(id: string): NonNullable<TelemetrySample["embeddi
 }
 
 export function embeddingObservation(id: string, source: EmbeddingObservation["embedding_source"], elapsed: number, size?: number,
-  error?: EmbeddingObservation["embedding_error"]): EmbeddingObservation {
+  error?: EmbeddingObservation["embedding_error"], reason?: EmbeddingObservation["embedding_reason"]): EmbeddingObservation {
   return { embedding_model: embeddingModel(id), embedding_source: source,
     duration_bucket: telemetryDuration(elapsed), embedding_size_bucket: size === undefined ? undefined : telemetrySize(size),
-    embedding_error: error };
+    embedding_error: error, ...(reason ? { embedding_reason: reason } : {}) };
 }
 
 export function decisionSample(release: string, { provider, route, status, reason, elapsedMs, input }: Parameters<ReportDecision>[0]) {

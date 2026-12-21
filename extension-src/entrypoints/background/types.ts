@@ -3,6 +3,7 @@ import type { z } from "zod/mini";
 import type { UrlPolicyConfig } from "../../../src/browser/url-policy.ts";
 import type { TabCdpRequest } from "../../../src/shared/cdp.ts";
 import type { uploadInfoSchema } from "./popup-schema.ts";
+import type { CommandHealth } from "./command-health.ts";
 
 // Composition modules receive a shared wiring bag; each module immediately
 // destructures its owned dependencies and exposes a narrow public API.
@@ -40,6 +41,7 @@ export interface TabOwner {
 
 export interface TraceBuffer {
   chunks: string[];
+  serializedBytes: number;
   eventCount: number;
   overflowed: boolean;
   complete: boolean;
@@ -48,11 +50,11 @@ export interface TraceBuffer {
 }
 
 export type ChromeCall = <T>(fn: (done: (result: T) => void) => void) => Promise<T>;
-export type WithTabLock = <T>(tabId: number, action: () => Promise<T>, deadlineAt?: number, method?: string) => Promise<T>;
+export type WithTabLock = CommandHealth["run"];
 
 export interface AttachDependencies {
   generation?(tabId: number): number;
-  trackPending?<T>(tabId: number, task: Promise<T>): void;
+  trackPending?: CommandHealth["track"];
   chrome: WxtBrowser;
   withTabLock: WithTabLock;
   attachedTabs: Map<number, string>;

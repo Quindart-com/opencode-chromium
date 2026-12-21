@@ -16,10 +16,11 @@ import { markBrowserClientUsed,startBrowserClientPresence } from "../../browser/
 import { announceBrowserClient,browserPresenceRefresh,resetBrowserClientConnections } from "../../browser/client.ts";
 import { startHarnessControl } from "../../control/harness-control.ts";
 import { artifactUriTemplate } from "../../core/artifacts.ts";
-import { errorMessage } from "../../core/errors.ts";
+import { errorMessage,schemaValidationReason } from "../../core/errors.ts";
 import { createToolRegistry } from "../../core/registry.ts";
 import { createAgentBrowserRuntime } from "../../core/runtime.ts";
 import { agentInputSchema } from "../../core/schema-adapters.ts";
+import { reportTelemetryValidation } from "../../core/telemetry.ts";
 import { responseMetadata as contractMetadata,PLUGIN_NAME,PLUGIN_VERSION } from "../../core/versions.ts";
 import { memoryEnabledForServer } from "../../memory/config.ts";
 import { identifyHarness } from "../../shared/connections.ts";
@@ -28,7 +29,7 @@ import { trackRuntime } from "../runtime-activity.ts";
 export const SERVER_NAME = PLUGIN_NAME;
 export const SERVER_INSTRUCTIONS = [
   "Use the four browser tools for UI-only work, connector gaps, and visual verification; prefer structured connectors when available.",
-  "Pass a user-named profile on the first useful call, batch find/action/settle/verification in browser_run, and reuse sessionId.",
+  "Pass a user-named profile on the first useful call, batch find/action/settle/verification in browser_run, and reuse sessionId. Click results acknowledge dispatch. Observe or assert to verify the effect.",
   "Read the displayed tab with browser_observe mode read. Query exact IDs for offscreen records. Follow links to live values and verify the resource and value. On supported sites use read with source public and a task query for current public values. Use screenshot for authorized visual evidence. Stop on denial or a challenge.",
   "Use numbered read targets as target.ref and node_id as target.nodeId. Nodes inherit observation.frameId unless they specify their own.",
   "When authorization is missing or automatic approval review rejects an action, use the harness question tool with Approve and Disapprove. Wait for the human answer, then resume the original authorization path after approval. Do not end the task or bypass a denial with another tool. An actual human refusal requires a new user instruction.",
@@ -38,7 +39,7 @@ export const SERVER_INSTRUCTIONS = [
   "Discover eligible existing tabs with browser_session action open and scope user. Claim only the existing tab the user authorized. Approve the returned claimTarget with its approvalToken.",
   "Call browser_run with only approvalToken after approval. On decline, also send approvalDecision=decline. release-tab restores the original group. Finalize finished tabs for reuse and reclaim-tab to resume. Explicit handoffs retain ownership. Opening a page already in an agent tab reuses it. Use reload for a fresh load.",
   "When enabled, local memory automatically reuses matching steps and verifies their targets during browser_run.",
-  "Saved Site API reads: one browser_run with tab {mode:'reclaim',tabId,finalize:true} for your unchanged finalized tab or mode:'claim' for first access. Batch site.call steps with returnMode:'all', limit up to 25. finalized:true completes cleanup. Retry failed reads on the controlled tab before finalizing.",
+  "Site APIs: use tab {mode:'reclaim',tabId,finalize:true} for unchanged finalized tabs or mode:'claim' for first access. Batch reads with returnMode:'all', limit 25. Batch 1–50 changes per site.call, one approval per plan. Check finalized:true.",
 ].join(" ");
 
 function rootDir() {
@@ -101,7 +102,7 @@ function sanitizeImagePayloads(value: unknown): unknown { return sanitizeImages(
 
 export { mcpImageContent,sanitizeImagePayloads };
 
-function mcpSchema(name: string, schema: z.ZodType) {
+function mcpSchema(name: string, schema: z.ZodType, onInvalid: (input: unknown, error: z.ZodError) => void) {
   const jsonSchema = agentInputSchema(name, schema);
   return {
     "~standard": {
@@ -109,9 +110,9 @@ function mcpSchema(name: string, schema: z.ZodType) {
       vendor: SERVER_NAME,
       validate(value: unknown) {
         const parsed = schema.safeParse(value);
-        return parsed.success
-          ? { value: parsed.data }
-          : { issues: parsed.error.issues.map((issue) => ({ message: issue.message, path: issue.path })) };
+        if (parsed.success) return { value: parsed.data };
+        onInvalid(value, parsed.error);
+        return { issues: parsed.error.issues.map((issue) => ({ message: issue.message, path: issue.path })) };
       },
       jsonSchema: {
         input: () => jsonSchema,
@@ -122,16 +123,18 @@ function mcpSchema(name: string, schema: z.ZodType) {
 }
 export async function registerCoreTools(server: McpServer, runtime: AgentBrowserRuntime, fallbackSessionId: string, { memory = false }: { memory?: boolean } = {}) {
   const activity = trackRuntime(runtime);
+  const context = { sessionID: fallbackSessionId, sessionId: fallbackSessionId, agent: "mcp" };
   for (const [name, definition] of Object.entries(createToolRegistry(runtime, () => memory))) {
     server.registerTool(name, {
       description: definition.description,
-      inputSchema: mcpSchema(name, definition.inputSchema),
+      inputSchema: mcpSchema(name, definition.inputSchema, (input, error) =>
+        reportTelemetryValidation(runtime, name, input, context, schemaValidationReason(error))),
       annotations: definition.annotations,
     }, async (args: unknown) => activity.call(async () => {
       markBrowserClientUsed();
       try {
         const parsed = definition.inputSchema.parse(args ?? {});
-        const result = definition.outputSchema.parse(await definition.execute(parsed, { sessionID: fallbackSessionId, sessionId: fallbackSessionId, agent: "mcp" }));
+        const result = definition.outputSchema.parse(await definition.execute(parsed, { ...context }));
         const images = mcpImageContent(result, runtime);
         const structuredContent = record(sanitizeImagePayloads(result));
         return {

@@ -1,7 +1,7 @@
 {
   "siteApisUpdateRequired": "Update the runtime to manage Site APIs.",
   "generateApisTitle": "Generate APIs",
-  "generateApisHelp": "Paste into your agent to test locally and share the API.",
+  "generateApisHelp": "Paste into your agent to test and submit definitions for review.",
   "apiPromptSites": "Websites for API generation",
   "apiPromptCopy": "Copy agent prompt",
   "apiPromptCopied": "Copied. Paste into your agent to start.",

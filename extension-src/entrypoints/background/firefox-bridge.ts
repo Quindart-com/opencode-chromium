@@ -6,13 +6,24 @@ import { prepareJevScreenshot } from "./decision-image.ts";
 import type { NativeRpc } from "./native-rpc.ts";
 import type { AttachDependencies,TabOwner } from "./types.ts";
 
-export function createFirefoxAttacher({ withTabLock, getTab, isBrowserInternalUrl, attachedTabs, chrome, rpc, generation, trackPending }: AttachDependencies & { rpc: Pick<NativeRpc, "request"> }) {
+export function createFirefoxAttacher({ withTabLock, getTab, isBrowserInternalUrl, attachedTabs, chrome, rpc, generation, trackPending, verifyControlledTab }: AttachDependencies & {
+  rpc: Pick<NativeRpc, "request">;
+  verifyControlledTab(sessionId: string, tabId: number): Promise<unknown>;
+}) {
   return (tabId: number, sessionId: string, deadlineAt = Date.now() + 10000) => withTabLock(tabId, async () => {
-    if (isBrowserInternalUrl((await getTab(tabId)).url)) throw new Error("Agents cannot control browser or extension UI");
-    if (attachedTabs.has(tabId)) return {};
+    const preflight = { tabId, method: "firefox.attach", phase: "preflight", executionState: "not_started" } as const;
+    const innerDeadline = deadlineAt - 25;
     const epoch = generation?.(tabId);
+    const tab = await beforeDeadline(async () => {
+      await verifyControlledTab(sessionId, tabId);
+      return getTab(tabId);
+    }, innerDeadline, preflight);
+    if (epoch !== generation?.(tabId)) throw new Error("Firefox attachment expired while the tab changed");
+    if (isBrowserInternalUrl(tab.url)) throw new Error("Agents cannot control browser or extension UI");
+    if (attachedTabs.has(tabId)) return {};
     const marker = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
-    await chrome.scripting.executeScript({ target: { tabId }, func: (value: string) => {
+    const inject = chrome.scripting.executeScript({ target: { tabId }, func: (value: string, expires: number) => {
+      if (Date.now() >= expires) return false;
       document.documentElement.setAttribute("data-opencode-bidi-bridge", value);
       // Firefox has no CDP file chooser interception. Suppress the picker while
       // the controlled tab is attached; approved input.setFiles stays available.
@@ -20,20 +31,46 @@ export function createFirefoxAttacher({ withTabLock, getTab, isBrowserInternalUr
         globalThis.__opencodeFileGuard = event => { if (event.composedPath().some(node => node instanceof HTMLInputElement && node.type === "file")) event.preventDefault(); };
         document.addEventListener("click", globalThis.__opencodeFileGuard, true);
       }
-    }, args: [marker] });
+      return true;
+    }, args: [marker, innerDeadline] });
     try {
+      const installed = await beforeDeadline(() => inject, innerDeadline, preflight);
+      if (installed.some(result => result.result === false) || epoch !== generation?.(tabId)) throw new Error("Firefox attachment expired during setup");
+      await beforeDeadline(() => {}, innerDeadline, preflight);
       const task = rpc.request("firefox.attach", { tabId, marker, deadlineAt }, { timeoutMs: Math.max(1000, deadlineAt - Date.now() + 5000) }).then(async result => {
-        if (Date.now() >= deadlineAt || generation && epoch !== generation(tabId)) { await rpc.request("firefox.detach", { tabId }, { timeoutMs: 3000 }).catch(() => {}); throw new Error("Firefox attachment expired during setup"); }
+        if (Date.now() >= innerDeadline || epoch !== generation?.(tabId)) { await rpc.request("firefox.detach", { tabId }, { timeoutMs: 3000 }).catch(() => {}); throw new Error("Firefox attachment expired during setup"); }
         return result;
       });
-      trackPending?.(tabId, task);
-      await beforeDeadline(() => task, deadlineAt, { tabId, phase: "attach", method: "firefox.attach", executionState: "not_started" });
+      trackPending?.(tabId, task, "attach", "firefox.attach");
+      await beforeDeadline(() => task, innerDeadline, { tabId, phase: "attach", method: "firefox.attach", executionState: "not_started" });
       attachedTabs.set(tabId, sessionId); return {};
     }
-    catch (error) { await chrome.scripting.executeScript({ target: { tabId }, func: () => { if (globalThis.__opencodeFileGuard) document.removeEventListener("click", globalThis.__opencodeFileGuard, true); delete globalThis.__opencodeFileGuard; } }).catch(() => {}); throw error; }
-    finally { await chrome.scripting.executeScript({ target: { tabId }, func: () => document.documentElement.removeAttribute("data-opencode-bidi-bridge") }).catch(() => {}); }
+    finally {
+      const removeGuard = !attachedTabs.has(tabId);
+      // Only clean up this attempt's marker. A late script cannot remove
+      // the guard installed by a newer attach.
+      await beforeDeadline(() => chrome.scripting.executeScript({ target: { tabId }, func: (value: string, remove: boolean) => {
+        if (document.documentElement.getAttribute("data-opencode-bidi-bridge") !== value) return;
+        document.documentElement.removeAttribute("data-opencode-bidi-bridge");
+        if (remove && globalThis.__opencodeFileGuard) {
+          document.removeEventListener("click", globalThis.__opencodeFileGuard, true);
+          delete globalThis.__opencodeFileGuard;
+        }
+      }, args: [marker, removeGuard] }), deadlineAt, { tabId, phase: "Firefox bridge cleanup" }).catch(() => {});
+    }
   }, deadlineAt, "firefox.attach");
 }
+
+export async function detachFirefoxTab(chrome: AttachDependencies["chrome"], rpc: Pick<NativeRpc, "request">, tabId: number) {
+  await rpc.request("firefox.detach", { tabId }, { timeoutMs: 3000 });
+  const deadlineAt = Date.now() + 500;
+  await beforeDeadline(() => chrome.scripting.executeScript({ target: { tabId }, func: (expires: number) => {
+    if (Date.now() >= expires || !globalThis.__opencodeFileGuard) return;
+    document.removeEventListener("click", globalThis.__opencodeFileGuard, true);
+    delete globalThis.__opencodeFileGuard;
+  }, args: [deadlineAt] }), deadlineAt, { tabId, phase: "remove Firefox file guard" }).catch(() => {});
+}
+
 export function registerDecisionImageCapture({ rpc, tabIdFromParams, ensureControlledTab, getTab, isBrowserInternalUrl, attachTab, requiredSessionId, sendCdpCommand }: {
   rpc: Pick<NativeRpc, "register" | "request">;
   tabIdFromParams(params: CommandParams): number;

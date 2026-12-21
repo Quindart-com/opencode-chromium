@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { CommandHealth } from "../../extension-src/entrypoints/background/command-health.ts";
 import { createUploadConsent } from "../../extension-src/entrypoints/background/upload-consent.ts";
 import { guardedCdp } from "../../extension-src/entrypoints/background/upload-gate.ts";
 import { createDebuggerAttacher } from "../../extension-src/entrypoints/background/debugger-attach.ts";
@@ -103,9 +104,15 @@ test("CDP uploads and file drags cannot bypass consent; navigation and picker by
 });
 test("every agent debugger attachment intercepts the file picker; extension tabs are protected", async () => {
   const methods = [];
-  const deps = { withTabLock: async (id, fn) => fn(), attachedTabs: new Map(), isBrowserInternalUrl: url => url.startsWith("chrome-extension:"),
+  const health = new CommandHealth();
+  const attachedTabs = new Map();
+  const cleanupTabs = new Set();
+  const deps = { withTabLock: health.run.bind(health), attachedTabs, isBrowserInternalUrl: url => url.startsWith("chrome-extension:"),
     getTab: async () => ({ url: "https://example.test" }), chromeCall: async fn => fn(() => {}),
-    chrome: { debugger: { attach: () => {}, detach: () => {} } }, DEBUGGER_VERSION: "1.3", errorMessage: String,
+    chrome: { debugger: { attach: () => {} } }, DEBUGGER_VERSION: "1.3", errorMessage: String,
+    generation: health.generation.bind(health), lifetime: health.lifetime.bind(health), trackPending: health.track.bind(health),
+    cleanupTabs, needsDetach: tabId => cleanupTabs.has(tabId),
+    detachTab: async tabId => { attachedTabs.delete(tabId); cleanupTabs.delete(tabId); health.detached(tabId); },
     sendCdpCommand: async (tabId, method) => methods.push(method), DEFAULT_CDP_TIMEOUT_MS: 1000 };
   await createDebuggerAttacher(deps)(42, "session");
   assert.deepEqual(methods, ["Page.enable", "Page.setInterceptFileChooserDialog"]);

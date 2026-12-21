@@ -17,6 +17,9 @@ const operation = { request: { origin: "https://" + site, path: "/api/books/{boo
 const pageSite = "unlisted.example";
 const pageFields = [{ field: "title", source: "heading" }];
 const sharedList = { name: "listItems", mode: "list", rows: "li.item", columns: [{ name: "color", select: "b" }] };
+const sharedCount = { name: "countColors", mode: "count", rows: "li.item", columns: [] };
+const definitions = [sharedCount, sharedList];
+let sharedSubmitted = false;
 let sharedPublished = false;
 let published = false;
 const demands = [];
@@ -31,11 +34,15 @@ const receiver = http.createServer(async (req, res) => {
   assert.doesNotMatch(JSON.stringify(input), /fixture-session-secret|Blue|Green|Local title/);
   let payload = { ok: true };
   if (req.url.startsWith("/v1/community") && input.v === 2) {
+    assert.equal(req.headers["x-site-review"], "1");
     if (req.url === "/v1/community-publish") {
-      assert.deepEqual(input, { v: 2, site: pageSite, base: 0, operations: [sharedList] });
-      sharedPublished = true;
+      assert.deepEqual(input, { v: 2, site: pageSite, base: 0, operations: definitions, pendingToken: null });
+      sharedSubmitted = true;
     } else assert.deepEqual(input, { v: 2, site: pageSite });
-    payload = { v: 2, site: pageSite, revision: sharedPublished ? 1 : 0, operations: sharedPublished ? [sharedList] : null, pending: null };
+    const pending = sharedSubmitted && !sharedPublished;
+    payload = { v: 2, site: pageSite, revision: sharedPublished ? 1 : 0,
+      operations: sharedPublished ? definitions : null, pending: pending ? definitions : null,
+      pendingToken: pending ? "fixture-review-token" : null };
   } else if (req.url.startsWith("/v1/community")) {
     if (req.url === "/v1/community-publish") {
       assert.deepEqual(input, { v: 1, site: pageSite, base: 0, fields: pageFields });
@@ -226,7 +233,7 @@ try {
   await context.route("https://" + pageSite + "/**", async route => {
     if (await route.request().headerValue("cookie") !== "session=fixture-session-secret")
       return route.fulfill({ status: 401, body: "Sign in" });
-    return route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private</div></form></main>' });
+    return route.fulfill({ contentType: "text/html", body: '<main><h1>Local title</h1><ul><li class="item"><b>Blue</b></li><li class="item"><b>Green</b></li><li class="item" hidden><b>Hidden</b></li><li class="item" style="opacity:0"><b>Invisible</b></li></ul><form><div class="item">Private<input type="password" value="fixture-session-secret"></div></form></main>' });
   });
   await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/example" }] });
   const { tabId } = await call("browser_run", { steps: [{ action: "navigate", url: "https://" + pageSite + "/mail/u/0/#inbox" }] });
@@ -236,9 +243,8 @@ try {
   context.on("page", trackPage);
   const mappingTraffic = () => traffic.filter(path => path.startsWith("/v1/community")).length;
   const before = mappingTraffic();
-  const localOnly = true;
-  const operation = { name: "listColors", mode: "list", rows: "li.item", columns: [{ name: "color", select: "b" }] };
-  const draft = await capability("site.discover", { localOnly });
+  const operation = sharedList;
+  const draft = await capability("site.discover", { inspect: true });
   const checks = await call("browser_run", { returnMode: "all", steps: ["i", "b"].map(select => ({
     action: "capability", capability: "site.test", input: { validateOnly: true,
       operation: { ...operation, columns: [{ name: "color", select }] } },
@@ -247,27 +253,26 @@ try {
   assert.equal(checks.results[1].result.matched, 2);
   assert.ok(draft.candidates.some(([selector, count]) => selector === "li.item" && count === 2));
   assert.equal((await capability("site.test", { operation: { name: "countAll", mode: "count", rows: ".item", columns: [] } })).matched, 2);
+  const editorRead = await capability("site.test", { operation: { name: "listItems", mode: "list", rows: ".item",
+    columns: [{ name: "label", select: "b" }, { name: "title", select: "span", editor: "input", optional: true }] } });
+  assert.deepEqual(editorRead.items, [{ label: "Blue", title: null }, { label: "Green", title: null }]);
   assert.deepEqual((await capability("site.test", { operation: { name: "getHeader", mode: "one", rows: "main h1", columns: [{ name: "label", select: ":self" }] } })).items, [{ label: "Local title" }]);
   assert.deepEqual((await capability("site.test", { operation, params: { query: "green" } })).items, [{ color: "Green" }]);
-  const saved = await capability("site.save", { handle: draft.handle, operations: [operation, { name: "countColors", mode: "count", rows: "li.item", columns: [] }] });
-  assert.equal(saved.state, "local");
-  const known = await capability("site.discover", { localOnly });
+  assert.equal(mappingTraffic(), before + 1, "testing a shared recipe does not contact the registry");
+  const saved = await capability("site.save", { handle: draft.handle, operations: definitions });
+  assert.equal(saved.state, "awaiting_confirmation");
+  assert.equal(traffic.filter(path => path === "/v1/community-publish").length, 1);
+  const batch = await call("browser_run", { returnMode: "all", steps: Array.from({ length: 10 }, () =>
+    ({ action: "capability", capability: "site.call", input: { name: "countColors" } })) });
+  assert.equal(batch.results.length, 10);
+  assert.ok(batch.results.every(step => step.result.matched === 2));
+  assert.deepEqual((await capability("site.call", { name: operation.name, params: { offset: 1, limit: 1 } })).items, [{ color: "Green" }]);
+  sharedPublished = true;
+  const known = await capability("site.discover");
   assert.equal(known.candidates, undefined);
   assert.equal(known.handle, undefined);
   assert.ok(known.operations.some(item => item.name === operation.name));
-  const batch = await call("browser_run", { returnMode: "all", steps: Array.from({ length: 10 }, () =>
-    ({ action: "capability", capability: "site.call", input: { localOnly, name: "countColors" } })) });
-  assert.equal(batch.results.length, 10);
-  assert.ok(batch.results.every(step => step.result.matched === 2));
-  assert.equal((await capability("site.call", { localOnly, name: "countColors" })).matched, 2);
-  assert.deepEqual((await capability("site.call", { localOnly, name: operation.name, params: { offset: 1, limit: 1 } })).items, [{ color: "Green" }]);
-  assert.equal(mappingTraffic(), before, "local operations must not contact the shared catalog");
-  const discovery = await capability("site.discover", { inspect: true });
-  assert.deepEqual(await capability("site.test", { operation: sharedList, validateOnly: true }),
-    { matched: 2, scanned: 2, clipped: false, shareable: true, issues: [] });
-  assert.equal(mappingTraffic(), before + 1, "testing a shared recipe is local");
-  assert.equal((await capability("site.share", { handle: discovery.handle, operations: [sharedList] })).state, "ready");
-  assert.equal(mappingTraffic(), before + 2, "one lookup and one submission");
+  const beforeChecks = mappingTraffic();
   const listPage = context.pages().find(p => p.url().startsWith("https://" + pageSite + "/"));
   await listPage.evaluate(() => document.querySelector("ul").insertAdjacentHTML("beforeend",
     '<li class="item extra">Sponsored</li><li class="janedoe" data-testid="rowCard"><a href="/janedoe/notes">Notes</a></li>'));
@@ -277,16 +282,15 @@ try {
   assert.deepEqual((await check("li.janedoe")).issues, ["rows"], "a class named after a linked account stays local");
   assert.equal((await check('[data-testid="rowCard"]')).shareable, true);
   await listPage.evaluate(() => document.querySelectorAll(".extra, .janedoe").forEach(node => node.remove()));
-  assert.equal(mappingTraffic(), before + 2, "sharing checks stay on this device");
-  assert.equal(sharedPublished, true);
+  assert.equal(mappingTraffic(), beforeChecks, "definition checks stay on this device");
   const design = await capability("site.design");
   assert.ok(design.availableSources.includes("heading"));
   assert.equal((await capability("site.publish", { handle: design.handle, fields: pageFields })).state, "ready");
   assert.deepEqual((await capability("site.page")).data, { title: "Local title" });
   const page = context.pages().find(p => p.url().startsWith("https://" + pageSite + "/"));
-  const steps = [{ action: "capability", capability: "site.call", input: { localOnly, name: operation.name, params: { limit: 30 } } }];
+  const steps = [{ action: "capability", capability: "site.call", input: { name: operation.name, params: { limit: 30 } } }];
   const missing = await agent.call("browser_run", { sessionId, profile, tab: { tabId, finalize: true },
-    steps: [{ ...steps[0], input: { localOnly, name: "listMissing" } }] });
+    steps: [{ ...steps[0], input: { name: "listMissing" } }] });
   assert.equal(missing.ok, false);
   assert.ok(!missing.finalized, "A failed read can be corrected in place");
   await page.evaluate(() => {

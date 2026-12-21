@@ -127,8 +127,12 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
   if (route === "forget-patterns") {
     if (!validPatternBatch(input, Date.now(), true)) throw Error("SITE_INVALID_WITHDRAWAL");
   } else if (registryOrigin !== configuredRegistryOrigin()) throw Error("SITE_DESTINATION_CHANGED");
-  if ((route === "community" || route === "community-publish") &&
-      !z.object({ site: communitySite }).safeParse(input).success) throw Error("SITE_PRIVATE_HOST");
+  let communityReview = false;
+  if (route === "community" || route === "community-publish") {
+    const request = z.object({ site: communitySite, v: z.unknown().optional() }).safeParse(input);
+    if (!request.success) throw Error("SITE_PRIVATE_HOST");
+    communityReview = request.data.v === 2;
+  }
   const pub = createPublicKey(key).export({ format: "jwk" });
   const owner = Buffer.concat([
     Buffer.from([4]),
@@ -152,6 +156,7 @@ export async function signedRegistryRequest(registryOrigin: string, route: ReadR
       "X-Time": stamp,
       "X-Install": owner,
       "X-Nonce": nonce,
+      ...(communityReview && { "X-Site-Review": "1" }),
     },
   }, body);
   const chunks: Buffer[] = [];

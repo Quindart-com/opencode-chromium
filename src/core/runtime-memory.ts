@@ -100,7 +100,8 @@ export class RuntimeMemory extends RuntimeInteraction {
           return { filled: fields.length, fields };
         }
         case "type": {
-          if (target.nodeId || target.selector || target.ref !== undefined) return this.editTarget(target, tabId, "append", step.value, session.sessionId, chainId, stepIndex);
+          if (target.nodeId || target.selector || target.ref !== undefined || target.x !== undefined || target.y !== undefined)
+            return this.editTarget(target, tabId, "append", step.value, session.sessionId, chainId, stepIndex);
           return this.invoke("browser_type", ({ tabId, text: step.value }), session.sessionId);
         }
         case "press": return this.invoke("browser_keypress", ({ tabId, key: step.key, nodeId: target.nodeId, selector: target.selector, frameId: target.frameId }), session.sessionId);
@@ -134,6 +135,8 @@ export class RuntimeMemory extends RuntimeInteraction {
       return await this.operationScope.run({ ...this.operationScope.getStore(), frameId: target.frameId ?? nodeFrameId(target.nodeId) ?? this.operationScope.getStore()?.frameId, ...(step.inputMode ? { inputMode: step.inputMode } : {}) }, dispatch);
     } catch (error) {
       if (record(error).code === "STALE_TARGET") throw error;
+      // Search can resolve to a different control after the page changes.
+      if (!READ_ACTIONS.has(step.action) && step.target?.query) throw error;
       if (errorDetails(error).uncertain || !isStaleTargetError(error) || (!step.target?.selector && !step.target?.query)) throw error;
       target = await this.resolveTarget({ ...step, target: { ...step.target, nodeId: undefined } }, tabId, prior, session.sessionId);
       return this.operationScope.run({ ...this.operationScope.getStore(), frameId: target.frameId ?? nodeFrameId(target.nodeId) ?? this.operationScope.getStore()?.frameId, ...(step.inputMode ? { inputMode: step.inputMode } : {}) }, dispatch);
