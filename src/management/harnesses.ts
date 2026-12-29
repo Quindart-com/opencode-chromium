@@ -55,7 +55,9 @@ export function detectHarnesses(home = os.homedir(), { versions = true, dir = ru
     if (id === "opencode" && !process.env[harnessEnv(id, "CONFIG")] && fs.existsSync(filePath + "c")) filePath += "c";
     const override = process.env[harnessEnv(id, "EXECUTABLE")];
     const executableOnPath = definition.command && !override ? findExecutable(definition.command) : null;
-    const binary = override ? existingFile(override) : executableOnPath ?? (id === "windsurf" ? findExecutable("devin-desktop") : null);
+    const t3Home = process.env.T3CODE_HOME?.trim() || path.join(home, ".t3");
+    const binary = override ? existingFile(override) : executableOnPath ?? (id === "windsurf" ? findExecutable("devin-desktop") :
+      id === "t3" ? existingFile(path.join(t3Home, "bin", process.platform === "win32" ? "t3.cmd" : "t3")) : null);
     const editor = Boolean(definition.desktop) && "standaloneMcp" in definition && id !== "antigravity";
     let guiInstalled = false;
     if (!override && definition.desktop && (!editor || !binary)) {
@@ -71,6 +73,18 @@ export function detectHarnesses(home = os.homedir(), { versions = true, dir = ru
           const root = path.join(local, "AnthropicClaude");
           try { guiInstalled = !!existingFile(path.join(root, executable)) || fs.readdirSync(root).filter(name => /^app-\d/.test(name)).some(name => !!existingFile(path.join(root, name, executable))); } catch { /* No Squirrel installation. */ }
         }
+      }
+    }
+    if (!override && id === "t3" && !guiInstalled) {
+      if (process.platform === "win32") {
+        const local = process.env.LOCALAPPDATA;
+        if (local) for (const root of [path.join(local, "Programs", "t3code"), path.join(local, "t3code")]) {
+          try { if (fs.readdirSync(root).some(name => /^t3 code.*\.exe$/i.test(name))) { guiInstalled = true; break; } } catch { /* No T3 Code desktop installation. */ }
+        }
+      } else if (process.platform === "darwin") {
+        guiInstalled = ["/Applications", path.join(home, "Applications")].some(root => fs.existsSync(path.join(root, "T3 Code.app")));
+      } else {
+        try { guiInstalled = fs.readdirSync(path.join(home, ".local", "share", "applications")).some(name => /^t3.*\.desktop$/i.test(name)); } catch { /* No T3 Code desktop entry. */ }
       }
     }
     const config = fs.existsSync(filePath), installed = supported && !!(binary || guiInstalled);

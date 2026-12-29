@@ -78,6 +78,7 @@ If you already ran `setup --all`, you can [try the examples](#examples). To conn
 | <img src="assets/readme/apps/claude-desktop.png" width="20" height="20" align="center" alt=""> &nbsp;Claude Desktop (Windows and macOS) | `npx -y opencode-chromium@latest setup --targets claude-desktop` |
 | <img src="assets/readme/apps/antigravity.png" width="20" height="20" align="center" alt=""> &nbsp;[Google Antigravity](docs/universal-clients.md#google-antigravity) | `npx -y opencode-chromium@latest setup --targets antigravity` |
 | <img src="assets/readme/apps/dsh.png" width="20" height="20" align="center" alt=""> &nbsp;[DeepSeek Harness](docs/universal-clients.md#deepseek-harness) | `npx -y opencode-chromium@latest setup --targets dsh` |
+| <img src="assets/readme/apps/t3.png" width="20" height="20" align="center" alt=""> &nbsp;[T3 Code](docs/universal-clients.md#t3-code) | `npx -y opencode-chromium@latest setup --targets t3` |
 | <img src="assets/readme/apps/cursor.png" width="20" height="20" align="center" alt=""> &nbsp;Cursor | `npx -y opencode-chromium@latest setup --targets cursor` |
 | <img src="assets/readme/apps/windsurf.png" width="20" height="20" align="center" alt=""> &nbsp;[Windsurf / Devin Desktop](docs/universal-clients.md#windsurf-and-devin-desktop) | `npx -y opencode-chromium@latest setup --targets windsurf` |
 | <img src="assets/readme/apps/vscode.png" width="20" height="20" align="center" alt=""> &nbsp;[VS Code](docs/universal-clients.md#vs-code) | `npx -y opencode-chromium@latest setup --targets vscode` |

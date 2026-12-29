@@ -14,6 +14,9 @@ Their use does not imply endorsement or partnership.
   Copyright Devicon contributors. MIT License. Claude Code is an Anthropic trademark.
 - Claude Desktop icon: https://github.com/simple-icons/simple-icons/blob/develop/icons/claude.svg
   CC0-1.0; the Claude mark is an Anthropic trademark.
+- T3 Code icon: T3 Code desktop app icon from the installed application bundle
+  (server.asar, apps/server/dist/client/icon-192x192.png). Copyright T3 Tools Inc.
+  MIT License; the T3 Code mark is a T3 Tools trademark.
 
 MIT License
 
