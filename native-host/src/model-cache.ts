@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export function modelDataDir(kind: "semantic" | "visual", configured: string | undefined) {
+export function modelDataDir(kind: "semantic" | "visual" | "onejev", configured: string | undefined) {
   if (configured) return path.resolve(configured);
   if (process.platform === "win32" && process.env.LOCALAPPDATA) {
     return path.join(process.env.LOCALAPPDATA, "OpenCodeBrowser", kind);

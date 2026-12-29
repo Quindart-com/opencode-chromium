@@ -26,30 +26,52 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          persist-credentials: false
           fetch-depth: 2
+      - name: Start downloading and copying pinned Ladybird
+        shell: bash
+        run: |
+          (
+            set +e
+            (
+              set -euo pipefail
+              cd "$RUNNER_TEMP"
+              rm -rf ladybird-mount "Ladybird Test" ladybird.dmg
+              mkdir ladybird-mount "Ladybird Test"
+              curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://download.ladybird.org/macos/2026.51.1/ladybird-2026.51.1-macOS-arm64.dmg -o ladybird.dmg
+              echo '7a7834b15ea0b2f65c9be26799f580efdae5d62b362d45bcf95695a949612b09  ladybird.dmg' | shasum -a 256 --check
+              hdiutil attach ladybird.dmg -mountpoint "$PWD/ladybird-mount" -nobrowse -readonly
+              detach() { hdiutil detach "$PWD/ladybird-mount" >/dev/null 2>&1 || true; }
+              trap detach EXIT
+              ditto ladybird-mount/Ladybird.app "Ladybird Test/Ladybird.app"
+            ) > "$RUNNER_TEMP/ladybird-macos-prep.log" 2>&1
+            echo $? > "$RUNNER_TEMP/ladybird-macos-prep.status"
+          ) > /dev/null 2>&1 < /dev/null &
       - uses: ./.github/actions/ci-dependencies
       - uses: ./.github/actions/pack-ci-candidate
       - name: Install the packaged consumer
         run: |
           npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./*.tgz
           echo "LADYBIRD_TEST_PACKAGE=$RUNNER_TEMP/ladybird-consumer/node_modules/opencode-chromium" >> "$GITHUB_ENV"
+      - name: Wait for the Ladybird download and copy
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 180); do [[ -f "$RUNNER_TEMP/ladybird-macos-prep.status" ]] && break; sleep 1; done
+          cat "$RUNNER_TEMP/ladybird-macos-prep.log" || true
+          test -f "$RUNNER_TEMP/ladybird-macos-prep.status"
+          test "$(cat "$RUNNER_TEMP/ladybird-macos-prep.status")" = 0
       - name: Test pinned Ladybird alpha
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          mkdir ladybird-mount "Ladybird Test"
-          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://download.ladybird.org/macos/2026.51.1/ladybird-2026.51.1-macOS-arm64.dmg -o ladybird.dmg
-          echo '7a7834b15ea0b2f65c9be26799f580efdae5d62b362d45bcf95695a949612b09  ladybird.dmg' | shasum -a 256 --check
-          hdiutil attach ladybird.dmg -mountpoint "$PWD/ladybird-mount" -nobrowse -readonly
-          trap 'hdiutil detach "$PWD/ladybird-mount"' EXIT
-          ditto ladybird-mount/Ladybird.app "Ladybird Test/Ladybird.app"
-          app="$PWD/Ladybird Test/Ladybird.app/Contents"
-          export LADYBIRD_TEST_DRIVER
-          LADYBIRD_TEST_DRIVER=$(find "$app" -type f \( -name ladybird-driver -o -name WebDriver \) -print -quit)
-          if [[ ! -x "$LADYBIRD_TEST_DRIVER" ]]; then
+          app="$RUNNER_TEMP/Ladybird Test/Ladybird.app/Contents"
+          driver=$(find "$app" -type f \( -name ladybird-driver -o -name WebDriver \) -print -quit)
+          if [[ ! -x "$driver" ]]; then
             echo "::error::No executable Ladybird driver found in the macOS bundle"
             ls -la "$app/MacOS"
             exit 1
           fi
-          node "$GITHUB_WORKSPACE/scripts/verify-ladybird.js"
+          LADYBIRD_TEST_DRIVER="$driver" node "$GITHUB_WORKSPACE/scripts/verify-ladybird.js"

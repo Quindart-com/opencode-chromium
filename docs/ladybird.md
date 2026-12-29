@@ -28,7 +28,6 @@ These CLI commands apply to the runtime shared by the agent apps and browser pro
 
 | Setting | Commands |
 | --- | --- |
-| Diagnostics | `diagnostics status`, `diagnostics on`, `diagnostics off` and `diagnostics summary` control and inspect the local tool journal. |
 | Managed runtime updates | `updates status`, `updates on` and `updates off` inspect or change automatic updates after setup. Install Ladybird itself through its distributor. |
 | Action Memory | `memory enable`, `memory pause`, `memory resume`, `memory disable` and `memory status` use the same local store as the extension. Ladybird records eligible steps under the `ladybird` profile. |
 | Decision provider | `providers status` and `providers configure --help` show the runtime-wide provider and text-sharing settings used for eligible saved-recipe selection. Ladybird page search uses the local lexical implementation. |

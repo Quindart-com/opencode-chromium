@@ -170,7 +170,7 @@ export class RpcRelay {
       if (message.id !== undefined) await this.#writeClientError(socket, message.id, -32000, "Reload the updated extension to enable upload confirmation; no files were uploaded");
       return;
     }
-    if (message.method?.startsWith("repositoryStar.") || ["telemetry.status", "telemetry.configure", "telemetry.extensionLifecycle"].includes(message.method ?? "") || message?.method?.startsWith("connections.") || message?.method?.startsWith("uploads.") || message?.method?.startsWith("firefox.") || message?.method?.startsWith("runtime.update")) {
+    if (message.method?.startsWith("repositoryStar.") || message.method === "telemetry.extensionLifecycle" || message?.method?.startsWith("connections.") || message?.method?.startsWith("uploads.") || message?.method?.startsWith("firefox.") || message?.method?.startsWith("runtime.update")) {
       if (message.id !== undefined) await this.#writeClientError(socket, message.id, -32000, "This operation is restricted to the extension");
       return;
     }

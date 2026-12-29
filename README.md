@@ -78,6 +78,7 @@ If you already ran `setup --all`, you can [try the examples](#examples). To conn
 | <img src="assets/readme/apps/claude-desktop.png" width="20" height="20" align="center" alt=""> &nbsp;Claude Desktop (Windows and macOS) | `npx -y opencode-chromium@latest setup --targets claude-desktop` |
 | <img src="assets/readme/apps/antigravity.png" width="20" height="20" align="center" alt=""> &nbsp;[Google Antigravity](docs/universal-clients.md#google-antigravity) | `npx -y opencode-chromium@latest setup --targets antigravity` |
 | <img src="assets/readme/apps/dsh.png" width="20" height="20" align="center" alt=""> &nbsp;[DeepSeek Harness](docs/universal-clients.md#deepseek-harness) | `npx -y opencode-chromium@latest setup --targets dsh` |
+| <img src="assets/readme/apps/t3.png" width="20" height="20" align="center" alt=""> &nbsp;[T3 Code](docs/universal-clients.md#t3-code) | `npx -y opencode-chromium@latest setup --targets t3` |
 | <img src="assets/readme/apps/cursor.png" width="20" height="20" align="center" alt=""> &nbsp;Cursor | `npx -y opencode-chromium@latest setup --targets cursor` |
 | <img src="assets/readme/apps/windsurf.png" width="20" height="20" align="center" alt=""> &nbsp;[Windsurf / Devin Desktop](docs/universal-clients.md#windsurf-and-devin-desktop) | `npx -y opencode-chromium@latest setup --targets windsurf` |
 | <img src="assets/readme/apps/vscode.png" width="20" height="20" align="center" alt=""> &nbsp;[VS Code](docs/universal-clients.md#vs-code) | `npx -y opencode-chromium@latest setup --targets vscode` |
@@ -115,19 +116,10 @@ The same tools work across clients. See [reading pages](docs/mcp.md#reading-page
 <a id="a-calmer-operating-panel"></a>
 <a id="extension-panel"></a>
 <a id="site-apis"></a>
-<a id="anonymous-diagnostics"></a>
 
 ## Privacy
 
-Search and [Action Memory](docs/action-memory.md) run on your machine. Use **Settings** in the extension to manage memory retention, uploads, and sharing.
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| [Cloud decision assistance](docs/DECISION-PROVIDERS.md) | Off | Lets Jev or Luna help choose a page control. Screenshot sharing requires separate permission. |
-| [Site APIs](docs/action-memory.md#named-page-operations) | Off | Enables public reads and submits saved site definitions for maintainer review. With Action Memory recording, successful reads can also contribute usage counts. |
-| [Anonymous diagnostics](docs/telemetry.md) | On where permitted | Sends reliability counters through Cloudflare Zaraz to Google Analytics. Firefox also requires the optional technical-data permission. |
-
-[Privacy policy](docs/PRIVACY.md) · [Security model](docs/security.md)
+Search and Action Memory run locally on your machine. See the [Privacy Policy](docs/PRIVACY.md) and [Security model](docs/security.md) for details.
 
 <a id="manage-and-troubleshoot"></a>
 
@@ -188,6 +180,6 @@ Across five trials on local test pages, the evaluation build verified **140 of 1
 
 The chart counts package downloads. One person may download the package multiple times.
 
-[![npm version](assets/npm-version.svg)](https://www.npmjs.com/package/opencode-chromium) · [Glama](https://glama.ai/mcp/servers/Quindart-com/opencode-chromium) · [Serverdex](https://serverdex.io/server/io-github-quindart-com-opencode-chromium?utm_source=badge) · [MCP Servers](https://mcpservers.org/servers/quindart-com/opencode-chromium)
+[![npm version](assets/npm-version.svg)](https://www.npmjs.com/package/opencode-chromium) · [Glama](https://glama.ai/mcp/servers/Quindart-com/opencode-chromium) · [Serverdex](https://serverdex.io/server/io-github-quindart-com-opencode-chromium) · [MCP Servers](https://mcpservers.org/servers/quindart-com/opencode-chromium)
 
 </details>

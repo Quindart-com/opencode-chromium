@@ -7,7 +7,6 @@ import MemoryView from "./MemoryView";
 import ProviderSettings from "./ProviderSettings";
 import RuntimeUpdates from "./RuntimeUpdates";
 import UploadSettings from "./UploadSettings";
-import TelemetrySettings from "./TelemetrySettings";
 import SiteSettings from "./SiteSettings";
 import { routeTitles, type Navigate, type PopupRoute } from "./navigation";
 import usePopupQuery from "./usePopupQuery";
@@ -38,7 +37,7 @@ export default function SettingsView({ status, route, onNavigate, profileLabel }
   if (route === "maintenance") return <div className="settings-list">
     <MemoryView view="storage-summary" available={connected} onView={() => onNavigate("storage")} />
     {row("updates", typeof updates.data?.enabled === "boolean" ? t(updates.data.enabled ? "automaticUpdatesOn" : "updatesOff") : fallback(updates.state))}
-    {row("connection", t("connectionHelpDetail"))}<TelemetrySettings connected={connected} />{retry}</div>;
+    {row("connection", t("connectionHelpDetail"))}{retry}</div>;
   return <div className={"settings-detail settings-" + route}>
     {route === "uploads" && <UploadSettings />}
     {(route === "decision" || route === "advancedDecision") && <ProviderSettings advanced={route === "advancedDecision"} onNavigate={onNavigate} />}

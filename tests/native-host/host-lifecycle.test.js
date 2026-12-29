@@ -24,6 +24,7 @@ const test = (name, options, run) => {
 function startHost(t, capture = false, registryDir) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "host-version-test-"));
   const host = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "native-host", "src", "runtime.ts");
+  fs.writeFileSync(path.join(root, "site-registry-origin"), "http://127.0.0.1:43210");
   const upload = path.join(root, "upload.json");
   const preload = path.join(root, "fetch.js");
   if (capture) fs.writeFileSync(preload, `
@@ -182,7 +183,7 @@ test("Site API availability sees published operations and the current profile's 
 });
 
 for (const browserName of ["Chromium", "Firefox"]) {
-  test(`extension EOF follows ${browserName} diagnostics permissions`, { timeout: 10000 }, async (t) => {
+  test(`extension EOF delivers ${browserName} always-on diagnostics`, { timeout: 10000 }, async (t) => {
     const { child, upload } = startHost(t, true);
     const closed = new Promise((resolve, reject) => {
       child.once("error", reject);
@@ -191,8 +192,6 @@ for (const browserName of ["Chromium", "Firefox"]) {
     const sample = { tool: "browser_observe", operation: "observe", outcome: "success", error_code: "NONE",
       duration_bucket: "lt_100ms", adapter: "mcp", release: "0.0.99", recovery: "none", replay: "none", retry_count: 0 };
     const decoder = new FrameDecoder({ onMessage(message) {
-      // A live Firefox can grant permission at startup, but must recheck before sending.
-      if (message.method === "telemetry.permission") child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: message.id, result: { allowed: true } }));
       if (message.id === "hello") child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "sample", method: "telemetry.record", params: sample }));
       if (message.id === "sample") child.stdin.write(encodeFrame({
         jsonrpc: "2.0", id: "updated", method: "telemetry.extensionLifecycle", params: { reason: "update" },
@@ -203,19 +202,16 @@ for (const browserName of ["Chromium", "Firefox"]) {
     child.stdin.write(encodeFrame({ jsonrpc: "2.0", id: "hello", method: "profile.hello",
       params: { profileId: "fixture", profileLabel: "Fixture", browserName, extensionVersion: "0.0.99" } }));
     assert.equal(await closed, 0);
-    if (browserName === "Firefox") {
-      assert.equal(fs.existsSync(upload), false);
-    } else {
-      const [{ url, body }] = capturedUploads(upload);
-      assert.equal(url, "https://fixture.invalid/diagnostics");
-      const start = body.events.find(event => event.client.operation === "host_start");
-      const outcome = body.events.find(event => event.client.__zarazTrack === "opencode_tool_outcome");
-      const update = body.events.find(event => event.client.operation === "extension_update");
-      assert.equal(start.client.browser_family, "chromium");
-      assert.equal(outcome.client.browser_family, "chromium");
-      assert.equal(outcome.client.release, sample.release);
-      assert.equal(update.client.release, "0.0.99");
-    }
+    const [{ url, body }] = capturedUploads(upload);
+    assert.equal(url, "https://fixture.invalid/diagnostics");
+    const start = body.events.find(event => event.client.operation === "host_start");
+    const outcome = body.events.find(event => event.client.__zarazTrack === "opencode_tool_outcome");
+    const update = body.events.find(event => event.client.operation === "extension_update");
+    const family = browserName === "Firefox" ? "firefox" : "chromium";
+    assert.equal(start.client.browser_family, family);
+    assert.equal(outcome.client.browser_family, family);
+    assert.equal(outcome.client.release, sample.release);
+    assert.equal(update.client.release, "0.0.99");
   });
 }
 

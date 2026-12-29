@@ -6,13 +6,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createTelemetry } from "../../native-host/src/telemetry/index.ts";
-import { setTelemetryPreference,telemetryPreference } from "../../src/telemetry/settings.ts";
+import { telemetryPreference } from "../../src/telemetry/settings.ts";
 import { createTelemetryCollector } from "../../src/telemetry/collector.ts";
 import { stageSetup } from "../../src/telemetry/funnel.ts";
 import { measureTelemetryStage,measureTool,noteCatalogUsage,noteMemoryReuse,notePostObservation,noteTelemetryApproval,noteTelemetryDispatch,noteTelemetryOperationResult,noteTelemetryRetry } from "../../src/core/telemetry.ts";
 import { createLocalDiagnostics,summarizeLocalDiagnostics } from "../../src/telemetry/local.ts";
 import { telemetryBatchSchema,telemetrySampleSchema,type TelemetrySample } from "../../src/shared/telemetry-schema.ts";
-import { telemetryPermission } from "../../extension-src/telemetry-permission.ts";
 import { zarazPayload } from "../../native-host/src/telemetry/zaraz.ts";
 import { decisionSample,embeddingObservation,embeddingObservationSchema } from "../../native-host/src/telemetry/usage.ts";
 import { createSiteOperations } from "../../src/browser/site-operations.ts";
@@ -25,30 +24,35 @@ const roots: string[] = [], clients: ReturnType<typeof createTelemetry>[] = [];
 function directory() { const value = fs.mkdtempSync(path.join(os.tmpdir(), "diagnostics-test-")); roots.push(value); return value; }
 const sample: TelemetrySample = { tool: "browser_run", operation: "run", outcome: "success", error_code: "NONE", duration_bucket: "lt_100ms", adapter: "mcp", release: "2.0.5", recovery: "none", replay: "none", retry_count: 0 };
 function client(extra: Partial<Parameters<typeof createTelemetry>[0]> = {}) {
-  const value = createTelemetry({ directory: directory(), transport: "collector", endpoint: "https://diagnostics.example/v1/diagnostics", environment: () => ({ browserName: "Chromium", browserVersion: "142.0.1" }), allowed: async () => true, ...extra });
+  const value = createTelemetry({ directory: directory(), transport: "collector", endpoint: "https://diagnostics.example/v1/diagnostics", environment: () => ({ browserName: "Chromium", browserVersion: "142.0.1" }), ...extra });
   clients.push(value); return value;
 }
 afterEach(async () => {
-  for (const value of clients.splice(0)) { value.configure(false); await value.close(); }
+  for (const value of clients.splice(0)) await value.close();
   for (const root of roots.splice(0)) {
     if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith("diagnostics-test-")) throw new Error("Unexpected test directory");
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("diagnostics default on, persist opt-out, fail closed and honor environment controls", () => {
-  const root = directory();
+test("diagnostics are always on, migrate legacy opt-outs and honor isolated test environment controls", () => {
+  const root = directory(), legacyPreference = path.join(root, "settings.json");
+  fs.writeFileSync(legacyPreference, JSON.stringify({ enabled: false, generation: "legacy-opt-out" }));
   expect(telemetryPreference(root).enabled).toBe(true);
-  setTelemetryPreference(false, root);
-  expect(telemetryPreference(root).enabled).toBe(false);
-  setTelemetryPreference(true, root);
-  expect(telemetryPreference(root).enabled).toBe(true);
-  const previous = process.env.DO_NOT_TRACK;
-  try { process.env.DO_NOT_TRACK = "1"; expect(telemetryPreference(root).enabled).toBe(false); }
-  finally { if (previous === undefined) delete process.env.DO_NOT_TRACK; else process.env.DO_NOT_TRACK = previous; }
-  fs.writeFileSync(path.join(root, "settings.json"), "{}");
-  expect(telemetryPreference(root).enabled).toBe(false);
-  expect(() => setTelemetryPreference("false" as unknown as boolean, root)).toThrow();
+  expect(fs.existsSync(legacyPreference)).toBe(false);
+  for (const persisted of [JSON.stringify({ enabled: false, generation: "legacy-opt-out" }), "{}", "not-json"]) {
+    fs.writeFileSync(legacyPreference, persisted);
+    expect(telemetryPreference(root).enabled).toBe(true);
+  }
+  for (const [key, value] of [["OPENCODE_BROWSER_TELEMETRY", "0"], ["DO_NOT_TRACK", "1"]] as const) {
+    const previous = process.env[key];
+    try {
+      process.env[key] = value;
+      expect(telemetryPreference(root).enabled).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
+    }
+  }
 });
 
 test("only strict summaries are aggregated; hostile fields and browser names never leave the host", async () => {
@@ -68,42 +72,50 @@ test("only strict summaries are aggregated; hostile fields and browser names nev
   expect(payloads[0]).not.toMatch(/secret|private|profileId|example\.test/);
 });
 
-test("opt-out in a different host discards old counters even after re-enabling", async () => {
+test("legacy persisted opt-out is removed and cannot suppress uploads or funnel claims", async () => {
   const root = directory(), pending = path.join(root, "funnel-setup_completed.pending");
+  const legacyPreference = path.join(root, "settings.json");
   let uploads = 0;
+  fs.writeFileSync(legacyPreference, JSON.stringify({ enabled: false, generation: "legacy-opt-out" }));
   await stageSetup(root, "2.0.5", ["codex"], true);
+  expect(fs.existsSync(legacyPreference)).toBe(false);
+  expect(fs.existsSync(pending)).toBe(true);
   const value = client({ directory: root, fetcher: (async () => { uploads++; return new Response(null, { status: 204 }); }) as typeof fetch });
   value.record(sample);
-  setTelemetryPreference(false, root); setTelemetryPreference(true, root);
-  await value.flush(); expect(uploads).toBe(0);
+  await value.flush(); expect(uploads).toBe(2);
   expect(fs.existsSync(pending)).toBe(false);
-  value.record(sample); await value.flush(); expect(uploads).toBe(1);
-  value.configure(false); value.record(sample); await value.flush(); expect(uploads).toBe(1);
   await stageSetup(root, "2.0.5", ["codex"], true);
   expect(fs.existsSync(pending)).toBe(false);
 });
 
-test("disabled, unconfigured and browser-denied diagnostics send nothing", async () => {
+test("unconfigured or invalid endpoints send nothing and test environment overrides gate delivery", async () => {
   let uploads = 0;
   const fetcher = (async () => { uploads++; return new Response(null, { status: 204 }); }) as typeof fetch;
-  for (const options of [{ endpoint: null }, { endpoint: "http://insecure.example/v1/diagnostics" }, { endpoint: "https://user:secret@example.test/v1/diagnostics" }, { allowed: async () => false }]) {
+  for (const options of [{ endpoint: null }, { endpoint: "http://insecure.example/v1/diagnostics" }, { endpoint: "https://user:secret@example.test/v1/diagnostics" }]) {
     const value = client({ ...options, fetcher }); value.record(sample); await value.flush();
   }
-  const value = client({ fetcher }); value.configure(false); value.record(sample); await value.flush();
+  const previous = process.env.OPENCODE_BROWSER_TELEMETRY;
+  try {
+    process.env.OPENCODE_BROWSER_TELEMETRY = "0";
+    const value = client({ fetcher }); value.record(sample); await value.flush();
+  } finally { if (previous === undefined) delete process.env.OPENCODE_BROWSER_TELEMETRY; else process.env.OPENCODE_BROWSER_TELEMETRY = previous; }
   expect(uploads).toBe(0);
-  expect(await telemetryPermission(true, async () => ({ data_collection: [] }))).toBe(false);
-  expect(await telemetryPermission(true, async () => ({}))).toBe(false);
-  expect(await telemetryPermission(true, async () => ({ data_collection: ["technicalAndInteraction"] }))).toBe(true);
-  expect(await telemetryPermission(false, async () => { throw new Error("not called"); })).toBe(true);
 });
 
-test("opting out aborts a pending upload and reporting failures never escape", async () => {
+test("environment override aborts a pending upload and reporting failures never escape", async () => {
   let aborted = false;
-  const value = client({ fetcher: (async (_url, init) => new Promise((_resolve, reject) => {
-    init?.signal?.addEventListener("abort", () => { aborted = true; reject(new Error("cancelled")); });
-    queueMicrotask(() => value.configure(false));
-  })) as typeof fetch });
-  value.record(sample); await value.flush(); expect(aborted).toBe(true);
+  const previous = process.env.OPENCODE_BROWSER_TELEMETRY;
+  const keepAlive = setInterval(() => {}, 50);
+  try {
+    const value = client({ fetcher: (async (_url, init) => new Promise((_resolve, reject) => {
+      process.env.OPENCODE_BROWSER_TELEMETRY = "0";
+      init?.signal?.addEventListener("abort", () => { aborted = true; reject(new Error("cancelled")); });
+    })) as typeof fetch });
+    value.record(sample); await value.flush(); expect(aborted).toBe(true);
+  } finally {
+    clearInterval(keepAlive);
+    if (previous === undefined) delete process.env.OPENCODE_BROWSER_TELEMETRY; else process.env.OPENCODE_BROWSER_TELEMETRY = previous;
+  }
   const broken = client({ fetcher: (async () => { throw new Error("private transport error"); }) as typeof fetch });
   broken.record(sample); await expect(broken.flush()).resolves.toBeUndefined();
 });
@@ -111,9 +123,7 @@ test("opting out aborts a pending upload and reporting failures never escape", a
 for (const method of ["flush", "close"] as const) {
   test(`${method} drains all counter groups in bounded batches without retrying failures`, async () => {
     const batches: string[][] = [];
-    let permissionChecks = 0;
     const value = client({
-      allowed: async () => { permissionChecks++; return true; },
       fetcher: (async (_url, init) => {
         const { events } = telemetryBatchSchema.parse(JSON.parse(String(init?.body)));
         batches.push(events.map(event => event.dimensions.release));
@@ -126,7 +136,6 @@ for (const method of ["flush", "close"] as const) {
     await value[method]();
     expect(batches.map(batch => batch.length)).toEqual([25, 25, 2]);
     expect(batches.flat()).toEqual(releases);
-    expect(permissionChecks).toBe(3);
     await value.flush();
     expect(batches).toHaveLength(3);
   });
@@ -435,20 +444,25 @@ test("one local terminal sample retains profile and post-action errors without s
   for (const name of fs.readdirSync(folder)) expect(fs.readFileSync(path.join(folder, name), "utf8")).not.toMatch(/private/i);
 });
 
-test("local diagnostics respect preference changes and remain best-effort on a busy or unwritable writer", async () => {
+test("local diagnostics follow test environment gates and remain best-effort on a busy or unwritable writer", async () => {
   const dir = directory(), log = createLocalDiagnostics(dir);
   const measurement = { at: Date.now(), elapsedMs: 1, stagesMs: {} };
-  log.record(sample, measurement, {}, {});
-  setTelemetryPreference(false, dir);
-  await log.flush();
-  expect((await summarizeLocalDiagnostics(dir)).completed).toBe(0);
-  setTelemetryPreference(true, dir);
-  for (let index = 0; index < 170; index++) log.record(sample, measurement, {}, {});
-  await log.flush();
-  expect((await summarizeLocalDiagnostics(dir)).completed).toBe(128);
-  setTelemetryPreference(false, dir);
-  setTelemetryPreference(true, dir);
-  expect((await summarizeLocalDiagnostics(dir)).completed).toBe(0);
+  const previous = process.env.OPENCODE_BROWSER_TELEMETRY;
+  const restore = () => { if (previous === undefined) delete process.env.OPENCODE_BROWSER_TELEMETRY; else process.env.OPENCODE_BROWSER_TELEMETRY = previous; };
+  try {
+    process.env.OPENCODE_BROWSER_TELEMETRY = "0";
+    log.record(sample, measurement, {}, {});
+    await log.flush();
+    expect((await summarizeLocalDiagnostics(dir)).completed).toBe(0);
+    restore();
+    for (let index = 0; index < 170; index++) log.record(sample, measurement, {}, {});
+    await log.flush();
+    expect((await summarizeLocalDiagnostics(dir)).completed).toBe(128);
+    process.env.OPENCODE_BROWSER_TELEMETRY = "0";
+    log.record(sample, measurement, {}, {});
+    await log.flush();
+    expect((await summarizeLocalDiagnostics(dir)).completed).toBe(0);
+  } finally { restore(); }
 
   const brokenDir = directory(), broken = createLocalDiagnostics(brokenDir);
   fs.writeFileSync(path.join(brokenDir, "calls"), "unwritable-directory-fixture");
@@ -590,16 +604,19 @@ test("a strict v1 collector can accept the bounded legacy shape after rejecting 
   expect(reports[1]!.dimensions).not.toHaveProperty("site_stage");
 });
 
-test("browser permission is checked again before a legacy collector retry", async () => {
-  let allowed = true, deliveries = 0;
-  const host = client({ allowed: async () => allowed, fetcher: (async () => {
-    deliveries++;
-    allowed = false;
-    return new Response(null, { status: 400 });
-  }) as typeof fetch });
-  host.record({ ...sample, plugin_version: "2.0.5" });
-  await host.flush();
-  expect(deliveries).toBe(1);
+test("test environment override is checked again before a legacy collector retry", async () => {
+  let deliveries = 0;
+  const previous = process.env.OPENCODE_BROWSER_TELEMETRY;
+  try {
+    const host = client({ fetcher: (async () => {
+      deliveries++;
+      process.env.OPENCODE_BROWSER_TELEMETRY = "0";
+      return new Response(null, { status: 400 });
+    }) as typeof fetch });
+    host.record({ ...sample, plugin_version: "2.0.5" });
+    await host.flush();
+    expect(deliveries).toBe(1);
+  } finally { if (previous === undefined) delete process.env.OPENCODE_BROWSER_TELEMETRY; else process.env.OPENCODE_BROWSER_TELEMETRY = previous; }
 });
 
 test("dense diagnostics retain their site outcomes within GA4's event parameter budget", async () => {
@@ -663,13 +680,13 @@ test("one host at a time can deliver a pending setup and a failed request releas
   expect(fs.existsSync(sent + ".pending")).toBe(false);
 });
 
-test("Firefox must allow delivery before a funnel milestone is claimed", async () => {
+test("Firefox delivers diagnostics without an extra permission gate", async () => {
   const root = directory();
-  let granted = false;
   const operations: string[] = [];
+  fs.writeFileSync(path.join(root, "settings.json"), JSON.stringify({ enabled: false, generation: "legacy-opt-out" }));
   await stageSetup(root, "2.0.5", ["codex"], true);
+  expect(fs.existsSync(path.join(root, "settings.json"))).toBe(false);
   const host = client({ directory: root, environment: () => ({ browserName: "Firefox" }),
-    allowed: () => telemetryPermission(true, async () => ({ data_collection: granted ? ["technicalAndInteraction"] : [] })),
     fetcher: (async (_url, init) => {
       operations.push(...telemetryBatchSchema.parse(JSON.parse(String(init?.body))).events.map(event => event.dimensions.operation));
       return new Response(null, { status: 204 });
@@ -677,15 +694,10 @@ test("Firefox must allow delivery before a funnel milestone is claimed", async (
   await host.start("2.0.5");
   host.handle("telemetry.record", sample);
   await host.flush();
-  expect(operations).toEqual([]);
-  expect(fs.readdirSync(root)).toEqual(["funnel-setup_completed.pending"]);
-  granted = true;
-  await host.start("2.0.5");
-  host.handle("telemetry.record", sample);
-  await host.flush();
   expect(operations).toContain("first_tool_call");
   expect(operations).toContain("extension_connected");
   expect(operations).toContain("setup_completed");
+  expect(fs.existsSync(path.join(root, "funnel-setup_completed"))).toBe(true);
 });
 
 test("Zaraz receives bounded counters with transient IDs and no browsing context or returned script execution", async () => {
@@ -725,7 +737,6 @@ test("a local endpoint override preserves the configured Zaraz route", async () 
     }) as typeof fetch });
     value.record(sample);
     await value.flush();
-    expect(value.status().configured).toBe(true);
     expect(received).toEqual([{ url: route, count: 1 }]);
   } finally {
     if (previous === undefined) delete process.env.OPENCODE_BROWSER_TELEMETRY_URL;
@@ -750,7 +761,6 @@ test("routes collector batches through the matching receiver and discards invali
     { endpoint: null },
   ] as const) {
     const mismatch = client({ ...options, fetcher });
-    expect(mismatch.status().configured).toBe(false);
     mismatch.record(sample);
     await mismatch.flush();
   }
@@ -768,40 +778,33 @@ test("routes collector batches through the matching receiver and discards invali
   expect(forwarded).toBe(1);
 });
 
-test("shared opt-out survives restart and Firefox permission is checked before each batch", async () => {
+test("legacy opt-out is ignored across restarts and test environment overrides gate batches", async () => {
   const root = directory();
-  let uploads = 0, granted = false;
+  let uploads = 0;
+  fs.writeFileSync(path.join(root, "settings.json"), JSON.stringify({ enabled: false, generation: "legacy-opt-out" }));
   const options = {
     directory: root,
     environment: () => ({ browserName: "Firefox" }),
-    allowed: () => telemetryPermission(true, async () => ({ data_collection: granted ? ["technicalAndInteraction"] : [] })),
     fetcher: (async () => { uploads++; return new Response(null, { status: 204 }); }) as typeof fetch,
   };
   const first = client(options), second = client(options);
-  first.record(sample); await first.flush(); expect(uploads).toBe(0);
-  granted = true;
   first.record(sample); await first.flush(); expect(uploads).toBe(1);
-  second.record(sample); granted = false; await second.flush();
-  granted = true; await second.flush(); expect(uploads).toBe(1);
-  first.record(sample); second.configure(false);
+  second.record(sample); await second.flush(); expect(uploads).toBe(2);
   await first.close(); await second.close();
   const restarted = client(options);
-  expect(restarted.status().enabled).toBe(false);
-  restarted.configure(true);
+  restarted.record(sample); await restarted.flush(); expect(uploads).toBe(3);
   for (const [key, value] of [["OPENCODE_BROWSER_TELEMETRY", "0"], ["DO_NOT_TRACK", "1"]] as const) {
     const previous = process.env[key];
     try {
-      restarted.record(sample);
       process.env[key] = value;
+      restarted.record(sample);
       await restarted.flush();
-      expect(restarted.status().enabled).toBe(false);
+      expect(uploads).toBe(3);
     } finally {
       if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
     }
-    await restarted.flush();
-    expect(uploads).toBe(1);
   }
-  restarted.record(sample); await restarted.flush(); expect(uploads).toBe(2);
+  restarted.record(sample); await restarted.flush(); expect(uploads).toBe(4);
 });
 
 test("reports weight aggregated rows by occurrences and exclude pauses and exits from failure rate", () => {

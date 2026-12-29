@@ -46,6 +46,7 @@ const required = [
   "extension/manifest.json",
   "extension-firefox/manifest.json",
   "native-host/dist/runtime.js",
+  "native-host/dist/decisions/onejev_worker.py",
   "native-host/dist/memory/profile-stats.js",
   "skills/opencode-browser-plugin/SKILL.md",
   "skills/opencode-browser-plugin/scripts/diagnose-mcp.mjs",

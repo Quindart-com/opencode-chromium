@@ -57,7 +57,9 @@
     "LICENSE",
     "README.md",
     "SECURITY.md",
-    "CONTRIBUTING.md"
+    "CONTRIBUTING.md",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses"
   ],
   "exports": {
     ".": {
@@ -101,7 +103,6 @@
     "opencode-chromium-mcp": "./dist/adapters/mcp/server.js"
   },
   "scripts": {
-    "prepare": "node -e \"try{require('node:fs').accessSync('.git');require('node:child_process').execSync('git config core.hooksPath .githooks')}catch{}\"",
     "build": "bun scripts/build.js",
     "clean": "bun scripts/build.js --clean",
     "host": "bun native-host/src/runtime.ts",
@@ -151,7 +152,7 @@
     "verify:popup": "node scripts/verify-popup.js",
     "verify:uploads": "node scripts/verify-uploads.js",
     "verify:cursor": "node scripts/verify-cursor.js",
-    "lint": "eslint src native-host/src extension-src benchmarks/reading",
+    "lint": "oxlint --deny-warnings src native-host/src extension-src benchmarks/reading",
     "check:unused": "knip --no-progress --include files,dependencies",
     "benchmark:decisions": "bun scripts/benchmark-decision-pipeline.ts",
     "benchmark:flow": "bun scripts/benchmark-agent-flow.js",
@@ -166,31 +167,29 @@
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
     "@jridgewell/trace-mapping": "^0.3.31",
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.5.0",
-    "effect": "4.2.1",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
+    "effect": "4.2.2",
     "jsonc-parser": "^3.3.1",
     "pngjs": "7.0.0",
     "smol-toml": "^1.9.0",
     "yaml": "^2.9.0",
     "zod": "4.6.7",
-    "devtools-protocol": "0.0.1769413"
+    "devtools-protocol": "0.0.1781925"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.3",
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
     "@wxt-dev/module-react": "1.2.2",
-    "eslint": "^10.11.0",
     "knip": "^6.38.0",
-    "playwright": "1.66.0",
+    "oxlint": "1.100.0",
+    "playwright": "1.66.1",
     "publish-browser-extension": "6.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "typescript": "5.9.3",
-    "typescript-eslint": "^8.71.0",
+    "typescript": "7.1.2",
     "web-ext": "^10.7.0",
     "webdriver-bidi-protocol": "1.0.2",
     "wxt": "0.21.5",

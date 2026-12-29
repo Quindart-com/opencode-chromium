@@ -68,6 +68,7 @@ opencode-chromium harness reconnect dsh
 opencode-chromium harness reconnect claude-code
 opencode-chromium harness reconnect claude-desktop
 opencode-chromium harness reconnect antigravity
+opencode-chromium harness reconnect t3
 ```
 
 Controls are restricted to trusted extension pages. Websites and browser-agent IPC callers cannot start local controller jobs.

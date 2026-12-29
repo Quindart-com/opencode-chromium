@@ -32,7 +32,7 @@ export default function SiteSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const status = saved ?? data;
-  if (!status || !status.configured) return null;
+  if (!status) return null;
 
   async function change(enabled: boolean) {
     setBusy(true);

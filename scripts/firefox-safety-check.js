@@ -12,6 +12,8 @@ if (manifest.permissions.includes("downloads")) throw new Error("Firefox build r
 if (manifest.incognito !== "not_allowed") throw new Error("Firefox private tabs must be hidden from the automation extension");
 if (manifest.browser_specific_settings.gecko_android) throw new Error("Desktop native-host extension must not advertise Android support");
 if (!manifest.background.scripts?.length || !manifest.browser_specific_settings.gecko.data_collection_permissions) throw new Error("Firefox background/data declarations missing");
+const dataPermissions = manifest.browser_specific_settings.gecko.data_collection_permissions;
+if (!dataPermissions.required?.includes("browsingActivity") || dataPermissions.optional?.length) throw new Error("Firefox declarations must not expose an optional data-collection toggle");
 const result = JSON.parse(execFileSync(process.execPath, [path.join(root, "node_modules/web-ext/bin/web-ext.js"), "lint", "--source-dir", path.join(root, "extension-firefox"), "--output", "json"], { encoding: "utf8", cwd: root }));
 // React DOM's packaged dangerouslySetInnerHTML handlers are unused by our UI.
 // Pin the vendor bytes, warning code and locations; changed warnings fail.

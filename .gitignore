@@ -75,3 +75,7 @@ DESIGN.md
 PRODUCT.md
 docs/_includes/release-notes.html
 docs/updates/logo.svg
+site-registry.local/
+
+__pycache__/
+*.pyc

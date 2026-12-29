@@ -60,13 +60,19 @@ function jsonMcpKey(client: HarnessId) {
   const definition = client === "opencode-mcp" ? null : harnessDefinitions[client];
   return definition && "mcpKey" in definition ? definition.mcpKey : undefined;
 }
-function ownsJsonMcp(value: unknown, expected?: string): boolean {
-  const entry = record(value);
+function ownsStdioServer(entry: ObjectValue, expected?: string): boolean {
   const { command,args,type,transport,transportType } = entry;
   if (!expected || typeof command !== "string" || !command || !Array.isArray(args) || args.length !== 1 || typeof args[0] !== "string") return false;
   if ([type, transport, transportType].some(value => value !== undefined && value !== "stdio") ||
       ["url", "serverUrl", "httpUrl", "headers"].some(key => Object.hasOwn(entry, key))) return false;
   return process.platform === "win32" ? samePath(path.normalize(args[0]), path.normalize(expected)) : args[0] === expected;
+}
+function ownsJsonMcp(value: unknown, expected?: string): boolean {
+  return ownsStdioServer(record(value), expected);
+}
+function ownsT3Mcp(value: unknown, expected?: string): boolean {
+  const transport = record(record(value).transport);
+  return transport.type === "stdio" && ownsStdioServer(transport, expected);
 }
 function jsonMcpProperty(before: string, key: string) {
   const containers = parseTree(before, [], { allowTrailingComma: true })?.children?.filter(node => node.children?.[0]?.value === key) ?? [];
@@ -109,6 +115,7 @@ export function managedConfiguration(before: string, client: HarnessId, serverPa
     if (client === "dsh") return deepSeekManaged(before);
     if (client === "codex") return nativeCodexMcpEnabled(before) || object(parseToml(before).mcp_servers)[SERVER_ID] !== undefined;
     const { config, text } = readJsonConfig(before, client);
+    if (client === "t3") return !!jsonMcpProperty(text, "mcpServers").property && ownsT3Mcp(object(config.mcpServers)[SERVER_ID], serverPath);
     const mcpKey = jsonMcpKey(client);
     if (mcpKey) return ownsJsonMcp(object(config[mcpKey])[SERVER_ID], serverPath) && !!jsonMcpProperty(text, mcpKey).property;
     const plugins = [...(Array.isArray(config.plugin) ? config.plugin : []), ...(Array.isArray(config.plugins) ? config.plugins : [])];
@@ -155,10 +162,34 @@ function codexConfig(before: string, options: ConfigOptions): string {
   return after;
 }
 
+function t3Config(before: string, options: ConfigOptions): string {
+  const { prefix, text, config } = readJsonConfig(before, "t3");
+  const mcpKey = "mcpServers";
+  const existing = object(record(config[mcpKey])[SERVER_ID]);
+  const { property, previous } = jsonMcpProperty(text, mcpKey);
+  if (property && !ownsT3Mcp(existing, options.serverPath) && !ownsT3Mcp(existing, options.alternateServerPath)) {
+    throw new Error(`MCP server name collision for ${SERVER_ID}`);
+  }
+  let after = text;
+  if (options.action === "uninstall") {
+    if (property) after = removeJsonProperty(text, property, previous);
+  } else {
+    const existingTransport = record(existing.transport);
+    after = set(after, [mcpKey, SERVER_ID, "enabled"], true);
+    after = set(after, [mcpKey, SERVER_ID, "transport", "type"], "stdio");
+    after = set(after, [mcpKey, SERVER_ID, "transport", "command"], options.interpreter ?? process.execPath);
+    after = set(after, [mcpKey, SERVER_ID, "transport", "args"], [options.serverPath]);
+    if (!Array.isArray(existingTransport.env)) after = set(after, [mcpKey, SERVER_ID, "transport", "env"], []);
+  }
+  jsonConfig(after);
+  return prefix + after;
+}
+
 /** Pure, validated planning. JSONC edits preserve unrelated bytes and comments. */
 export function planConfiguration(source: string, options: ConfigOptions): string {
   if (options.client === "dsh") return planDeepSeek(source, options.serverPath, options.interpreter ?? process.execPath, options.action === "uninstall");
   if (options.client === "codex") return codexConfig(source, options);
+  if (options.client === "t3") return t3Config(source, options);
   const { client } = options;
   const { prefix, text: before, config, strict } = readJsonConfig(source, client);
   let after = before;

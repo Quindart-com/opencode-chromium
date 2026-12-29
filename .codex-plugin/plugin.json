@@ -30,7 +30,7 @@
     ],
     "websiteURL": "https://github.com/Quindart-com/opencode-chromium",
     "privacyPolicyURL": "https://github.com/Quindart-com/opencode-chromium/blob/master/docs/PRIVACY.md",
-    "termsOfServiceURL": "https://github.com/Quindart-com/opencode-chromium/blob/master/LICENSE",
+    "termsOfServiceURL": "https://opensource.org/license/mit",
     "composerIcon": "./assets/logo.svg",
     "logo": "./assets/logo.svg",
     "brandColor": "#2563EB",

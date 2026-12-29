@@ -8,7 +8,7 @@ Check the failing layer before changing an installation. A visible skill is a lo
 
 The extension's Harness connections panel updates automatically and reports observed client identity hints, loaded runtime versions, initialization/tool-call evidence and heartbeat freshness. A responding bridge is not proof that a harness registered tools. Connection help contains diagnostics and local bridge reconnect; reconnect preserves tabs and provider keys and requires browser work to finish first. Connection reporting requires a matching runtime; older hosts explicitly report that it is unavailable.
 
-For an unpacked extension stuck on an old version, inspect its exact Loaded from path. Browser reload does not compile source. From the intended source checkout, run `bun src/cli/index.ts dev-extension --source <checkout> --output <loaded-extension-directory>` and reload the extension. The dev label includes a source fingerprint; publication retains a backup and does not change the production runtime selection. Source checkout/merge hooks refresh an explicitly linked development path through sync.
+For an unpacked extension stuck on an old version, inspect its exact Loaded from path. Browser reload does not compile source. From the intended source checkout, run `bun src/cli/index.ts dev-extension --source <checkout> --output <loaded-extension-directory>` and reload the extension. The dev label includes a source fingerprint; publication retains a backup and does not change the production runtime selection. Run `opencode-chromium sync` to refresh an explicitly linked development path.
 
 ## Skill visible, browser tools missing
 

@@ -50,6 +50,12 @@ Run `npx -y opencode-chromium@latest setup --targets antigravity`, then reopen A
 
 Run `npx -y opencode-chromium@latest setup --targets dsh` to register the MCP server in the Cordis profile patch. Its default path is `~/.dsh/profiles/web/cordis.patch.yml`.
 
+### T3 Code
+
+Run `npx -y opencode-chromium@latest setup --targets t3` to register the browser MCP server in T3 Code's `settings.json` under `mcpServers.opencode-browser-plugin`, using its `enabled` and `transport` (`type: "stdio"`, `command`, `args`, `env`) schema. Other MCP servers and T3 Code settings are preserved.
+
+T3 Code's data directory is `$T3CODE_HOME` when set, otherwise `~/.t3`; setup writes `userdata/settings.json` inside it. Restart T3 Code (or start a new thread after setup) to reload the MCP tool list. Set `OPENCODE_BROWSER_T3_CONFIG` or pass `--config t3=/absolute/path/to/settings.json` to target another settings file.
+
 ## Other clients
 
 Use [manual MCP configuration](mcp.md#manual-configuration) for other MCP clients or the [JavaScript SDK](direct-sdk.md) for a custom agent. The SDK accepts `openai`, `anthropic`, `gemini`, and `mcp` schema formats. All four use the same browser runtime and support [optional capabilities](mcp.md#optional-capabilities).

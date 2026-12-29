@@ -12,10 +12,14 @@ import { validPatternBatch } from "./patterns.ts";
 export type CatalogRoute = "catalog-index" | "catalog-site" | "catalog-job" | "catalog-propose";
 type ReadRoute = "community" | "community-publish" | "lookup" | "submit" | "withdraw" | CatalogRoute;
 const productionRegistryOrigin = "https://fabulous-rooster-260.convex.site";
-
 function validOrigin(origin: string) {
-  return /^https:\/\/[a-z0-9]+(?:-[a-z0-9]+)*\.convex\.site$/.test(origin) ||
-    (/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) && Number(origin.split(":").at(-1)) <= 65535);
+  if (origin.endsWith("/")) return false;
+  try {
+    const url = new URL(origin);
+    if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return false;
+    if (url.protocol === "https:") return true;
+    return url.protocol === "http:" && url.hostname === "127.0.0.1" && Boolean(url.port);
+  } catch { return false; }
 }
 
 export function configuredRegistryOrigin() {
@@ -27,7 +31,7 @@ export function configuredRegistryOrigin() {
       origin = productionRegistryOrigin;
     }
   }
-  if (!validOrigin(origin))
+  if (!origin || !validOrigin(origin))
     throw Object.assign(new Error("SITE_REGISTRY_UNCONFIGURED"), { code: "SITE_REGISTRY_UNCONFIGURED", retryable: false });
   return origin;
 }

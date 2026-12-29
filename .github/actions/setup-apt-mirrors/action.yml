@@ -1,0 +1,47 @@
+name: Setup APT mirrors
+description: Pick the fastest responding Ubuntu archive mirror and bound APT timeouts.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mirrors=(
+          https://archive.ubuntu.com/ubuntu
+          https://mirrors.edge.kernel.org/ubuntu
+          https://mirror.math.princeton.edu/pub/ubuntu
+        )
+        codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+        results=$(mktemp -d)
+        trap 'rm -rf "$results"' EXIT
+        for i in "${!mirrors[@]}"; do
+          (
+            start=$(date +%s%3N)
+            if curl -fsL --max-time 5 "${mirrors[$i]}/dists/$codename/InRelease" -o /dev/null; then
+              echo "$(( $(date +%s%3N) - start ))" > "$results/$i"
+            fi
+          ) &
+        done
+        wait
+        best_mirror=""
+        best_ms=""
+        for i in "${!mirrors[@]}"; do
+          if [[ -f "$results/$i" ]]; then
+            ms=$(cat "$results/$i")
+            echo "${mirrors[$i]} answered in ${ms}ms"
+            if [[ -z "$best_ms" || "$ms" -lt "$best_ms" ]]; then
+              best_ms=$ms
+              best_mirror=${mirrors[$i]}
+            fi
+          else
+            echo "::warning::APT mirror ${mirrors[$i]} did not answer in 5s; skipping it"
+          fi
+        done
+        if [[ -z "$best_mirror" ]]; then
+          echo "::error::No Ubuntu mirror answered for $codename"
+          exit 1
+        fi
+        echo "Using APT mirror $best_mirror (${best_ms}ms)"
+        sudo find /etc/apt -maxdepth 2 -type f \( -name '*.list' -o -name '*.sources' \) \
+          -exec sed -i -E "s#https?://(([^/]+\.)?archive|security)\.ubuntu\.com/ubuntu/?#${best_mirror}/#g" {} +
+        printf '%s\n' 'Acquire::http::Timeout "10";' 'Acquire::https::Timeout "10";' \
+          | sudo tee /etc/apt/apt.conf.d/80-ci-mirror-timeouts > /dev/null

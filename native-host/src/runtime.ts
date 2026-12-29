@@ -15,7 +15,6 @@ import { communitySite } from "../../src/site-registry/catalog.ts";
 import { requestOperationCatalog } from "../../src/site-registry/operation-catalog.ts";
 import { normalizeProfileRegistration,readProfileRegistrations } from "../../src/shared/profile-registry.ts";
 import type { ProfileHello } from "../../src/shared/rpc.ts";
-import { telemetryEnvironment } from "../../src/shared/telemetry-schema.ts";
 import { record } from "../../src/shared/values.ts";
 import type { ReportDecision } from "./decisions/index.ts";
 import { providerStatus } from "./decisions/settings.ts";
@@ -41,15 +40,7 @@ const hostActivity = createParticipant(runtimeDirectory(), "host", nativeHostVer
 const state: RelayState = { startedAt: new Date().toISOString(), ipcPath, profile: null, nativeHostVersion };
 let activeProfileId: string | null = null;
 let pendingProfileRegistration = Promise.resolve();
-const telemetry = createTelemetry({ environment: () => state.profile, hostVersion: nativeHostVersion,
-  allowed: async () => {
-    // Chromium has no browser-level diagnostics grant. Firefox must confirm its
-    // current permission for each upload, so a disconnected Firefox fails closed.
-    const family = telemetryEnvironment(state.profile).browser_family;
-    if (family === "chromium" || family === "edge" || family === "opera") return true;
-    if (process.stdin.readableEnded || process.stdin.destroyed) return false;
-    return record(await relay.requestExtension("telemetry.permission", {}, 1500)).allowed === true;
-  } });
+const telemetry = createTelemetry({ environment: () => state.profile, hostVersion: nativeHostVersion });
 const reportDecision: ReportDecision = sample => telemetry.recordDecision(decisionSample(nativeHostVersion, sample), sample.usage);
 let semantic: Promise<typeof import("./semantic-search.ts")> | undefined;
 function loadSemantic() {
@@ -111,7 +102,11 @@ async function registerProfile(profile: ProfileHello) {
   state.profile = { ...registration, uploadConsentVersion: profile.uploadConsentVersion };
   activeProfileId = profile.profileId;
   if (previous && previous.profileId !== profile.profileId) await removeOwnedProfileRegistration(previous);
-  if (providerStatus().ready) void import("./decisions/provider.ts").catch(() => {});
+  const decision = providerStatus();
+  if (decision.ready) {
+    if (decision.provider === "onejev-local") void import("./decisions/local-onejev-runtime.ts").then(({ warmLocalOneJev }) => warmLocalOneJev()).catch(() => {});
+    else void import("./decisions/provider.ts").catch(() => {});
+  }
   void telemetry.start(nativeHostVersion);
   memoryStore?.profiles.register(profile);
   reportFeaturePreferences(profile.profileId);
@@ -229,13 +224,7 @@ const relay: RpcRelay = new RpcRelay({
       return { ok: true };
     }
     const diagnosticsTelemetry = telemetry.handle(method, params);
-    if (diagnosticsTelemetry !== undefined) {
-      if (method === "telemetry.configure" && params.enabled === true && activeProfileId) {
-        void telemetry.start(nativeHostVersion);
-        reportFeaturePreferences(activeProfileId);
-      }
-      return diagnosticsTelemetry;
-    }
+    if (diagnosticsTelemetry !== undefined) return diagnosticsTelemetry;
     if (method.startsWith("firefox.")) {
       firefoxHost ??= import("./firefox/backend.ts").then(({ createFirefoxHost }) => createFirefoxHost({
         getProfile: () => state.profile, onEvent: (tabId, method, params) => {

@@ -1,5 +1,4 @@
 import { z } from "zod/mini";
-import { telemetryPermission } from "../../telemetry-permission.ts";
 import { BROWSER_CONTRACT_VERSION } from "../../../src/shared/product.ts";
 import { maskIdentifier,normalizeProfileLabel,record } from "../../../src/shared/values.ts";
 import { validVersion,versionNotice } from "../../version-status.ts";
@@ -126,9 +125,6 @@ function applyHostVersions(value: unknown) {
     broadcastNativeStatus();
 }
 rpc.register("host.versions", async (params) => { applyHostVersions(params); return {}; });
-rpc.register("telemetry.permission", async () => {
-    return { allowed: await telemetryPermission(IS_FIREFOX, () => chrome.permissions.getAll()) };
-});
 async function updateVersionBadge() {
     const notice = versionNotice(chrome.runtime.getManifest().version, hostStatus);
     if (!chrome.action?.setBadgeText)

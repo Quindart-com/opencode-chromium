@@ -1,8 +1,8 @@
 # Decision assistance
 
-Cloud decision assistance is disabled by default. Select a service under **Settings → Decision assistance**, paste an API key, and use **Save & test connection**. The key input accepts the key itself; the optional Advanced field accepts an environment-variable name. Selecting and saving a service authorizes bounded search/replay intent and candidate descriptions. Executable actions are never sent. Screenshot sharing is separately opt-in for Jev and Luna. Treat candidate text and your intent as potentially private.
+Decision assistance is disabled by default. Select a service under **Settings → Decision assistance** and use **Save & test connection**; cloud services need an API key, while the local OneJev option runs on this computer without one. The key input accepts the key itself; the optional Advanced field accepts an environment-variable name. Selecting and saving a service authorizes bounded search/replay intent and candidate descriptions. Executable actions are never sent. Screenshot sharing is separately opt-in for Jev, Luna, and local OneJev. Treat candidate text and your intent as potentially private.
 
-**Save & test connection** makes one small, billable request to the selected model using synthetic data. Settings and a replacement key are saved only after successful verification. Rejected credentials, insufficient credits, rate limits, and timeouts appear in the panel; tests never retry automatically. No browser data is used during connection tests.
+**Save & test connection** makes one small test request to the selected model using synthetic data. Settings and a replacement key are saved only after successful verification. Rejected credentials, insufficient credits, rate limits, and timeouts appear in the panel; tests never retry automatically. No browser data is used during connection tests.
 
 Saved keys live in private native-host state. Windows encrypts them with the current user's DPAPI identity; macOS/Linux use an owner-only credential file and state directory. Keys are never stored in extension storage, returned in status, or logged. A saved service key takes precedence over its environment variable. Advanced settings can remove the saved key; disabling Jev preserves it for later use.
 
@@ -31,28 +31,36 @@ Requests follow the [multimodal state contract](https://openrouter.ai/docs/guide
 
 Decision assistance only ranks targets already found locally. Exact matches stay local; timeouts, low confidence and unavailable services preserve local results. See [Benchmarks](benchmarking.md) for measured results and limits.
 
+## Local OneJev (this computer)
+
+**Settings → Decision assistance → OneJev · Local (this computer)** adds the local multimodal **OneJev1.6-0.8B** checkpoint as an optional decision model. No API key, account, or cloud inference service is used, and existing embedding models and cloud decision providers remain available unchanged.
+
+Place the OneJev model in the same model cache directory used for embedding models: `%LOCALAPPDATA%\OpenCodeBrowser\semantic\models\OmniJev\OneJev1.6-0.8B` on Windows (`~/.cache/opencode-browser/semantic/models/OmniJev/OneJev1.6-0.8B` on macOS/Linux), or set `ONEJEV_MODEL_DIR` to the folder containing `model.safetensors` and `config.json`. `ONEJEV_PYTHON` selects a Python executable with `torch`, `transformers` and `pillow` installed; otherwise the host looks for a managed runtime at `%LOCALAPPDATA%\OpenCodeBrowser\onejev\venv\Scripts\python.exe` (or `~/.cache/opencode-browser/onejev/venv/bin/python` on macOS/Linux). `OPENCODE_BROWSER_SEMANTIC_DIR` / `AGENT_BROWSER_SEMANTIC_DIR` override the model cache root. Other overrides: `ONEJEV_RUNTIME_DIR` (managed Python runtime root), `ONEJEV_THREADS`, `ONEJEV_IDLE_MS` (default 10 minutes; `0` keeps the worker loaded) and `ONEJEV_EXACT_MARGIN` (default 0.06). OneJev never downloads models. The worker loads the model once on first use and stays warm in a background process owned by the native host.
+
+```sh
+opencode-chromium providers configure --provider onejev-local --route local --share-text
+opencode-chromium providers status
+```
+
+Text decisions use a calibrated confidence cutoff of **0.40**; visual decisions use **0.30**. Below the cutoff, or when the model chooses “none”, the call abstains with `insufficient_confidence`, so local search stays authoritative and screenshot sharing (if enabled) can escalate once. Local screenshots never consume the paid cloud image allowance and still require the opt-in **Allow screenshots** checkbox. The worker caches vision features and expanded image tokens per screenshot so repeated decisions on the same screenshot skip the vision tower and image preprocessing.
+
+### Optimizations
+
+- Only the final token's hidden state is projected to the answer-slot rows instead of materializing logits for every position over the full vocabulary.
+- A tuned chunked gated-delta-rule uses BF16 dot products with FP32 accumulation, a merged FP32 triangular solve, and chunk-first contiguous batched matmuls.
+- Vision features and expanded image tokens are cached per screenshot, and option weights are pre-sliced.
+- Near-tie decisions (probability margin below 0.06, or near an acceptance cutoff) are automatically recomputed with the exact FP32 reference kernel; confident decisions keep the faster kernel.
+
+The optional exact recompute adds latency only on genuinely ambiguous requests; `ONEJEV_EXACT_MARGIN=0` disables that safeguard.
+
 ## Jev image fallback (experimental)
 
 Enable **Allow experimental image fallback** under either Jev service, then save. CLI users can add `--share-images` to their existing Jev configuration. Upgrades keep image sharing off unless you enable it. Connection testing still sends only synthetic text.
 
 Local matches run first, then the existing Jev 1.13 text model. Only a valid low-confidence text decision can escalate to Jev 1.14 (`jev-1.14.0` directly or `typesafe/jev-1.14` through OpenRouter). Credential, credit, rate, malformed-response and timeout failures never trigger an image request. Capture and both decisions share one 1.5-second deadline. A cold or slow text request can use that deadline before images are considered.
 
-The fallback sends one JPEG from the controlled tab, normally around 110,000 pixels, preserving aspect ratio. Each side stays between 280 and 768 pixels; extreme aspect ratios are skipped. The compressed file is capped at 200 KB. Candidate rectangles use normalized viewport coordinates so resizing preserves their positions. This helps distinguish controls with identical labels or visual differences. Jev selects a known candidate ID; ordinary live-target checks and approvals still govern actions. The experimental Box API is not used for unrestricted coordinate clicks.
+The fallback sends one JPEG from the controlled tab, normally around 110,000 pixels, preserving aspect ratio. Each side stays between 280 and 768 pixels; extreme aspect ratios are skipped. The compressed file is capped at 200 KB. Candidate rectangles use normalized viewport coordinates so resizing preserves their positions. Jev selects a known candidate ID; ordinary live-target checks and approvals still govern actions.
 
 Direct TypeSafe requests use one UUID-referenced asset and the `TypeSafe-Danger-Zone-Images` header. OpenRouter requests use an inline image part instead. See [TypeSafe images](https://docs.typesafe.ai/images) and [OpenRouter's media contract](https://openrouter.ai/docs/guides/community/multimodal-decisions).
 
-All decision images, including Luna, share a persistent allowance of **one request per UTC minute and 20 per UTC day** across local profiles and host processes. Attempts consume reservations even if cancelled or rejected. Successful visual results are reused only after fresh pixels match the cache; uncertain text results are briefly cached to avoid repeated text charges. Provider settings, model, tab, page state and image identity separate cached decisions. There are no automatic provider retries. Revoking screenshot consent prevents new image sends, including queued calls.
-
-### Cost and measured limits
-
-As of October 22, 2026, Jev 1.14 costs **$0.042 per million input tokens**, with free output. Images count toward input tokens without a separate image fee. TypeSafe has not published a formula for image token counts; JPEG bytes are not a token estimate. Read actual `usage.input_tokens` and reported cost. [TypeSafe pricing](https://docs.typesafe.ai/models), [image accounting](https://docs.typesafe.ai/images#image-tokens), [OpenRouter pricing](https://openrouter.ai/typesafe/jev-1.14).
-
-One synthetic two-button fixture through OpenRouter on October 22 produced:
-
-| Jev 1.14 input | Reported input tokens | Reported cost | Response time | Result |
-| --- | ---: | ---: | ---: | --- |
-| Text | 415 | $0.000017430 | 1,509 ms | Abstained |
-| Text + 768×576 JPEG | 1,631 | $0.000068502 | 592 ms | Correct target |
-| Text + 384×288 JPEG | 763 | $0.000032046 | 607 ms | Correct target |
-
-These are single requests using a 5-second measurement timeout, not a benchmark or a latency guarantee. The runtime retains its 1.5-second total budget. Token differences include image and request-structure overhead. At the measured smaller size, 1,000 text-plus-image fallback pairs would cost about $0.0495 at the current rate; other pages can differ. Request caps bound frequency, not dollar spending. Set an upstream API-key spending limit for a financial cap; cancelled requests may still be billed.
+All cloud decision images share a persistent allowance of **one request per UTC minute and 20 per UTC day** across local profiles and host processes. Attempts consume reservations even if cancelled or rejected. Successful visual results are reused only after fresh pixels match the cache; uncertain text results are briefly cached to avoid repeated text charges. Provider settings, model, tab, page state and image identity separate cached decisions. There are no automatic provider retries. Revoking screenshot consent prevents new image sends, including queued calls.
