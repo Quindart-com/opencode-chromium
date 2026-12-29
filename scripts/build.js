@@ -119,6 +119,17 @@ try {
 }
 fs.rmSync(stage, { recursive: true, force: true });
 
+// Local inference helpers are Python modules shipped next to their compiled
+// TypeScript callers (the native host never downloads or installs them).
+const hostSource = path.join(root, "native-host", "src");
+for (const entry of fs.readdirSync(hostSource, { recursive: true, withFileTypes: true })) {
+  if (!entry.isFile() || !entry.name.endsWith(".py")) continue;
+  const source = path.join(entry.parentPath, entry.name);
+  const target = path.join(hostDist, path.relative(hostSource, source));
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(source, target);
+}
+
 for (const relative of ["cli/index.js", "adapters/mcp/server.js"]) {
   fs.chmodSync(path.join(dist, relative), 0o755);
 }

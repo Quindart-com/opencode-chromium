@@ -1,6 +1,6 @@
 # Decision assistance
 
-Cloud decision assistance is disabled by default. Select a service under **Settings → Decision assistance**, paste an API key, and use **Save & test connection**. The key input accepts the key itself; the optional Advanced field accepts an environment-variable name. Selecting and saving a service authorizes bounded search/replay intent and candidate descriptions. Executable actions are never sent. Screenshot sharing is separately opt-in for Jev and Luna. Treat candidate text and your intent as potentially private.
+Decision assistance is disabled by default. Select a service under **Settings → Decision assistance** and use **Save & test connection**; cloud services need an API key, while the local OneJev option runs on this computer without one. The key input accepts the key itself; the optional Advanced field accepts an environment-variable name. Selecting and saving a service authorizes bounded search/replay intent and candidate descriptions. Executable actions are never sent. Screenshot sharing is separately opt-in for Jev, Luna and local OneJev. Treat candidate text and your intent as potentially private.
 
 **Save & test connection** makes one small, billable request to the selected model using synthetic data. Settings and a replacement key are saved only after successful verification. Rejected credentials, insufficient credits, rate limits, and timeouts appear in the panel; tests never retry automatically. No browser data is used during connection tests.
 
@@ -30,6 +30,42 @@ Enable screenshot sharing separately in Settings or with `--share-images`. For a
 Requests follow the [multimodal state contract](https://openrouter.ai/docs/guides/community/multimodal-decisions): text plus a base64 `image_url` part with low detail. [Luna documentation](https://openrouter.ai/openai/gpt-6-luna-decisions). Images may contain private page content.
 
 Decision assistance only ranks targets already found locally. Exact matches stay local; timeouts, low confidence and unavailable services preserve local results. See [Benchmarks](benchmarking.md) for measured results and limits.
+
+## Local OneJev (this computer)
+
+**Settings → Decision assistance → OneJev · Local (this computer)** adds the local multimodal **OneJev1.6-0.8B** checkpoint as an optional decision model. No API key, account, or network request is used, and existing embedding models (including Snowflake Arctic Embed XS) and cloud decision providers remain available unchanged.
+
+The native host reads the already-installed checkpoint in place from `%LOCALAPPDATA%\Benson\Models\OneJev\OneJev1.6-0.8B` (macOS/Linux: `~/.local/share/Benson/Models/OneJev/OneJev1.6-0.8B`) and runs it with the shared local Python runtime (`%LOCALAPPDATA%\Benson\Runtime\onejev\venv\Scripts\python.exe`, or `~/.local/share/Benson/Runtime/onejev/venv/bin/python`). Overrides: `ONEJEV_MODEL_DIR`, `ONEJEV_PYTHON`, `ONEJEV_THREADS`, `ONEJEV_IDLE_MS` (default 10 minutes; `0` keeps the worker loaded) and `ONEJEV_EXACT_MARGIN` (default 0.06). When `ONEJEV_MODEL_DIR` or `ONEJEV_PYTHON` is set explicitly, it is used exclusively so a typo cannot silently select another install. OneJev never downloads models; the Python runtime needs `torch`, `transformers` and `pillow` (the Benson runtime provides them).
+
+**Save & test connection** loads the model, runs one synthetic local decision, records it in local usage as a free call, and saves the settings only when the runtime returns the expected answer. The worker is a warm background process owned by the native host: the model loads once (about 6–7 seconds including Python imports), stays warm for later requests, and shuts down after the idle period. Cold load is not part of ordinary request latency after warm-up.
+
+```sh
+opencode-chromium providers configure --provider onejev-local --route local --share-text
+opencode-chromium providers status
+```
+
+Text decisions use a calibrated confidence cutoff of **0.40**; visual decisions use **0.30**. Below the cutoff, or when the model chooses “none”, the call abstains with `insufficient_confidence`, so local search stays authoritative and screenshot sharing (if enabled) can escalate once. The local pipeline uses the production screenshot contract unchanged: bounded candidate rectangles become `bounds1000(...)` viewport fractions and the screenshot is resized to at most 110,592 pixels, sides 280–768 px, JPEG quality 0.45, at most 200 KB. Local screenshots never consume the paid cloud image allowance (one request per UTC minute, 20 per day); they still require the opt-in **Allow screenshots** checkbox and pass the request-rate guard. The worker caches vision features and expanded image tokens per screenshot (LRU, 8 entries), so repeated decisions on the same screenshot skip the vision tower and image preprocessing.
+
+### Speed and accuracy
+
+The shipped worker (`native-host/src/decisions/onejev_worker.py`, also copied to `native-host/dist/decisions/`) is the same official BF16 checkpoint with these accuracy-preserving optimizations:
+
+- Only the final token's hidden state is projected to the answer-slot rows instead of materializing logits for every position over the 248,320-token vocabulary.
+- A tuned chunked gated-delta-rule replaces the slow reference loop: BF16 dot products with FP32 accumulation, a merged FP32 triangular solve, and chunk-first contiguous 3-D batched matmuls.
+- Vision features and expanded image tokens are cached per screenshot, and per-request option weights are pre-sliced.
+- Near-tie decisions (probability margin below 0.06, or near an acceptance cutoff) are automatically recomputed with the exact FP32 reference kernel, so ambiguous decisions match the unoptimized model. Confident decisions keep the faster kernel.
+
+Measured on the same 48 complex text tasks and 16 screenshot tasks (`benchmarks/decision-models/`, Ryzen 9 8945HS, 16 threads):
+
+| Workload | Baseline BF16 worker | Optimized local worker | Latency change |
+| --- | ---: | ---: | ---: |
+| Text slate p50 | 753 ms | 481 ms | −36% |
+| Text slate p95 | 890 ms | 649 ms | −27% |
+| Text + screenshot, complex p50 | 1,114 ms | 662 ms | −41% |
+| Visual suite, screenshot p50 | 888 ms | 517 ms | −42% |
+| Snowflake → OneJev pipeline p50 | 1,085 ms | 693 ms | −36% |
+
+Accuracy is unchanged: 41/48 text slate (37/40 answerable, 4/8 no-match), 42/48 Snowflake → OneJev pipeline, and 11/16 screenshot suite (vs 3/16 for text-only OneJev and Snowflake); no decision changed across 224 benchmark arms, with 21/272 jobs recomputed exactly. Costs are local CPU memory (~3.0 GiB peak RSS) and no per-request dollars. The optional exact recompute adds latency only on genuinely ambiguous requests; use `ONEJEV_EXACT_MARGIN=0` to trade that safeguard for speed. Deliberately ambiguous flat-distribution prompts (such as the 16 visual-suite tasks answered text-only) hit that path often and are slower than the baseline, while screenshots and ordinary page requests are faster. Full results: [Decision benchmark README](../benchmarks/decision-models/README.md).
 
 ## Jev image fallback (experimental)
 

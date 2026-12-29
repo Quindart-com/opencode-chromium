@@ -86,7 +86,7 @@ export function registerDecisionImageCapture({ rpc, tabIdFromParams, ensureContr
     const before = await getTab(tabId);
     if (before.url !== params.pageUrl || isBrowserInternalUrl(before.url)) return {};
     const settings = record(await rpc.request("decision.status", {}));
-    if (!settings.ready || (settings.provider !== "openai-decisions" && settings.provider !== "jev") || !settings.shareImages) return {};
+    if (!settings.ready || (settings.provider !== "openai-decisions" && settings.provider !== "jev" && settings.provider !== "onejev-local") || !settings.shareImages) return {};
     await ensureControlledTab(params, tabId);
     await attachTab(tabId, requiredSessionId(params));
     const stateExpression = "(()=>{let h=2166136261;for(const c of (document.body?.innerText??'').slice(0,32000))h=Math.imul(h^c.charCodeAt(0),16777619);return JSON.stringify([performance.timeOrigin,location.href,innerWidth,innerHeight,scrollX,scrollY,h])})()";
@@ -97,7 +97,7 @@ export function registerDecisionImageCapture({ rpc, tabIdFromParams, ensureContr
     if (!params.decisionState || await state() !== params.decisionState) return {};
     await ensureControlledTab(params, tabId);
     const capture = await sendCdpCommand(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 45 }, 750);
-    const image = settings.provider === "jev" ? await prepareJevScreenshot(capture.data ?? "").catch(() => undefined) :
+    const image = settings.provider === "jev" || settings.provider === "onejev-local" ? await prepareJevScreenshot(capture.data ?? "").catch(() => undefined) :
       capture.data && capture.data.length <= 399970 ? `data:image/jpeg;base64,${capture.data}` : undefined;
     const afterSettings = record(await rpc.request("decision.status", {}));
     if (!image || !afterSettings.ready || afterSettings.provider !== settings.provider || afterSettings.route !== settings.route || !afterSettings.shareImages || await state() !== params.decisionState || (await getTab(tabId)).url !== before.url) return {};

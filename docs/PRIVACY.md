@@ -108,6 +108,10 @@ no analytics. Help and release-note links open GitHub only when you select them.
   bundle (a standard Hugging Face transformer) to a local cache directory you
   can inspect and delete from the extension popup. Local semantic inference
   happens in the native host. Model downloads contact the model distributor.
+  The optional local OneJev decision model is read in place from an existing
+  local install: search intent, candidate descriptions and any opted-in
+  screenshots are processed by local CPU inference only and are never sent to a
+  service or downloaded by the native host.
 - **Anonymous diagnostics.** Diagnostics are on by default. The native host sends bounded, aggregated
   tool outcomes, allowlisted error codes, coarse timing, retry/recovery and memory reuse
   categories, release, browser family/version and OS family through Cloudflare to

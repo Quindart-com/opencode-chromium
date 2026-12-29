@@ -22,8 +22,8 @@ export function decisionSample(release: string, { provider, route, status, reaso
   const decision_result = reason === "timeout" ? "timeout" : reason === "cancelled" ? "cancelled" :
     input && status === "abstained" && reason !== "insufficient_confidence" && reason !== "provider_refusal" ? "failed" : status;
   return runtimeSample("decision", release, {
-    decision_provider: provider === "off" ? "none" : provider === "jev" ? "jev" : "luna",
-    decision_route: provider === "off" ? "none" : provider === "jev" ? "jev" : route === "openai" ? "luna_openai" : "luna_openrouter",
+    decision_provider: provider === "off" ? "none" : provider === "jev" ? "jev" : provider === "onejev-local" ? "onejev_local" : "luna",
+    decision_route: provider === "off" ? "none" : provider === "jev" ? "jev" : provider === "onejev-local" ? "local" : route === "openai" ? "luna_openai" : "luna_openrouter",
     decision_result, decision_input: input, duration_bucket: telemetryDuration(elapsedMs ?? 0),
     ...(decision_result === "timeout" ? { outcome: "timeout", error_code: "TIMEOUT" } :
       decision_result === "failed" ? { outcome: "failure", error_code: "OTHER" } : {}),

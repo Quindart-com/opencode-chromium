@@ -111,7 +111,11 @@ async function registerProfile(profile: ProfileHello) {
   state.profile = { ...registration, uploadConsentVersion: profile.uploadConsentVersion };
   activeProfileId = profile.profileId;
   if (previous && previous.profileId !== profile.profileId) await removeOwnedProfileRegistration(previous);
-  if (providerStatus().ready) void import("./decisions/provider.ts").catch(() => {});
+  const decision = providerStatus();
+  if (decision.ready) {
+    if (decision.provider === "onejev-local") void import("./decisions/local-onejev-runtime.ts").then(({ warmLocalOneJev }) => warmLocalOneJev()).catch(() => {});
+    else void import("./decisions/provider.ts").catch(() => {});
+  }
   void telemetry.start(nativeHostVersion);
   memoryStore?.profiles.register(profile);
   reportFeaturePreferences(profile.profileId);

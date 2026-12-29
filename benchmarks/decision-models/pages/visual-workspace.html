@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pulse Operations — Visual workspace</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { width: 1440px; height: 1500px; overflow: hidden; background: #0c1424; color: #f4f7fb; font: 18px/1.35 "Segoe UI", ui-sans-serif, system-ui, sans-serif; }
+  .shell { padding: 34px 34px 0; }
+  .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+  .brand { font-weight: 800; font-size: 42px; letter-spacing: -0.03em; }
+  .brand span { color: #6ee7b7; }
+  .crumb { color: #9fb0c7; font-size: 22px; font-weight: 600; }
+  h2 { margin: 0 0 14px; font-size: 28px; font-weight: 700; letter-spacing: -0.01em; color: #dbe7f5; }
+  .toolbar { display: grid; grid-template-columns: repeat(8, 1fr); gap: 18px; padding: 22px; background: #131f36; border-radius: 28px; margin-bottom: 26px; }
+  .tile { height: 230px; border: 0; border-radius: 26px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; cursor: pointer; box-shadow: inset 0 0 0 4px rgba(255,255,255,.2); }
+  .tile svg { width: 104px; height: 104px; display: block; }
+  .tile .key, .status .key { font: 800 44px/1 "Segoe UI", sans-serif; color: #ffffff; letter-spacing: -0.02em; }
+  .blue { background: #1668ff; }
+  .green { background: #0b9f61; }
+  .red { background: #e0352b; }
+  .slate { background: #64748b; }
+  .orange { background: #f08a00; }
+  .purple { background: #7b3fe4; }
+  .teal { background: #008d86; }
+  .amber { background: #bd8a00; }
+  .status-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; margin-bottom: 26px; }
+  .status { height: 230px; border: 0; border-radius: 28px; background: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; cursor: pointer; box-shadow: inset 0 0 0 4px #dbe4ef; }
+  .status svg { width: 130px; height: 130px; display: block; }
+  .status .key { color: #334155; font-size: 40px; }
+  .chart { background: #131f36; border-radius: 28px; padding: 24px 34px 22px; height: 540px; }
+  .plot { height: 430px; display: flex; align-items: flex-end; justify-content: space-around; gap: 44px; padding: 0 40px; border-bottom: 4px solid #31435f; }
+  .bar { position: relative; width: 190px; border: 0; border-radius: 18px 18px 0 0; background: #2f8cff; color: #ffffff; font: 800 42px/1 "Segoe UI", sans-serif; padding: 0 0 22px; display: flex; align-items: flex-end; justify-content: center; cursor: pointer; box-shadow: inset 0 0 0 4px rgba(255,255,255,.18); }
+  .bar.q2 { background: #38a3ff; }
+  .bar.q3 { background: #2476e8; }
+  .bar.q4 { background: #1c5fd0; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="top">
+    <div class="brand">Pulse<span>Ops</span></div>
+    <div class="crumb">Operations workspace · Production</div>
+  </div>
+
+  <h2>Application toolbar</h2>
+  <div class="toolbar" data-heading="Pulse Operations > Application toolbar">
+    <button class="tile blue" data-node-id="tool-a" data-role="button" aria-label="Action A">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+      <span class="key">A</span>
+    </button>
+    <button class="tile green" data-node-id="tool-b" data-role="button" aria-label="Action B">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span class="key">B</span>
+    </button>
+    <button class="tile red" data-node-id="tool-c" data-role="button" aria-label="Action C">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/></svg>
+      <span class="key">C</span>
+    </button>
+    <button class="tile slate" data-node-id="tool-d" data-role="button" aria-label="Action D">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.87l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.15.4.4.75.8 1 .3.22.7.34 1.1.34H21v4h-.09a1.7 1.7 0 0 0-1.51.66z"/></svg>
+      <span class="key">D</span>
+    </button>
+    <button class="tile orange" data-node-id="tool-e" data-role="button" aria-label="Action E">
+      <svg viewBox="0 0 24 24" fill="#ffffff" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+      <span class="key">E</span>
+    </button>
+    <button class="tile purple" data-node-id="tool-f" data-role="button" aria-label="Action F">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9a3 3 0 1 1 5.4 1.8c-.8.9-2.4 1.6-2.4 3.2"/><circle cx="12" cy="18" r="1.2" fill="#ffffff" stroke="none"/></svg>
+      <span class="key">F</span>
+    </button>
+    <button class="tile teal" data-node-id="tool-g" data-role="button" aria-label="Action G">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+      <span class="key">G</span>
+    </button>
+    <button class="tile amber" data-node-id="tool-h" data-role="button" aria-label="Action H">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15" r="1.4" fill="#ffffff" stroke="none"/></svg>
+      <span class="key">H</span>
+    </button>
+  </div>
+
+  <h2>Service status</h2>
+  <div class="status-row" data-heading="Pulse Operations > Service status">
+    <button class="status" data-node-id="status-a" data-role="button" aria-label="Status indicator 1">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#0b9f61" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7.5 12.5l3 3 6-7"/></svg>
+      <span class="key">1</span>
+    </button>
+    <button class="status" data-node-id="status-b" data-role="button" aria-label="Status indicator 2">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#e0352b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/></svg>
+      <span class="key">2</span>
+    </button>
+    <button class="status" data-node-id="status-c" data-role="button" aria-label="Status indicator 3">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#d48a00" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5L22 20H2z"/><path d="M12 9v5"/><circle cx="12" cy="17.2" r="1.1" fill="#d48a00" stroke="none"/></svg>
+      <span class="key">3</span>
+    </button>
+    <button class="status" data-node-id="status-d" data-role="button" aria-label="Status indicator 4">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#1668ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+      <span class="key">4</span>
+    </button>
+  </div>
+
+  <h2>Quarterly active users</h2>
+  <div class="chart" data-heading="Pulse Operations > Quarterly active users">
+    <div class="plot">
+      <button class="bar q1" data-node-id="chart-q1" data-role="button" aria-label="Q1 bar" style="height:140px">Q1</button>
+      <button class="bar q2" data-node-id="chart-q2" data-role="button" aria-label="Q2 bar" style="height:300px">Q2</button>
+      <button class="bar q3" data-node-id="chart-q3" data-role="button" aria-label="Q3 bar" style="height:225px">Q3</button>
+      <button class="bar q4" data-node-id="chart-q4" data-role="button" aria-label="Q4 bar" style="height:420px">Q4</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

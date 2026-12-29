@@ -1,7 +1,7 @@
 import { useEffect,useState } from "react";
 import Icon from "./Icon";
 import { createPortal } from "react-dom";
-import { decisionChoice,decisionChoices,decisionFamilies,decisionServices } from "../../../src/shared/decision-catalog.ts";
+import { decisionChoice,decisionChoices,decisionFamilies,decisionServiceLabel,decisionServices } from "../../../src/shared/decision-catalog.ts";
 import { t } from "../../i18n";
 import { clearSharedMessages,sendMessage,type DecisionSettings } from "./api";
 
@@ -18,6 +18,10 @@ const providerMessages = new Map<string, string>([
   ["OpenRouter is unavailable. Try again later.", "providerUnavailable"],
   ["Could not reach OpenRouter. Check your network and try again.", "providerNetwork"],
   ["The decision test failed. Settings were not changed; try again later.", "providerDecisionFail"],
+  ["Local OneJev verified. Inference stays on this computer.", "providerLocalSuccess"],
+  ["Local OneJev model or Python runtime was not found. Install the local runtime or set ONEJEV_MODEL_DIR and ONEJEV_PYTHON.", "providerLocalMissing"],
+  ["Local OneJev timed out while loading or deciding. Check the local runtime and try again.", "providerLocalTimeout"],
+  ["The local OneJev test did not return the expected answer. Check the local runtime and try again.", "providerLocalFailed"],
 ]);
 const translateProviderMessage = (message: string) => {
   const key = providerMessages.get(message);
@@ -43,6 +47,7 @@ export default function ProviderSettings({ advanced, onNavigate }: { advanced: b
   const [dismissed, setDismissed] = useState(false);
   const enabled = settings.provider !== "off";
   const jev = settings.provider === "jev";
+  const local = settings.provider === "onejev-local";
   useEffect(() => { setFooter(document.getElementById("popup-feedback")); }, []);
   useEffect(() => {
     let disposed = false;
@@ -61,9 +66,10 @@ export default function ProviderSettings({ advanced, onNavigate }: { advanced: b
   }, [attempt]);
   function choose(value: string) {
     const choice = decisionChoices.find(item => item.id === value), route = choice?.route ?? settings.route;
-    setSettings({ ...settings, provider: choice?.provider ?? "off", route, keyEnv: decisionServices[route].keyEnv, shareImages: false,
+    const keyEnv = route === "local" ? settings.keyEnv : decisionServices[route].keyEnv;
+    setSettings({ ...settings, provider: choice?.provider ?? "off", route, keyEnv, shareImages: false,
       textModel: undefined, imageModelOverride: undefined, ready: false,
-      credentialConfigured: settings.credentialRoutes?.includes(route) ?? (route === settings.route && settings.credentialConfigured) });
+      credentialConfigured: route === "local" ? false : settings.credentialRoutes?.includes(route) ?? (route === settings.route && settings.credentialConfigured) });
     setApiKey(""); setMessage(""); setTest(null); setError(false);
   }
   function editSettings(patch: Partial<DecisionSettings>) {
@@ -112,31 +118,36 @@ export default function ProviderSettings({ advanced, onNavigate }: { advanced: b
         <label htmlFor="decision-provider">{t("service")}</label>
         <select id="decision-provider" value={loaded ? selection(settings) : ""} disabled={!loaded || busy} onChange={event => choose(event.target.value)}>
           {!loaded && <option value="">{t(error ? "memoryUnavailableShort" : "loadingSettings")}</option>}<option value="off">{t("serviceOff")}</option>
-          {decisionChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.provider === "openai-decisions" ? "OpenAI " : ""}{decisionFamilies[choice.provider]} · {decisionServices[choice.route].label}</option>)}
+          {decisionChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.provider === "openai-decisions" ? "OpenAI " : ""}{decisionFamilies[choice.provider]} · {decisionServiceLabel(choice.route) ?? choice.route}</option>)}
         </select>
       </div>}
       {!loaded && error && <button className="button" type="button" onClick={() => setAttempt(value => value + 1)}>{t("retry")}</button>}
       {enabled && <>{!advanced && <>
-        <div className="provider-field">
+        {!local && <div className="provider-field">
           <label htmlFor="decision-api-key">{t("apiKey")}</label>
           <input id="decision-api-key" type="password" value={apiKey} spellCheck={false} autoComplete="new-password" maxLength={1024}
             placeholder={settings.credentialConfigured ? t("replaceKey") : t("pasteKey")}
             disabled={busy} onChange={event => { setApiKey(event.target.value); editSettings({}); }} aria-describedby="decision-key-help" />
           <p id="decision-key-help">{t("keyPrivacy")}</p>
-        </div>
-        <p className="provider-consent">{t("providerConsent", settings.route === "openrouter" ? "OpenRouter" : settings.route === "openai" ? "OpenAI Platform" : "TypeSafe")}</p>
-        <label className="checkbox-row screenshot-preference"><input type="checkbox" checked={settings.shareImages} disabled={busy} onChange={event => { if (event.nativeEvent.isTrusted) editSettings({ shareImages: event.target.checked }); }} /><span>{t("allowScreenshots")}<small className="help-note">{settings.shareImages ? t(jev ? "imageJevNotice" : "imageNotice", settings.route === "openrouter" ? "OpenRouter" : settings.route === "openai" ? "OpenAI Platform" : "TypeSafe") : t("pageTextOnly")}</small></span></label>
+        </div>}
+        <p className="provider-consent">{local ? t("providerLocalConsent") : t("providerConsent", settings.route === "openrouter" ? "OpenRouter" : settings.route === "openai" ? "OpenAI Platform" : "TypeSafe")}</p>
+        <label className="checkbox-row screenshot-preference"><input type="checkbox" checked={settings.shareImages} disabled={busy} onChange={event => { if (event.nativeEvent.isTrusted) editSettings({ shareImages: event.target.checked }); }} /><span>{t("allowScreenshots")}<small className="help-note">{settings.shareImages ? local ? t("imageLocalNotice") : t(jev ? "imageJevNotice" : "imageNotice", settings.route === "openrouter" ? "OpenRouter" : settings.route === "openai" ? "OpenAI Platform" : "TypeSafe") : t("pageTextOnly")}</small></span></label>
         <button id="open-advancedDecision" className="setting-row route-row" type="button" onClick={() => onNavigate("advancedDecision")}>{t("decisionAdvanced")}<Icon name="chevron-right" size={14} /></button></>}
         {advanced && <div className="provider-advanced">
-          <div className="provider-field">
-            <label htmlFor="decision-key-env">{t("variableName")}</label>
-            <input id="decision-key-env" value={settings.keyEnv} pattern="[A-Z_][A-Z0-9_]*" required spellCheck={false} autoComplete="off" disabled={busy}
-              onChange={event => editSettings({ keyEnv: event.target.value })} />
-            <p>{t("environmentAlternative")}</p>
-          </div>
-          <div className="provider-field"><label htmlFor="decision-text-model">{t("decisionTextModel")}</label><input id="decision-text-model" value={settings.textModel ?? ""} placeholder={decisionChoice(settings)?.model} disabled={busy} pattern="[A-Za-z0-9_/.+\-]{1,100}" maxLength={100} onChange={event => editSettings({ textModel: event.target.value || undefined })} /><p>{t("decisionModelHelp")}</p></div>
-          {settings.shareImages && <div className="provider-field"><label htmlFor="decision-image-model">{t("decisionImageModel")}</label><input id="decision-image-model" value={settings.imageModelOverride ?? ""} placeholder={decisionChoice(settings)?.imageModel} disabled={busy} pattern="[A-Za-z0-9_/.+\-]{1,100}" maxLength={100} onChange={event => editSettings({ imageModelOverride: event.target.value || undefined })} /></div>}
-          {settings.credentialConfigured && <button type="button" className="provider-dismiss" disabled={busy} onClick={() => void removeKey()}>{t("removeKey")}</button>}
+          {local ? <>
+            <p className="help-note">{t(settings.local?.available === false ? "localRuntimeMissing" : "localRuntimeFound")}</p>
+            {settings.local?.detail && <p>{settings.local.detail}</p>}
+          </> : <>
+            <div className="provider-field">
+              <label htmlFor="decision-key-env">{t("variableName")}</label>
+              <input id="decision-key-env" value={settings.keyEnv} pattern="[A-Z_][A-Z0-9_]*" required spellCheck={false} autoComplete="off" disabled={busy}
+                onChange={event => editSettings({ keyEnv: event.target.value })} />
+              <p>{t("environmentAlternative")}</p>
+            </div>
+            <div className="provider-field"><label htmlFor="decision-text-model">{t("decisionTextModel")}</label><input id="decision-text-model" value={settings.textModel ?? ""} placeholder={decisionChoice(settings)?.model} disabled={busy} pattern="[A-Za-z0-9_/.+\-]{1,100}" maxLength={100} onChange={event => editSettings({ textModel: event.target.value || undefined })} /><p>{t("decisionModelHelp")}</p></div>
+            {settings.shareImages && <div className="provider-field"><label htmlFor="decision-image-model">{t("decisionImageModel")}</label><input id="decision-image-model" value={settings.imageModelOverride ?? ""} placeholder={decisionChoice(settings)?.imageModel} disabled={busy} pattern="[A-Za-z0-9_/.+\-]{1,100}" maxLength={100} onChange={event => editSettings({ imageModelOverride: event.target.value || undefined })} /></div>}
+            {settings.credentialConfigured && <button type="button" className="provider-dismiss" disabled={busy} onClick={() => void removeKey()}>{t("removeKey")}</button>}
+          </>}
         </div>}
       </>}
     </form>

@@ -4,10 +4,11 @@ import path from "node:path";
 import { z } from "zod";
 import { decisionChoice,decisionServices } from "../../../src/shared/decision-catalog.ts";
 import { protectKey,revealKey } from "./credentials.js";
+import { onejevLocalRuntime } from "./local-onejev-runtime.js";
 
 export const providerSettingsSchema = z.object({
-  provider: z.enum(["off", "jev", "openai-decisions"]).default("off"),
-  route: z.enum(["typesafe", "openrouter", "openai"]).default("typesafe"),
+  provider: z.enum(["off", "jev", "openai-decisions", "onejev-local"]).default("off"),
+  route: z.enum(["typesafe", "openrouter", "openai", "local"]).default("typesafe"),
   shareText: z.boolean().default(false), shareImages: z.boolean().default(false),
   textModel: z.string().regex(/^[\w/.+-]{1,100}$/).optional(),
   imageModelOverride: z.string().regex(/^[\w/.+-]{1,100}$/).optional(),
@@ -17,6 +18,8 @@ export type ProviderSettings = z.infer<typeof providerSettingsSchema>;
 export function providerModel(settings: ProviderSettings, image = false): string | null {
   if (settings.provider === "off") return null;
   const choice = decisionChoice(settings);
+  // Local OneJev uses the single bundled checkpoint; model overrides do not apply.
+  if (settings.provider === "onejev-local") return choice?.model ?? null;
   return (image ? settings.imageModelOverride ?? choice?.imageModel : settings.textModel ?? choice?.model) ?? null;
 }
 export function providerSettingsPath(): string {
@@ -27,6 +30,7 @@ export function providerSettingsPath(): string {
 }
 export function credentialPath(): string { return path.join(path.dirname(providerSettingsPath()), "credentials.json"); }
 export function providerKey(settings: ProviderSettings): string | undefined {
+  if (settings.provider === "onejev-local" || settings.route === "local") return undefined;
   try {
     const stored = z.record(z.string(), z.string()).parse(JSON.parse(fs.readFileSync(credentialPath(), "utf8")));
     const protectedKey = stored[settings.route];
@@ -69,9 +73,15 @@ export function providerStatus() {
   let stored: Record<string, string> = {};
   try { stored = z.record(z.string(), z.string()).parse(JSON.parse(fs.readFileSync(credentialPath(), "utf8"))); } catch { /* Environment-only setup. */ }
   // Presence only: decrypting here would spawn PowerShell on every status poll.
-  const credentialConfigured = Boolean(stored[settings.route] || process.env[settings.keyEnv]);
-  const credentialRoutes = Object.keys(decisionServices).filter(route => Boolean(stored[route] || process.env[route === settings.route ? settings.keyEnv : decisionServices[route as ProviderSettings["route"]].keyEnv]));
-  const ready = settings.provider !== "off" && (settings.provider !== "openai-decisions" || settings.route !== "typesafe") && (settings.provider !== "jev" || settings.route !== "openai") && settings.shareText && credentialConfigured;
-  return { ...settings, ready, credentialConfigured, credentialRoutes, model: providerModel(settings), imageModel: providerModel(settings, true),
-    reason: ready ? null : "Disabled, text sharing not enabled, or credential environment variable missing" };
+  const local = onejevLocalRuntime.status();
+  const credentialConfigured = settings.provider !== "onejev-local" && Boolean(stored[settings.route] || process.env[settings.keyEnv]);
+  const credentialRoutes = Object.keys(decisionServices).filter(route => Boolean(stored[route] || process.env[route === settings.route ? settings.keyEnv : decisionServices[route as keyof typeof decisionServices].keyEnv]));
+  const allowed = settings.provider !== "off" && (settings.provider !== "openai-decisions" || settings.route !== "typesafe") && (settings.provider !== "jev" || settings.route !== "openai");
+  const cloudReady = allowed && settings.provider !== "onejev-local" && settings.shareText && credentialConfigured;
+  const localReady = settings.provider === "onejev-local" && settings.route === "local" && settings.shareText && local.available;
+  const ready = settings.provider === "onejev-local" ? localReady : cloudReady;
+  const reason = ready ? null :
+    settings.provider === "onejev-local" ? (!local.available ? "local_runtime_missing" : !settings.shareText ? "text_sharing_not_enabled" : "invalid_provider_and_route")
+      : "Disabled, text sharing not enabled, or credential environment variable missing";
+  return { ...settings, ready, credentialConfigured, credentialRoutes, model: providerModel(settings), imageModel: providerModel(settings, true), local, reason };
 }
