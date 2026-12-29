@@ -2,9 +2,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { sourceFingerprint } from "../src/cli/source-fingerprint.ts";
 import { syncReleaseMetadata } from "./sync-release-metadata.mjs";
 
@@ -44,13 +44,13 @@ if (process.argv.includes("--clean")) {
   process.exit(0);
 }
 
-// Use one checked compiler program. Module relocation is an AST transformation,
-// so unrelated strings, comments, and browser expressions are never rewritten.
+// TypeScript 7's CLI emits the checked build (JS + declarations). A small
+// token-aware pass then rewrites relative specifiers after the two source
+// roots move from the shared staging tree into dist/ and native-host/dist/.
 const stage = path.join(buildRoot, `stage-${randomUUID()}`);
 const rootNames = [];
 function collect(directory) {
-  // TypeScript assigns union member order as it visits files. Pin traversal
-  // order so clean checkouts emit the same declarations and tarball digest.
+  // Pin traversal order so clean checkouts emit the same declarations and tarball digest.
   for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const input = path.join(directory, entry.name);
     if (entry.isDirectory()) collect(input);
@@ -58,48 +58,185 @@ function collect(directory) {
   }
 }
 for (const source of ["src", "native-host/src"]) collect(path.join(root, source));
-function outputPath(input) {
-  const relative = path.relative(root, input).replaceAll(path.sep, "/");
-  if (relative.startsWith("native-host/src/")) return path.join(hostDist, relative.slice(16).replace(/\.ts$/, ".js"));
-  if (relative.startsWith("src/")) return path.join(dist, relative.slice(4).replace(/\.ts$/, ".js"));
-  return input;
+
+function stagedOutputPath(file) {
+  const relative = path.relative(stage, file).split(path.sep).join("/");
+  if (relative.startsWith("native-host/src/")) return path.join(hostDist, relative.slice(16));
+  if (relative.startsWith("src/")) return path.join(dist, relative.slice(4));
+  throw new Error(`Unexpected staged output path: ${relative}`);
 }
-const options = {
-  target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-  rootDir: root, outDir: stage, allowJs: false, strict: true, skipLibCheck: true,
-  noUncheckedIndexedAccess: true, noImplicitOverride: true, noFallthroughCasesInSwitch: true, noEmitOnError: true, rewriteRelativeImportExtensions: true,
-  declaration: true,
-};
-const program = ts.createProgram(rootNames, options);
-const diagnostics = ts.getPreEmitDiagnostics(program);
-function report(items) {
-  process.stderr.write(ts.formatDiagnosticsWithColorAndContext(items, {
-    getCanonicalFileName: file => file, getCurrentDirectory: () => root, getNewLine: () => "\n",
-  }));
+
+function rewriteSpecifier(specifier, stagedFile) {
+  if (!specifier.startsWith(".")) return specifier;
+  const target = path.resolve(path.dirname(stagedFile), specifier);
+  const relativeTarget = path.relative(stage, target).split(path.sep).join("/");
+  let finalTarget;
+  if (relativeTarget.startsWith("src/")) finalTarget = path.join(dist, relativeTarget.slice(4));
+  else if (relativeTarget.startsWith("native-host/src/")) finalTarget = path.join(hostDist, relativeTarget.slice(16));
+  else return specifier;
+  finalTarget = finalTarget.replace(/\.ts$/, ".js");
+  const finalCurrent = stagedOutputPath(stagedFile);
+  const relative = path.relative(path.dirname(finalCurrent), finalTarget).split(path.sep).join("/");
+  return relative.startsWith(".") ? relative : `./${relative}`;
 }
-if (diagnostics.length) { report(diagnostics); process.exit(1); }
-const relocate = context => source => {
-  const rewrite = literal => {
-    if (!ts.isStringLiteral(literal) || !literal.text.startsWith(".")) return literal;
-    const target = path.resolve(path.dirname(source.fileName), literal.text);
-    if (![path.join(root, "src") + path.sep, path.join(root, "native-host", "src") + path.sep].some(prefix => target.startsWith(prefix))) return literal;
-    let relative = path.relative(path.dirname(outputPath(source.fileName)), outputPath(target)).replaceAll(path.sep, "/");
-    if (!relative.startsWith(".")) relative = "./" + relative;
-    return context.factory.createStringLiteral(relative);
+
+function tokenize(code) {
+  const tokens = [];
+  let index = 0;
+  let previous = "";
+  const canStartRegex = () => !previous || /^(?:[({[=,:;!&|?+\-*%^~<>]|return|throw|case|delete|void|typeof|instanceof|in|of|new|else|do|yield|await)$/.test(previous);
+  while (index < code.length) {
+    const char = code[index];
+    if (/\s/.test(char)) { index += 1; continue; }
+    if (char === "/" && code[index + 1] === "/") {
+      const end = code.indexOf("\n", index + 2);
+      index = end < 0 ? code.length : end + 1;
+      continue;
+    }
+    if (char === "/" && code[index + 1] === "*") {
+      const end = code.indexOf("*/", index + 2);
+      index = end < 0 ? code.length : end + 2;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      const start = index;
+      index += 1;
+      while (index < code.length && code[index] !== char) {
+        if (code[index] === "\\") index += 1;
+        index += 1;
+      }
+      index += 1;
+      tokens.push({ kind: "string", start, end: index });
+      previous = "\"";
+      continue;
+    }
+    if (char === "`") {
+      const start = index;
+      index += 1;
+      let depth = 0;
+      while (index < code.length) {
+        if (code[index] === "\\") { index += 2; continue; }
+        if (code[index] === "`" && depth === 0) { index += 1; break; }
+        if (code[index] === "$" && code[index + 1] === "{") { depth += 1; index += 2; continue; }
+        if (code[index] === "}" && depth > 0) depth -= 1;
+        index += 1;
+      }
+      tokens.push({ kind: "template", start, end: index });
+      previous = "`";
+      continue;
+    }
+    if (char === "/" && canStartRegex()) {
+      const start = index;
+      index += 1;
+      let inClass = false;
+      while (index < code.length) {
+        const current = code[index];
+        if (current === "\\") { index += 2; continue; }
+        if (current === "[") inClass = true;
+        else if (current === "]") inClass = false;
+        else if (current === "/" && !inClass) { index += 1; break; }
+        index += 1;
+      }
+      while (index < code.length && /[a-z]/i.test(code[index])) index += 1;
+      tokens.push({ kind: "regex", start, end: index });
+      previous = "/regex";
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(char)) {
+      const start = index;
+      index += 1;
+      while (index < code.length && /[\w$]/.test(code[index])) index += 1;
+      tokens.push({ kind: "identifier", start, end: index });
+      previous = code.slice(start, index);
+      continue;
+    }
+    if (/[0-9]/.test(char)) {
+      const start = index;
+      index += 1;
+      while (index < code.length && /[\w.]/.test(code[index])) index += 1;
+      tokens.push({ kind: "number", start, end: index });
+      previous = "0";
+      continue;
+    }
+    tokens.push({ kind: "punct", start: index, end: index + 1 });
+    previous = char;
+    index += 1;
+  }
+  return tokens;
+}
+
+function rewriteSpecifiers(code, stagedFile) {
+  const tokens = tokenize(code);
+  const replacements = [];
+  const tokenText = (token) => code.slice(token.start, token.end);
+  const isIdentifier = (token, value) => token?.kind === "identifier" && tokenText(token) === value;
+  const isPunct = (token, value) => token?.kind === "punct" && tokenText(token) === value;
+  const addReplacement = (token, specifier) => {
+    const rewritten = rewriteSpecifier(specifier, stagedFile);
+    if (rewritten !== specifier) replacements.push({ start: token.start + 1, end: token.end - 1, value: rewritten });
   };
-  const visit = node => {
-    if (ts.isNewExpression(node) && node.expression.getText(source) === "URL" && node.arguments?.[0] && ts.isStringLiteral(node.arguments[0]) && /\.ts$/.test(node.arguments[0].text)) return context.factory.updateNewExpression(node, node.expression, node.typeArguments, [rewrite(node.arguments[0]), ...node.arguments.slice(1)]);
-    if (ts.isImportDeclaration(node)) return context.factory.updateImportDeclaration(node, node.modifiers, node.importClause, rewrite(node.moduleSpecifier), node.attributes);
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier) return context.factory.updateExportDeclaration(node, node.modifiers, node.isTypeOnly, node.exportClause, rewrite(node.moduleSpecifier), node.attributes);
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0]) return context.factory.updateCallExpression(node, node.expression, node.typeArguments, [rewrite(node.arguments[0]), ...node.arguments.slice(1)]);
-    return ts.visitEachChild(node, visit, context);
-  };
-  return ts.visitNode(source, visit);
-};
-const emitted = program.emit(undefined, undefined, undefined, false, { before: [relocate], afterDeclarations: [relocate] });
-if (emitted.emitSkipped || emitted.diagnostics.length) { report(emitted.diagnostics); process.exit(1); }
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    const next = tokens[index + 1];
+    if (isIdentifier(token, "from") && next?.kind === "string") {
+      addReplacement(next, code.slice(next.start + 1, next.end - 1));
+    } else if (isIdentifier(token, "import") && next?.kind === "string") {
+      addReplacement(next, code.slice(next.start + 1, next.end - 1));
+    } else if (isIdentifier(token, "import") && isPunct(next, "(") && tokens[index + 2]?.kind === "string") {
+      const literal = tokens[index + 2];
+      addReplacement(literal, code.slice(literal.start + 1, literal.end - 1));
+    } else if (isIdentifier(token, "require") && isPunct(next, "(") && tokens[index + 2]?.kind === "string") {
+      const literal = tokens[index + 2];
+      addReplacement(literal, code.slice(literal.start + 1, literal.end - 1));
+    } else if (isIdentifier(token, "new") && isIdentifier(next, "URL") && isPunct(tokens[index + 2], "(") && tokens[index + 3]?.kind === "string") {
+      const literal = tokens[index + 3];
+      const specifier = code.slice(literal.start + 1, literal.end - 1);
+      if (specifier.endsWith(".ts")) addReplacement(literal, specifier);
+    }
+  }
+  if (!replacements.length) return code;
+  let output = code;
+  for (const replacement of replacements.sort((a, b) => b.start - a.start)) {
+    output = `${output.slice(0, replacement.start)}${replacement.value}${output.slice(replacement.end)}`;
+  }
+  return output;
+}
+
+function rewriteEmitted(directory) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) rewriteEmitted(entryPath);
+    else if (/\.(?:js|d\.ts)$/.test(entry.name)) {
+      const original = fs.readFileSync(entryPath, "utf8");
+      const rewritten = rewriteSpecifiers(original, entryPath);
+      if (rewritten !== original) fs.writeFileSync(entryPath, rewritten, "utf8");
+    }
+  }
+}
+
+const configPath = path.join(buildRoot, `tsconfig-${randomUUID()}.json`);
+fs.mkdirSync(stage, { recursive: true });
+fs.writeFileSync(configPath, JSON.stringify({
+  compilerOptions: {
+    target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext",
+    rootDir: root, outDir: stage, allowJs: false, strict: true, skipLibCheck: true,
+    noUncheckedIndexedAccess: true, noImplicitOverride: true, noFallthroughCasesInSwitch: true,
+    noEmitOnError: true, rewriteRelativeImportExtensions: true, declaration: true,
+  },
+  files: rootNames,
+}, null, 2));
+const tsc = spawnSync(process.execPath, [path.join(root, "node_modules", "typescript", "lib", "tsc.js"), "-p", configPath], {
+  cwd: root, stdio: "inherit",
+});
+fs.rmSync(configPath, { force: true });
+if (tsc.error) { fs.rmSync(stage, { recursive: true, force: true }); throw tsc.error; }
+if (tsc.status !== 0) {
+  fs.rmSync(stage, { recursive: true, force: true });
+  process.exit(tsc.status ?? 1);
+}
+rewriteEmitted(stage);
 const outputs = [[path.join(stage, "src"), dist], [path.join(stage, "native-host", "src"), hostDist]];
-for (const [input] of outputs) if (!fs.existsSync(input)) throw new Error(`Compiler output is missing: ${input}`);
+for (const [input] of outputs) if (!fs.existsSync(input)) { fs.rmSync(stage, { recursive: true, force: true }); throw new Error(`Compiler output is missing: ${input}`); }
 const previous = [];
 const published = [];
 try {
@@ -116,8 +253,9 @@ try {
   for (const target of published.reverse()) cleanOutput(target);
   for (const [backup, target] of previous.reverse()) fs.renameSync(backup, target);
   throw error;
+} finally {
+  fs.rmSync(stage, { recursive: true, force: true });
 }
-fs.rmSync(stage, { recursive: true, force: true });
 
 for (const relative of ["cli/index.js", "adapters/mcp/server.js"]) {
   fs.chmodSync(path.join(dist, relative), 0o755);
