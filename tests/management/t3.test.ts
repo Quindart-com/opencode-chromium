@@ -139,10 +139,12 @@ test("managed setup installs, previews restart guidance, and uninstalls T3 Code 
       executable: null, version: null, restart: "desktop",
     };
     const interpreter = path.join(dir, "node", process.platform === "win32" ? "node.exe" : "node");
+    const hostPath = path.join(dir, "host");
     const environment = {
       home, root, dir, rows: [row],
       nodeRuntime: () => interpreter,
-      planHosts: () => ({ hostPath: path.join(dir, "host"), registry: [], changes: [] }),
+      planHosts: () => ({ hostPath, registry: [], changes: [{ filePath: hostPath,
+        before: fs.existsSync(hostPath) ? fs.readFileSync(hostPath, "utf8") : null, after: "host fixture\n" }] }),
       registerHosts: () => {},
       restart: async () => [],
     };
