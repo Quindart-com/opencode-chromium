@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { verifyLocalOneJev } from "./local-onejev.js";
 import { JevProvider } from "./provider.js";
 import { configureProvider,providerKey,providerModel,providerSettingsSchema,providerStatus,storeProviderKey } from "./settings.js";
 import { recordDecision } from "./usage.js";
@@ -16,10 +17,20 @@ export async function saveAndTestProvider(params: unknown, fetcher: typeof fetch
   const parsed = inputSchema.safeParse(params);
   if (!parsed.success) return { ok: false, message: "Check your provider settings and API key.", elapsedMs: 0 };
   const { settings, apiKey } = parsed.data;
-  if ((settings.provider === "openai-decisions" && settings.route === "typesafe") || (settings.provider === "jev" && settings.route === "openai")) return { ok: false, message: "Invalid provider and service.", elapsedMs: 0 };
+  if ((settings.provider === "openai-decisions" && settings.route === "typesafe") || (settings.provider === "jev" && settings.route === "openai") ||
+    (settings.provider === "onejev-local" && settings.route !== "local") || (settings.provider !== "off" && settings.provider !== "onejev-local" && settings.route === "local")) return { ok: false, message: "Invalid provider and service.", elapsedMs: 0 };
   if (settings.provider === "off") { configureProvider(settings); return { ok: true, settings: providerStatus() }; }
+  if (settings.provider === "onejev-local") {
+    const outcome = await verifyLocalOneJev(60_000);
+    if (outcome.result) recordDecision(outcome.result, "test", false, settings);
+    const check = { elapsedMs: outcome.elapsedMs, model: outcome.result?.model, usage: outcome.result?.usage };
+    if (!outcome.ok) return { ...check, ok: false, message: outcome.message };
+    configureProvider(settings);
+    return { ...check, ok: true, settings: providerStatus(), message: outcome.message };
+  }
   const key = apiKey ?? providerKey(settings);
   if (!key) return { ok: false, message: "Enter an API key or configure the environment variable in Advanced settings.", elapsedMs: 0 };
+  const route = settings.route as Exclude<typeof settings.route, "local">;
   const started = performance.now();
   let authMs: number | undefined;
   if (settings.route === "openrouter") {
@@ -36,7 +47,7 @@ export async function saveAndTestProvider(params: unknown, fetcher: typeof fetch
   // One explicitly requested synthetic probe verifies model access as well as
   // authentication. Never send browsing data during setup or retry this call.
   const model = providerModel(settings)!;
-  const result = await new JevProvider(key, fetcher, model, 5000, settings.route).decide({
+  const result = await new JevProvider(key, fetcher, model, 5000, route).decide({
     purpose: "verify", context: "Connection test: select the ready option.",
     instructions: "Select ready.", candidates: [{ id: "ready", description: "Ready" }],
   });
@@ -44,7 +55,7 @@ export async function saveAndTestProvider(params: unknown, fetcher: typeof fetch
   const check = { elapsedMs: result.elapsedMs, authMs, model: result.model, usage: result.usage };
   if (result.status !== "selected" || result.candidateId !== "ready") return { ...check, ok: false,
     message: messages[result.reason ?? ""] ?? "The decision test failed. Settings were not changed; try again later." };
-  if (apiKey) storeProviderKey(settings.route, apiKey);
+  if (apiKey) storeProviderKey(route, apiKey);
   configureProvider(settings);
   return { ...check, ok: true, settings: providerStatus(), message: "Connected. API key and decision model verified." };
 }

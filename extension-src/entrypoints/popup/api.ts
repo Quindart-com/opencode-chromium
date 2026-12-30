@@ -9,6 +9,7 @@ export { formatBytes } from "../../../src/shared/values";
 export type DecisionSettings = ProviderSettings & {
   model?: string | null; imageModel?: string | null; ready?: boolean; credentialConfigured?: boolean;
   credentialRoutes?: string[];
+  local?: { available: boolean; state: string; modelDir?: string | null; threads?: number; detail?: string };
   usage?: UsageReport;
   efficiency?: { skipped: number; cacheHits: number; coalesced: number; budgetSkipped: number; called: number;
     lastSkipReason: string | null; cacheEntries: number; inFlight: number };

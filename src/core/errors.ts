@@ -81,8 +81,8 @@ export function hideValidationReason<T extends { code: string; details?: unknown
   const details = errorProperties(error.details);
   if (error.code !== "INVALID_REQUEST" || !Object.hasOwn(details, "validationReason")) return error;
   const { validationReason, ...visible } = details;
-  // Telemetry measures before the envelope is serialized. Keep the reason
-  // readable there without repeating the validation message on the wire.
+  // Keep the structured reason readable without repeating the validation
+  // message on the wire.
   Object.defineProperty(visible, "validationReason", { value: validationReason });
   Object.defineProperty(error, "details", { value: visible, enumerable: Object.keys(visible).length > 0 });
   return error;

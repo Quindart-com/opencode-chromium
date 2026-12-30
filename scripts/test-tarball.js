@@ -72,7 +72,6 @@ try {
     const uploads = [];
     const makeClient = () => createTelemetry({
       environment: () => ({ browserName: "Chromium", browserVersion: "142" }),
-      allowed: async () => true,
       fetcher: async (url, request) => {
         uploads.push({ url, payload: JSON.parse(request.body) });
         return new Response(null, { status: 204 });
@@ -81,7 +80,6 @@ try {
     const sample = { tool: "browser_observe", operation: "observe", outcome: "success", error_code: "NONE",
       duration_bucket: "lt_100ms", adapter: "mcp", release: "0.0.99", recovery: "none", replay: "none", retry_count: 0 };
     const client = makeClient();
-    assert.deepEqual(client.status(), { enabled: true, configured: true, environmentDisabled: false });
     client.record(sample);
     await client.close();
     assert.equal(uploads.length, 1);
@@ -89,7 +87,6 @@ try {
     assert.equal(uploads[0].payload.events[0].client.__zarazTrack, "opencode_tool_outcome");
     process.env.OPENCODE_BROWSER_TELEMETRY_URL = "";
     const disabled = makeClient();
-    assert.equal(disabled.status().configured, false);
     disabled.record(sample);
     await disabled.close();
     assert.equal(uploads.length, 1);

@@ -1,7 +1,11 @@
-name: Pull request checks
+name: CI
 
 on:
   pull_request:
+  # Pushes to main save the Windows Bun cache and keep main as the full backstop run.
+  push:
+    branches:
+      - master
   workflow_dispatch:
     inputs:
       browser_suite:
@@ -14,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   npm_config_fetch_retries: 2
@@ -30,26 +34,22 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/ci-dependencies
       - run: bun run build && bun run build:extension
       - uses: ./.github/actions/ci-chromium
-      - name: Verify the real extension and host
+      - name: Verify the real extension, Site APIs, tab lifecycle, and seeded actions
         shell: bash
-        run: |
-          mkdir -p reports
-          node scripts/verify-browser-reliability.js 2>&1 | tee reports/chromium-reliability.log
-        timeout-minutes: 5
-      - name: Verify Site APIs and extension reloads
-        shell: bash
-        run: node scripts/check-pattern-browser.mjs 2>&1 | tee -a reports/chromium-reliability.log
-      - name: Verify tab ownership and finalization
-        shell: bash
-        run: node scripts/verify-tab-lifecycle.js 2>&1 | tee -a reports/chromium-reliability.log
-        timeout-minutes: 3
-      - name: Verify seeded Chromium actions
         env:
           BROWSER_SUITE: ${{ inputs.browser_suite || 'smoke' }}
-        run: node benchmarks/browser/run.mjs --suite "$BROWSER_SUITE" --managed --rounds 1 --seed ci-v1 --out reports/verified-browser/ci
+        run: |
+          mkdir -p reports
+          bash .github/scripts/run-parallel.sh 4 \
+            'Real extension reliability::node scripts/verify-browser-reliability.js 2>&1 | tee reports/chromium-reliability.log' \
+            'Site APIs and extension reloads::node scripts/check-pattern-browser.mjs 2>&1 | tee reports/chromium-site-apis.log' \
+            'Tab ownership and finalization::node scripts/verify-tab-lifecycle.js 2>&1 | tee reports/chromium-tab-lifecycle.log' \
+            'Seeded Chromium actions::node benchmarks/browser/run.mjs --suite "$BROWSER_SUITE" --managed --rounds 1 --seed ci-v1 --out reports/verified-browser/ci'
         timeout-minutes: 5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -58,6 +58,8 @@ jobs:
           if-no-files-found: ignore
           path: |
             reports/chromium-reliability.log
+            reports/chromium-site-apis.log
+            reports/chromium-tab-lifecycle.log
             reports/browser-reliability.json
             reports/verified-browser/ci/results.jsonl
             reports/verified-browser/ci/summary.json
@@ -68,51 +70,129 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Start downloading Firefox and the signed add-on
+        shell: bash
+        run: |
+          (
+            set +e
+            (
+              set -euo pipefail
+              release="$RUNNER_TEMP/firefox-test-release"
+              rm -rf "$release"
+              mkdir -p "$release"
+              cd "$release"
+              archive=firefox-157.0.1.tar.xz
+              curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "https://archive.mozilla.org/pub/firefox/releases/157.0.1/linux-x86_64/en-US/$archive" -o "$archive"
+              echo "ebec5e5c91a7c954a0f276928748bb4249e2b44bccdcfe6c7d7b4ed9c64ca6891a56cc8a016546bfbf1ca537dfe6084dba8f2746037c62fae0acc13a542421f3  $archive" | sha512sum --check --strict
+              tar -xf "$archive"
+              xpi="$RUNNER_TEMP/store-2.0.5.xpi"
+              curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$xpi"
+              echo "09400523c9463f7a2d6299b93d4e9b0ff4371d01689eb1109524de8ec9495ba2  $xpi" | sha256sum --check
+            ) > "$RUNNER_TEMP/firefox-prep.log" 2>&1
+            echo $? > "$RUNNER_TEMP/firefox-prep.status"
+          ) > /dev/null 2>&1 < /dev/null &
       - uses: ./.github/actions/ci-dependencies
       - run: bun run build && bun run build:extension:firefox
-      - name: Download the verified Firefox test release
+      - name: Wait for the Firefox release
         shell: bash
+        timeout-minutes: 3
         run: |
           set -euo pipefail
-          release="$RUNNER_TEMP/firefox-test-release"
-          mkdir -p "$release"
-          cd "$release"
-          archive=firefox-157.0.1.tar.xz
-          curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "https://archive.mozilla.org/pub/firefox/releases/157.0.1/linux-x86_64/en-US/$archive" -o "$archive"
-          echo "ebec5e5c91a7c954a0f276928748bb4249e2b44bccdcfe6c7d7b4ed9c64ca6891a56cc8a016546bfbf1ca537dfe6084dba8f2746037c62fae0acc13a542421f3  $archive" | sha512sum --check --strict
-          tar -xf "$archive"
-          echo "OPENCODE_FIREFOX_TEST_EXECUTABLE=$release/firefox/firefox" >> "$GITHUB_ENV"
-      - run: node scripts/verify-firefox.js
-      - run: node scripts/verify-firefox-extension.js
-      - run: node scripts/verify-firefox-extension.js --claims-only
-      - run: node scripts/verify-firefox-extension.js --popup-only
-      - run: node scripts/verify-firefox-extension.js --patterns
-      - run: node scripts/verify-firefox-uploads.js
-      - run: node scripts/verify-firefox-uploads.js --frames
-      - name: Verify the signed 2.0.5 add-on on Firefox
+          for _ in $(seq 1 120); do [[ -f "$RUNNER_TEMP/firefox-prep.status" ]] && break; sleep 1; done
+          cat "$RUNNER_TEMP/firefox-prep.log" || true
+          test -f "$RUNNER_TEMP/firefox-prep.status"
+          test "$(cat "$RUNNER_TEMP/firefox-prep.status")" = 0
+          echo "OPENCODE_FIREFOX_TEST_EXECUTABLE=$RUNNER_TEMP/firefox-test-release/firefox/firefox" >> "$GITHUB_ENV"
+      - name: Verify Firefox extension, native host, uploads, and signed add-on
         shell: bash
         run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/store-2.0.5.xpi"
-          curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$archive"
-          echo "09400523c9463f7a2d6299b93d4e9b0ff4371d01689eb1109524de8ec9495ba2  $archive" | sha256sum --check
-          OPENCODE_FIREFOX_TEST_SIGNED_XPI="$archive" node scripts/verify-firefox-extension.js --read-only
+          bash .github/scripts/run-parallel.sh 4 \
+            'Firefox runtime::node scripts/verify-firefox.js' \
+            'Firefox extension::node scripts/verify-firefox-extension.js' \
+            'Firefox claims::node scripts/verify-firefox-extension.js --claims-only' \
+            'Firefox popup::node scripts/verify-firefox-extension.js --popup-only' \
+            'Firefox patterns::node scripts/verify-firefox-extension.js --patterns' \
+            'Firefox uploads::node scripts/verify-firefox-uploads.js' \
+            'Firefox upload frames::node scripts/verify-firefox-uploads.js --frames' \
+            'Signed 2.0.5 add-on::OPENCODE_FIREFOX_TEST_SIGNED_XPI="$RUNNER_TEMP/store-2.0.5.xpi" node scripts/verify-firefox-extension.js --read-only'
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: firefox-parity-results
+          path: reports/*parity.json
+          if-no-files-found: ignore
+
+  firefox-zen:
+    name: Firefox / Zen Wayland and signed add-on / Node 24
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-apt-mirrors
+      - name: Start downloading Zen and the signed add-on
+        shell: bash
+        run: |
+          (
+            set +e
+            (
+              set -euo pipefail
+              xpi="$RUNNER_TEMP/store-2.0.5.xpi"
+              curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 https://addons.mozilla.org/firefox/downloads/file/5289021/opencode_browser_plugin-2.0.5.xpi -o "$xpi"
+              echo "09400523c9463f7a2d6299b93d4e9b0ff4371d01689eb1109524de8ec9495ba2  $xpi" | sha256sum --check
+              zen="$RUNNER_TEMP/zen-test"
+              rm -rf "$zen"
+              mkdir -p "$zen"
+              curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://github.com/zen-browser/desktop/releases/download/1.24.2b/zen.linux-x86_64.tar.xz -o "$zen/zen.tar.xz"
+              (cd "$zen" && echo 'bcf7e43160ecfe5f29953ed2a984e7a8028a58f2ec0e3114d36bb904d5f5ce80  zen.tar.xz' | sha256sum --check)
+              tar -xf "$zen/zen.tar.xz" -C "$zen"
+            ) > "$RUNNER_TEMP/zen-prep.log" 2>&1
+            echo $? > "$RUNNER_TEMP/zen-prep.status"
+          ) > /dev/null 2>&1 < /dev/null &
+      - name: Start installing Weston for the Wayland check
+        shell: bash
+        run: |
+          (
+            set +e
+            (
+              set -euo pipefail
+              update() {
+                sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 \
+                  -o Acquire::Languages=none \
+                  -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                  -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false update -qq
+              }
+              { update || { sleep 5 && update; }; }
+              sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends weston
+            ) > "$RUNNER_TEMP/weston-install.log" 2>&1
+            echo $? > "$RUNNER_TEMP/weston-install.status"
+          ) > /dev/null 2>&1 < /dev/null &
+      - uses: ./.github/actions/ci-dependencies
+      - run: bun run build && bun run build:extension:firefox
       - name: Verify Zen 1.24.2b on Wayland with the signed 2.0.5 add-on
         shell: bash
+        timeout-minutes: 4
         run: |
           set -euo pipefail
+          for _ in $(seq 1 120); do [[ -f "$RUNNER_TEMP/zen-prep.status" ]] && break; sleep 1; done
+          cat "$RUNNER_TEMP/zen-prep.log" || true
+          test -f "$RUNNER_TEMP/zen-prep.status"
+          test "$(cat "$RUNNER_TEMP/zen-prep.status")" = 0
+          for _ in $(seq 1 180); do [[ -f "$RUNNER_TEMP/weston-install.status" ]] && break; sleep 1; done
+          cat "$RUNNER_TEMP/weston-install.log" || true
+          test -f "$RUNNER_TEMP/weston-install.status"
+          test "$(cat "$RUNNER_TEMP/weston-install.status")" = 0
           testdir="$RUNNER_TEMP/zen-test"
-          mkdir "$testdir"
-          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://github.com/zen-browser/desktop/releases/download/1.24.2b/zen.linux-x86_64.tar.xz -o "$testdir/zen.tar.xz"
-          (cd "$testdir" && echo 'bcf7e43160ecfe5f29953ed2a984e7a8028a58f2ec0e3114d36bb904d5f5ce80  zen.tar.xz' | sha256sum --check)
-          tar -xf "$testdir/zen.tar.xz" -C "$testdir"
           export OPENCODE_BROWSER_ZEN_EXECUTABLE="$testdir/zen/zen"
           unset OPENCODE_FIREFOX_TEST_EXECUTABLE
           export MOZ_ENABLE_WAYLAND=1 GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-zen
           export XDG_RUNTIME_DIR="$testdir/runtime"
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update -qq
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends weston
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
           weston --backend=headless-backend.so --shell=kiosk-shell.so --use-pixman --width=1440 --height=900 --socket="$WAYLAND_DISPLAY" --idle-time=0 > "$testdir/weston.log" 2>&1 &
           compositor=$!
           trap 'kill "$compositor" 2>/dev/null || true' EXIT
@@ -123,9 +203,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: firefox-parity-results
+          name: firefox-zen-results
           path: |
-            reports/*parity.json
+            reports/zen-*parity.json
             ${{ runner.temp }}/zen-test/weston.log
           if-no-files-found: ignore
 
@@ -134,12 +214,25 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Check out source (shallow)
+        shell: bash
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          fetch() { timeout -k 5 60 git -c checkout.workers=0 fetch --no-tags --depth=1 origin "$GITHUB_SHA"; }
+          fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
+          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+          git remote remove origin
       - uses: ./.github/actions/ci-dependencies
-      - run: bun run build && bun run build:extension:firefox
-      - name: Run the original deep-read regression on the pinned Windows distribution
+        with:
+          bun-cache: true
+      - name: Build and run the original deep-read regression on the pinned Windows distribution
         shell: pwsh
         run: |
+          $unpacked = Join-Path $env:RUNNER_TEMP 'waterfox-6.6.17'
+          $scriptPath = Join-Path $env:RUNNER_TEMP 'prepare-waterfox.ps1'
+          $script = @'
+          $ErrorActionPreference = 'Stop'
           $archive = Join-Path $env:RUNNER_TEMP 'waterfox-6.6.17.exe'
           $unpacked = Join-Path $env:RUNNER_TEMP 'waterfox-6.6.17'
           curl.exe --fail --location --retry 2 --retry-max-time 90 --max-time 45 --output $archive 'https://cdn.waterfox.com/waterfox/releases/6.6.17/WINNT_x86_64/Waterfox%20Setup%206.6.17.exe'
@@ -147,8 +240,25 @@ jobs:
           if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne 'F59DF2FD152AFD476AD941A886A61878FEC17B70D224197B229230A12E50C468') { throw 'Waterfox digest differs' }
           7z x -bd -y "-o$unpacked" $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path (Join-Path $unpacked 'core/waterfox.exe'))) { throw 'Waterfox executable missing after unpack' }
+          '@
+          Set-Content -LiteralPath $scriptPath -Value $script
+          $stdout = Join-Path $env:RUNNER_TEMP 'waterfox-prep.log'
+          $stderr = "$stdout.err"
+          $pwsh = (Get-Process -Id $PID).Path
+          $arguments = "-NoProfile -NonInteractive -File `"$scriptPath`""
+          $prep = Start-Process -FilePath $pwsh -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+          bun run build
+          if ($LASTEXITCODE -ne 0) { try { $prep.Kill() } catch {}; exit $LASTEXITCODE }
+          bun run build:extension:firefox
+          if ($LASTEXITCODE -ne 0) { try { $prep.Kill() } catch {}; exit $LASTEXITCODE }
+          if (-not $prep.WaitForExit(120000)) { try { $prep.Kill() } catch {}; throw 'Waterfox preparation timed out' }
+          Get-Content $stdout -ErrorAction SilentlyContinue
+          Get-Content $stderr -ErrorAction SilentlyContinue
+          if ($prep.ExitCode -ne 0) { throw "Waterfox preparation failed with exit $($prep.ExitCode)" }
           $env:OPENCODE_FIREFOX_TEST_EXECUTABLE = Join-Path $unpacked 'core/waterfox.exe'
           node scripts/verify-firefox-extension.js --waterfox --read-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: waterfox-windows-reading
@@ -157,43 +267,50 @@ jobs:
 
   ladybird-integration:
     name: Ladybird / experimental WebDriver / Ubuntu 24.04
-    needs: package-smoke
-    # Run the Ladybird check even when the package check could not upload a candidate.
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          persist-credentials: false
           fetch-depth: 2
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: needs.package-smoke.outputs.candidate != ''
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - name: Download the tested package from this run
-        if: needs.package-smoke.outputs.candidate != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.package-smoke.outputs.candidate }}
-          digest-mismatch: error
+      - uses: ./.github/actions/setup-apt-mirrors
+      - name: Start installing pinned Ladybird alpha
+        shell: bash
+        run: |
+          (
+            set +e
+            (
+              set -euo pipefail
+              cd "$RUNNER_TEMP"
+              curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://apt.ladybird.org/pool/main/l/ladybird/ladybird_2026.50.0-1~ubuntu24.04_amd64.deb -o ladybird.deb
+              echo '6374d476059ddd21c97a60adb629127999adc511d43cbff918a42275fef46070  ladybird.deb' | sha256sum --check
+              update() {
+                sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 \
+                  -o Acquire::Languages=none \
+                  -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                  -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false update
+              }
+              { update || { sleep 5 && update; }; }
+              sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --yes --no-install-recommends ./ladybird.deb
+            ) > "$RUNNER_TEMP/ladybird-install.log" 2>&1
+            echo $? > "$RUNNER_TEMP/ladybird-install.status"
+          ) > /dev/null 2>&1 < /dev/null &
       - uses: ./.github/actions/ci-dependencies
-        if: needs.package-smoke.outputs.candidate == ''
       - uses: ./.github/actions/pack-ci-candidate
-        if: needs.package-smoke.outputs.candidate == ''
       - name: Install the packaged consumer
         run: |
           npm install --prefix "$RUNNER_TEMP/ladybird-consumer" --ignore-scripts --no-fund --no-audit ./*.tgz
           echo "LADYBIRD_TEST_PACKAGE=$RUNNER_TEMP/ladybird-consumer/node_modules/opencode-chromium" >> "$GITHUB_ENV"
-      - name: Install pinned Ladybird alpha
+      - name: Wait for the Ladybird install
         shell: bash
+        timeout-minutes: 3
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl --fail --location --retry 2 --retry-max-time 90 --max-time 45 https://apt.ladybird.org/pool/main/l/ladybird/ladybird_2026.50.0-1~ubuntu24.04_amd64.deb -o ladybird.deb
-          echo '6374d476059ddd21c97a60adb629127999adc511d43cbff918a42275fef46070  ladybird.deb' | sha256sum --check
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --yes --no-install-recommends ./ladybird.deb
+          for _ in $(seq 1 180); do [[ -f "$RUNNER_TEMP/ladybird-install.status" ]] && break; sleep 1; done
+          cat "$RUNNER_TEMP/ladybird-install.log" || true
+          test -f "$RUNNER_TEMP/ladybird-install.status"
+          test "$(cat "$RUNNER_TEMP/ladybird-install.status")" = 0
       - run: node scripts/verify-ladybird.js
         env:
           LADYBIRD_TEST_DRIVER: /opt/ladybird/bin/ladybird-driver
@@ -205,28 +322,33 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/ci-dependencies
         with:
           ignore-scripts: false
-      - run: bun run check:metadata
-      - run: python3 scripts/check-public-artifacts.py --git
-      - run: bun run typecheck:backend
       - run: bun run typecheck:extension
-      - run: bun run lint
-      - run: bun run check:unused
-      - run: bun run check:architecture
+      - name: Run source checks
+        shell: bash
+        run: |
+          bash .github/scripts/run-parallel.sh 6 \
+            'Release metadata::bun run check:metadata' \
+            'Public artifacts::python3 scripts/check-public-artifacts.py --git' \
+            'Backend typecheck::bun run typecheck:backend' \
+            'Lint::bun run lint' \
+            'Unused code::bun run check:unused' \
+            'Architecture::bun run check:architecture'
       - run: bun run build
       - run: bun run build:extension
       - run: bun run build:extension:firefox
-      - run: bun run check:firefox
-      - name: Run Bun tests
+      - name: Run build and release checks
         shell: bash
         run: |
-          mkdir -p reports
-          bun test 2>&1 | tee reports/bun-test.log
-      - run: bun run check:package
-      - run: bun run check:schemas
-      - run: bun run check:release
+          bash .github/scripts/run-parallel.sh 4 \
+            'Firefox safety::bun run check:firefox' \
+            'Package check::bun run check:package' \
+            'Schema budget::bun run check:schemas' \
+            'Release check::bun run check:release'
       - run: bun scripts/build-extension-zip.js --firefox
       - run: bun run firefox:submit -- --dry-run
       - name: Rebuild the Firefox extension from the AMO reviewer's source archive
@@ -243,80 +365,148 @@ jobs:
         with:
           name: verify-failure
           path: |
-            reports/bun-test.log
             dist-extension/*-firefox-source.zip
           if-no-files-found: ignore
 
+  test:
+    name: Test / shard ${{ matrix.shard }} / Node 24
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-dependencies
+        with:
+          ignore-scripts: false
+      - run: bun run build && bun run build:extension && bun run build:extension:firefox
+      - name: Run Bun tests (shard ${{ matrix.shard }}/3)
+        shell: bash
+        run: |
+          mkdir -p reports
+          mapfile -t files < <(node .github/scripts/shard-tests.mjs "${{ matrix.shard }}" 3)
+          test "${#files[@]}" -gt 0
+          bun test "${files[@]}" 2>&1 | tee "reports/bun-test-${{ matrix.shard }}.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: test-failure-${{ matrix.shard }}
+          path: reports/bun-test-${{ matrix.shard }}.log
+          if-no-files-found: ignore
+
   verify-browser:
-    name: Verify Chromium popup and browser capabilities / Node 24
+    name: Verify Chromium popup core / Node 24
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/ci-dependencies
       - name: Build backend and Chromium extension
         run: bun run build && bun run build:extension
       - uses: ./.github/actions/ci-chromium
-      - name: Verify popup, onboarding, browsing capabilities, and upload approval
+      - name: Verify the compact popup core flows
         shell: bash
         run: |
           mkdir -p reports
-          (
-            node scripts/verify-onboarding.js &&
-            node scripts/verify-browsing-capabilities.js &&
-            node scripts/verify-uploads.js
-          ) > reports/chromium-capabilities.log 2>&1 &
-          capabilities=$!
-
-          status=0
-          node scripts/verify-popup.js || status=$?
-          wait "$capabilities" || status=$?
-          cat reports/chromium-capabilities.log
-          exit "$status"
-      - name: Verify the cursor overlay
-        run: node scripts/verify-cursor.js
+          node scripts/verify-popup.js --skip-locales --skip-site-apis --skip-early 2>&1 | tee reports/chromium-popup-core.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
         with:
-          name: chromium-ui-failure
+          name: chromium-popup-core-failure
+          path: reports/
+          if-no-files-found: ignore
+
+  verify-browser-locales:
+    name: Verify Chromium popup layouts (${{ matrix.shard }}) / Node 24
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            locales: en,fr,es
+          - shard: 2
+            locales: pt_BR,ru,zh_CN
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-dependencies
+      - name: Build backend and Chromium extension
+        run: bun run build && bun run build:extension
+      - uses: ./.github/actions/ci-chromium
+      - name: Verify popup layouts (${{ matrix.locales }})
+        shell: bash
+        run: |
+          mkdir -p reports
+          node scripts/verify-popup.js --skip-core --skip-site-apis --locales="${{ matrix.locales }}" 2>&1 | tee "reports/chromium-popup-layout-${{ matrix.shard }}.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: chromium-layout-failure-${{ matrix.shard }}
+          path: reports/
+          if-no-files-found: ignore
+
+  verify-browser-site-apis:
+    name: Verify Chromium Site APIs, capabilities, and cursor / Node 24
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-dependencies
+      - name: Build backend and Chromium extension
+        run: bun run build && bun run build:extension
+      - uses: ./.github/actions/ci-chromium
+      - name: Verify Site APIs, capabilities, and cursor
+        shell: bash
+        run: |
+          mkdir -p reports
+          bash .github/scripts/run-parallel.sh 4 \
+            'Site APIs and popup flows::node scripts/verify-popup.js --skip-core --skip-locales 2>&1 | tee reports/chromium-site-apis-popup.log' \
+            'Popup review and star flows::node scripts/verify-popup.js --early-only 2>&1 | tee reports/chromium-popup-early.log' \
+            'Onboarding, browsing capabilities, and uploads::{ node scripts/verify-onboarding.js && node scripts/verify-browsing-capabilities.js && node scripts/verify-uploads.js; } 2>&1 | tee reports/chromium-capabilities.log' \
+            'Cursor overlay::node scripts/verify-cursor.js 2>&1 | tee reports/chromium-cursor.log'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: chromium-site-apis-failure
           path: reports/
           if-no-files-found: ignore
 
   package-smoke:
     name: Package / Node 24
-    outputs:
-      candidate: ${{ steps.candidate.outputs.artifact-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
           fetch-depth: 2
       - uses: ./.github/actions/ci-dependencies
         with:
           ignore-scripts: false
       - uses: ./.github/actions/pack-ci-candidate
       - run: python3 scripts/check-public-artifacts.py ./*.tgz
-      - name: Validate a consumer install of the candidate
-        shell: bash
-        run: |
-          mkdir -p reports
-          bun run test:tarball 2>&1 | tee reports/tarball-test.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: failure()
-        with:
-          name: package-failure
-          path: reports/tarball-test.log
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: candidate
         with:
           name: package-candidate
           path: ./*.tgz
           if-no-files-found: error
-      - name: Exercise the signed Chrome Web Store install and restart
+      - name: Validate consumer install and signed Chrome Web Store install
+        shell: bash
         timeout-minutes: 7
         run: |
+          set -euo pipefail
+          mkdir -p reports
           test "$RUNNER_ENVIRONMENT" = github-hosted
           policy_dir=/etc/opt/chrome/policies/managed
           sudo install -d -m 0755 "$policy_dir"
@@ -324,7 +514,33 @@ jobs:
           trap 'sudo rm -f -- "$policy"' EXIT
           echo '{"ExtensionSettings":{"hdljmmpfnhojebplbbgdgejoobmjcbml":{"installation_mode":"force_installed","update_url":"https://clients2.google.com/service/update2/crx"}}}' | sudo tee "$policy" >/dev/null
           sudo chmod 0644 "$policy"
-          xvfb-run -a node scripts/verify-chrome-store.mjs ./*.tgz
+          (
+            set +e
+            bun run test:tarball > reports/tarball-test.log 2>&1
+            printf '%s\n' "$?" > "$RUNNER_TEMP/tarball-test.status"
+          ) &
+          tarball_job=$!
+          set +e
+          xvfb-run -a node scripts/verify-chrome-store.mjs ./*.tgz > reports/signed-chrome-store.log 2>&1
+          store_status=$?
+          wait "$tarball_job"
+          tarball_status="$(cat "$RUNNER_TEMP/tarball-test.status" 2>/dev/null || echo 1)"
+          set -e
+          echo "::group::Consumer tarball test (exit $tarball_status)"
+          cat reports/tarball-test.log
+          echo "::endgroup::"
+          echo "::group::Signed Chrome Web Store install (exit $store_status)"
+          cat reports/signed-chrome-store.log
+          echo "::endgroup::"
+          if [[ "$tarball_status" != 0 || "$store_status" != 0 ]]; then exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: package-failure
+          path: |
+            reports/tarball-test.log
+            reports/signed-chrome-store.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

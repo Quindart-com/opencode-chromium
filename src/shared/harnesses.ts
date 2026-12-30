@@ -12,6 +12,7 @@ export const harnessDefinitions = {
   "gemini-cli": { label: "Gemini CLI", command: "gemini", packages: ["@google/gemini-cli"], icon: null, clientPattern: "\\bgemini\\b", desktop: null, mcpKey: "mcpServers", standaloneMcp: true },
   cline: { label: "Cline CLI", command: "cline", packages: ["cline"], icon: null, clientPattern: "\\bcline\\b", desktop: null, mcpKey: "mcpServers", standaloneMcp: true },
   zed: { label: "Zed", command: "zed", packages: [], icon: null, clientPattern: "\\bzed\\b", desktop: "Zed", mcpKey: "context_servers", standaloneMcp: true },
+  t3: { label: "T3 Code", command: "t3", packages: [], icon: "/images/harness/t3.png", clientPattern: "t3[\\s_-]*code|\\bt3\\b", desktop: "T3 Code", mcpKey: "mcpServers", standaloneMcp: true },
 } as const;
 export type HarnessTarget = keyof typeof harnessDefinitions;
 export type HarnessId = HarnessTarget | "opencode-mcp";

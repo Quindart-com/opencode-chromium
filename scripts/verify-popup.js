@@ -19,6 +19,14 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const messagesFor = (locale) => readLocaleMessages(path.join(root, "extension", "_locales", locale, "messages.json"));
 const fixtureMessages = messagesFor("en");
 const storeFixture = process.argv.includes("--store-fixture");
+const skipCore = process.argv.includes("--skip-core");
+const skipLocales = process.argv.includes("--skip-locales");
+const skipSiteApis = process.argv.includes("--skip-site-apis");
+const earlyOnly = process.argv.includes("--early-only");
+const skipEarly = process.argv.includes("--skip-early");
+const localeArg = process.argv.find(arg => arg.startsWith("--locales="));
+const popupLocales = localeArg ? localeArg.slice("--locales=".length).split(",").filter(Boolean) : ["en", "fr", "es", "pt_BR", "ru", "zh_CN"];
+if (popupLocales.length === 0) throw new Error("--locales= requires at least one locale");
 const currentVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
 const fixtureVersion = storeFixture ? currentVersion : "1.9.1";
 fs.mkdirSync(path.join(root, "reports"), { recursive: true });
@@ -45,7 +53,6 @@ let siteSettingsBarrier;
 const generationSite = "catalog-fixture.example", unsupportedSite = "unlisted.example";
 const registryTraffic = [];
 let communityAvailability;
-let telemetrySettings = { enabled: true, configured: false, environmentDisabled: false, browserAllowed: true };
 let uploadReadBarrier;
 let semanticSettings = { enabled: true, modelId: SEMANTIC_MODELS.find(model => model.role === "adaptive").id, deepModelId: SEMANTIC_MODELS.find(model => model.role === "deep").id, strategyPreference: "auto" };
 let runtimeUpdates = { supported: true, enabled: true, state: "waiting", targetVersion: "1.9.3", installedVersion: "1.9.2", components: [
@@ -148,8 +155,6 @@ const server = http.createServer(async (req, res) => {
         siteSettings = { ...siteSettings, [message.type === "SET_PATTERN_SHARING" ? "sharing" : "enabled"]: false };
         result = { result: siteSettings };
       }
-      else if (message.type === "GET_TELEMETRY_SETTINGS") result = { result: telemetrySettings };
-      else if (message.type === "SET_TELEMETRY_SETTINGS") { telemetrySettings = { ...telemetrySettings, enabled: message.enabled }; result = { result: telemetrySettings }; }
       else if (message.type === "GET_UPLOAD_SETTINGS") {
         await uploadReadBarrier;
         result = { result: uploadSettings };
@@ -398,6 +403,18 @@ try {
   const openGroup = async group => { await settings(); await page.locator("#open-" + group).click(); };
   const section = async title => { await openGroup(["Decision assistance", "Local search and models"].includes(title) ? "assistance" : "maintenance"); await page.locator(".settings-list").getByRole("button", { name: title, exact: false }).click(); };
   const popupUrl = `http://127.0.0.1:${server.address().port}/popup.html`;
+  const profileReads = () => requests.filter(request => request.type === "GET_PROFILE_DETAILS").length;
+  if (skipCore) {
+    versionStatus.state = "connected";
+    runtimeUpdates = { ...runtimeUpdates, supported: false, controllerSupported: false, state: "bridge_required" };
+    failedSummaryTypes.clear();
+    additionalProfiles = [];
+    uploadSettings = { allowWithoutConfirmation: false };
+    siteSettings = { ...siteSettings, enabled: false, sharing: false };
+    decisionSettings = { ...decisionSettings, provider: "jev", route: "openrouter", keyEnv: "OPENROUTER_API_KEY", shareText: true, shareImages: false, ready: true };
+    await page.goto(popupUrl);
+  } else {
+  if (!skipEarly) {
   await verifyRepositoryStar(page, popupUrl, screenshotDir, fixtureMessages);
   const agentTools = page.getByRole("region", { name: fixtureMessages.availableToAgent });
   const generateApis = agentTools.getByRole("heading", { level: 3, name: fixtureMessages.generateApisTitle });
@@ -449,7 +466,6 @@ try {
   await agentTools.getByText(fixtureMessages.apiPromptInvalid).waitFor();
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("blocked"); }; });
   await siteInput.fill("example.org");
-  const profileReads = () => requests.filter(request => request.type === "GET_PROFILE_DETAILS").length;
   assert.equal(profileReads(), 0, "initial display and invalid input never request the identifier");
   await copyPrompt.click();
   assert.match(await agentTools.locator("textarea").inputValue(), /site\.save/);
@@ -505,6 +521,8 @@ try {
     localStorage.removeItem("storeReviewUsage");
     localStorage.removeItem("storeReviewDismissed");
   });
+  }
+  if (!earlyOnly) {
   await page.setViewportSize({ width: 380, height: 580 });
   await page.goto(popupUrl);
   const connections = page.getByRole("region", { name: fixtureMessages.connectionsTitle, exact: true });
@@ -554,10 +572,11 @@ try {
   });
   const profileInput = page.getByLabel("Profile label", { exact: true });
   try {
+    const profileReadsBeforeRename = profileReads();
     await page.getByRole("button", { name: "Rename this profile", exact: true }).click();
     await bothProfileRequests;
     assert.equal(await page.getByRole("heading", { name: "Browser profile" }).evaluate(el => el === document.activeElement), true);
-    assert.equal(profileReads(), 1, "no additional identifier reads before an explicit reveal or copy");
+    assert.equal(profileReads(), profileReadsBeforeRename, "no additional identifier reads before an explicit reveal or copy");
     await profileInput.fill("Testing");
     profileLoad.resolve();
     await Promise.all(profileRequests.map(async request => {
@@ -655,34 +674,6 @@ try {
   await capture("settings");
   assert.equal(await page.locator("#open-uploads").evaluate(el => el === document.activeElement), true, "Back restores the invoking row");
 
-  await openGroup("maintenance");
-  const diagnostics = page.getByRole("switch", { name: fixtureMessages.anonymousDiagnostics, exact: true });
-  await diagnostics.waitFor();
-  assert.equal(await diagnostics.getAttribute("aria-checked"), "true");
-  await page.getByText(fixtureMessages.diagnosticsLocalOnly).waitFor();
-  failedSummaryTypes.add("SET_TELEMETRY_SETTINGS");
-  await diagnostics.click();
-  await page.getByRole("alert").getByText(fixtureMessages.diagnosticsSaveFail).waitFor();
-  assert.equal(await diagnostics.getAttribute("aria-checked"), "true");
-  failedSummaryTypes.clear();
-  await diagnostics.click();
-  await page.waitForFunction(() => document.querySelector('[aria-labelledby="diagnostics-title"] [role="switch"]')?.getAttribute("aria-checked") === "false");
-  assert.equal(telemetrySettings.enabled, false);
-  await openGroup("maintenance");
-  await diagnostics.waitFor();
-  assert.equal(await diagnostics.getAttribute("aria-checked"), "false", "diagnostics opt-out survives reopening Settings");
-  await diagnostics.click();
-  await page.waitForFunction(() => document.querySelector('[aria-labelledby="diagnostics-title"] [role="switch"]')?.getAttribute("aria-checked") === "true");
-  failedSummaryTypes.add("GET_TELEMETRY_SETTINGS");
-  await page.reload();
-  await openGroup("maintenance");
-  const diagnosticRow = page.locator('[aria-labelledby="diagnostics-title"]');
-  await diagnosticRow.getByText(fixtureMessages.diagnosticsLoadFail).waitFor();
-  await diagnosticRow.getByRole("button", { name: fixtureMessages.retry }).waitFor();
-  assert.equal(await diagnostics.count(), 0, "a failed read does not present an off switch");
-  failedSummaryTypes.clear();
-  await diagnosticRow.getByRole("button", { name: fixtureMessages.retry }).click();
-  await diagnostics.waitFor();
   await openGroup("assistance");
   const memoryToggle = page.getByRole("switch", { name: "Action memory", exact: true });
   await memoryToggle.click();
@@ -963,10 +954,13 @@ try {
   await page.getByRole("button", { name: "Rename this profile", exact: true }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Browser profile", exact: true }).waitFor();
+  }
+  }
   additionalProfiles = [];
   decisionSettings = { ...decisionSettings, provider: "jev", route: "openrouter", shareText: true, ready: true };
   profileLabel = "A deliberately long browser profile label for a compact popup layout check";
-  for (const locale of ["en", "fr", "es", "pt_BR", "ru", "zh_CN"]) {
+  if (!earlyOnly && !skipLocales) {
+  for (const locale of popupLocales) {
     const messages = messagesFor(locale);
     await page.evaluate(data => sessionStorage.setItem("review-locale", JSON.stringify(data)), { messages, locale });
     for (const width of [320, 380]) {
@@ -1004,7 +998,7 @@ try {
             ["developer", "#semantic-dev-details"],
           ]],
         ]],
-        ["maintenance", "#diagnostics-title", [
+        ["maintenance", "#open-updates", [
           ["storage", "#purge-days:not(:disabled)"], ["updates", ".release-notes-link"], ["connection", ".bridge-details"],
         ]],
       ], "open-");
@@ -1038,12 +1032,16 @@ try {
   await page.locator("#open-settings").click();
   await page.getByRole("heading", { name: fixtureMessages.permissionsTitle, exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  await verifySiteApis(path.join(root, "reports/popup-review"));
+  } else {
+    assert.deepEqual(errors, []);
+  }
+  if (!earlyOnly && !skipSiteApis) await verifySiteApis(path.join(root, "reports/popup-review"));
   if (!process.argv.includes("--screenshots")) {
     const report = { version: currentVersion, chromium: browser.version(), pageErrors: errors, layouts };
     fs.writeFileSync(path.join(screenshotDir, "verification.json"), JSON.stringify(report, null, 2) + "\n");
   }
-  console.log("Popup verified: compact navigation, aligned rows, profiles, scoped SQLite totals, provider consent and key errors, upload safety, local models, storage edits, runtime recovery and major approval, six locales at 320/380px; no page errors.");
+  const scope = earlyOnly ? " (review and star flows)" : skipCore ? " (layouts and Site APIs)" : skipLocales ? (skipEarly ? " (core rest)" : " (core)") : "";
+  console.log("Popup verified" + scope + ": compact navigation, aligned rows, profiles, scoped SQLite totals, provider consent and key errors, upload safety, local models, storage edits, runtime recovery and major approval, six locales at 320/380px; no page errors.");
 } catch (error) { console.error("Popup verification failed:", error); throw error; } finally {
   server.closeAllConnections();
   if (previousProviderDir === undefined) delete process.env.AGENT_BROWSER_PROVIDER_DIR;

@@ -34,7 +34,7 @@ On the four answerable multilingual cases, lexical, Snowflake and both cross-enc
 | Qwen2.5 generated prefix | 519.14 | 3,614 | 1,807 | 708 / 1,088 | 557 / 1,023 | 662 / 1,451 / 1,584 |
 | Qwen2.5 restricted logits | same weights | 2,293 | 275 | 250 / 298 | 381 / 460 | 854 / 1,784 / 1,820 |
 
-The five unique downloads total 756.07 MB including model config and tokenizer files. Each mode ran in a fresh process on Windows x64 with Node 22.22.2, Transformers.js 4.3.2, native ONNX Runtime and a Ryzen 9 8945HS. ONNX ran on CPU using sequential execution, four intra-op threads and one inter-op thread. Load includes module imports, tokenizers and session creation. Warm latency covers one request after a separate warmup, with Snowflake's query and document caches cleared per request. The 16-candidate timing sample repeats eight queries with extra distractors. Its percentiles are coarse and generation length can vary by prompt. RSS is the working set for the whole process.
+The five unique downloads total 756.07 MB including model config and tokenizer files. Each mode ran in a fresh process on Windows x64 with Node 22.22.2, Transformers.js 4.3.2, and native ONNX Runtime. ONNX ran on CPU using sequential execution, four intra-op threads and one inter-op thread. Load includes module imports, tokenizers and session creation. Warm latency covers one request after a separate warmup, with Snowflake's query and document caches cleared per request. The 16-candidate timing sample repeats eight queries with extra distractors. Its percentiles are coarse and generation length can vary by prompt. RSS is the working set for the whole process.
 
 ## Existing settings-page fixture
 

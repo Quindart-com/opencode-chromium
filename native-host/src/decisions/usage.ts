@@ -24,7 +24,7 @@ function identity(row: Record<string, unknown>) {
   const model = typeof row.model === "string" && /^[\w/.+-]{1,100}$/.test(row.model) ? row.model : null;
   let provider = row.provider, route = row.route;
   // Never attribute unidentifiable historical records to the current service.
-  if (!["jev", "openai-decisions"].includes(String(provider)) || !["openai", "openrouter", "typesafe"].includes(String(route))) {
+  if (!["jev", "openai-decisions", "onejev-local"].includes(String(provider)) || !["openai", "openrouter", "typesafe", "local"].includes(String(route))) {
     const identity = legacyDecisionIdentity(model);
     route = identity?.route ?? "unattributed"; provider = identity?.provider ?? "unknown";
   }

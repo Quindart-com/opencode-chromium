@@ -81,8 +81,6 @@ try {
   assert.equal(status.available, true);
   assert.equal(status.capabilities.fileUploads, false);
   assert.equal(status.capabilities.personalTabHandoff, false);
-  assert.equal(cli("diagnostics", "off").enabled, false);
-  assert.equal(cli("diagnostics", "status").enabled, false);
   assert.equal(cli("providers", "configure", "--provider", "off").provider, "off");
   assert.equal(cli("providers", "status").ready, false);
   if (process.env.LADYBIRD_TEST_PACKAGE) {

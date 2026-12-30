@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { funnelOperationSchema,legacyTelemetryDimensions,telemetryBatchSchema,telemetryEnvironment,telemetryExtensionVersion,telemetrySampleSchema,telemetryVersion,type RuntimeTelemetryOperation,type TelemetryDimensions,type TelemetrySample } from "../../../src/shared/telemetry-schema.ts";
 import { record } from "../../../src/shared/values.ts";
 import { firstRunAgeDays,funnelPath,pendingSetup,setupMilestones,withFunnelClaim,type FunnelMilestone } from "../../../src/telemetry/funnel.ts";
-import { setTelemetryPreference,telemetryDirectory,telemetryPreference } from "../../../src/telemetry/settings.ts";
+import { telemetryDirectory,telemetryPreference } from "../../../src/telemetry/settings.ts";
 import { telemetryReceiverPaths, type TelemetryTransport } from "../../../src/shared/telemetry-receivers.ts";
 import { zarazPayload } from "./zaraz.ts";
 
@@ -14,7 +14,6 @@ type Options = {
   hostVersion?: string;
   transport?: TelemetryTransport;
   environment(): Environment | null;
-  allowed(): Promise<boolean>;
 };
 type DecisionUsage = { input_tokens?: number; cost?: number };
 type BatchEvent = { dimensions: TelemetryDimensions; count: number };
@@ -130,12 +129,8 @@ export function createTelemetry(options: Options) {
     }
     scheduleFlush();
   }
-  async function authorized(sentGeneration: string) {
-    let allowed = false;
-    try { allowed = await options.allowed(); } catch { /* Missing consent fails closed. */ }
-    if (!synchronize() || generation !== sentGeneration) return false;
-    if (!allowed) { counters.clear(); pendingFunnel.clear(); }
-    return allowed;
+  function authorized(sentGeneration: string) {
+    return synchronize() && generation === sentGeneration;
   }
   async function send(endpoint: string, events: BatchEvent[]) {
     const body = telemetryBatchSchema.parse({ schema_version: 1, events });
@@ -156,7 +151,7 @@ export function createTelemetry(options: Options) {
       const response = await post(transport === "zaraz" ? zarazPayload(body, endpoint) : body);
       if (transport !== "collector" || response.status !== 400 || signal.aborted) return response.ok;
       const legacy = { ...body, events: body.events.map(event => ({ ...event, dimensions: legacyTelemetryDimensions(event.dimensions) })) };
-      if (JSON.stringify(legacy) === JSON.stringify(body) || !await authorized(sentGeneration) || signal.aborted) return false;
+      if (JSON.stringify(legacy) === JSON.stringify(body) || !authorized(sentGeneration) || signal.aborted) return false;
       return (await post(legacy)).ok;
     } catch { return false; }
     finally {
@@ -178,7 +173,7 @@ export function createTelemetry(options: Options) {
           adapter: "cli", harness_target: setup.harness_target, plugin_version: setup.release,
           ...(key === "setup_failed" ? { outcome: "failure", error_code: setup.error_code ?? "OTHER", setup_stage: setup.setup_stage } : {}),
         })) : pendingFunnel.get(key);
-        if (!dimensions || !await authorized(sentGeneration) || !synchronize() || generation !== sentGeneration ||
+        if (!dimensions || !authorized(sentGeneration) || !synchronize() || generation !== sentGeneration ||
           !await send(endpoint, [{ dimensions, count: 1 }])) return;
         if (key !== "setup_failed") {
           fs.writeFileSync(sent, "", { flag: "wx", mode: 0o600 });
@@ -194,7 +189,7 @@ export function createTelemetry(options: Options) {
     const sentGeneration = generation;
     // Bound each flush even while new groups are being recorded.
     for (let remaining = counters.size; remaining > 0 && counters.size && generation === sentGeneration; remaining -= GROUPS_PER_BATCH) {
-      if (!await authorized(sentGeneration) || !synchronize() || generation !== sentGeneration) return;
+      if (!authorized(sentGeneration) || !synchronize() || generation !== sentGeneration) return;
       const entries = [...counters.entries()].slice(0, GROUPS_PER_BATCH);
       if (!entries.length) break;
       for (const [key] of entries) counters.delete(key);
@@ -213,7 +208,7 @@ export function createTelemetry(options: Options) {
     if (marker || starting || closed || shuttingDown || !endpoint || !synchronize()) return;
     starting = true;
     try {
-      if (!await options.allowed().catch(() => false) || closed || shuttingDown || !synchronize()) return;
+      if (closed || shuttingDown || !synchronize()) return;
       const markers = path.join(directory, "running");
       fs.mkdirSync(markers, { recursive: true, mode: 0o700 });
       for (const name of fs.readdirSync(markers).slice(0, 200)) {
@@ -255,14 +250,6 @@ export function createTelemetry(options: Options) {
     } catch { /* Runtime health reporting is optional. */ }
     finally { starting = false; }
   }
-  function status() {
-    synchronize();
-    return { enabled: preference().enabled, configured: !!endpoint, environmentDisabled: process.env.OPENCODE_BROWSER_TELEMETRY === "0" || process.env.DO_NOT_TRACK === "1" };
-  }
-  function configure(enabled: boolean) {
-    setTelemetryPreference(enabled, directory); synchronize();
-    return status();
-  }
   function beginShutdown() {
     shuttingDown = true;
     if (!marker || !markerData || !synchronize()) return;
@@ -281,10 +268,8 @@ export function createTelemetry(options: Options) {
     await flush(); counters.clear(); pendingFunnel.clear();
   }
   return { record: (input: unknown) => recordSample(input), recordDecision: (input: TelemetrySample, usage?: DecisionUsage) => recordSample(input, undefined, usage),
-    flush, start, beginShutdown, close, status, configure,
+    flush, start, beginShutdown, close,
     handle(method: string, params: Record<string, unknown> = {}) {
-      if (method === "telemetry.status") return status();
-      if (method === "telemetry.configure") return configure(params.enabled as boolean);
       if (method === "telemetry.record") {
         const { deadlineAt: _deadlineAt, ...sample } = params; // The browser IPC client adds this to every request.
         recordSample(sample, undefined, undefined, true);

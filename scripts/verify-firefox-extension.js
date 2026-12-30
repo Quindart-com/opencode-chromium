@@ -355,41 +355,10 @@ try {
       await resize(320);
       await capture('settings-narrow');
       await evaluate('document.getElementById("open-maintenance").click()');
-      await waitFor('Boolean(document.querySelector(\'[aria-labelledby="diagnostics-title"] [role="switch"]\'))');
-      const permission = await evaluate('browser.permissions.contains({data_collection:["technicalAndInteraction"]})');
-      const preference = await evaluate('browser.runtime.sendMessage({type:"GET_TELEMETRY_SETTINGS"}).then(result => result.result.enabled && !result.result.environmentDisabled)');
-      const displayed = await evaluate('document.querySelector(\'[aria-labelledby="diagnostics-title"] [role="switch"]\').getAttribute("aria-checked")');
-      assert.equal(displayed, String(Boolean(permission && preference)), 'Firefox displays the effective combination of runtime preference and real browser permission: ' + JSON.stringify({permission, preference}));
+      await waitFor('Boolean(document.getElementById("open-connection"))');
+      assert.equal(await evaluate('Boolean(document.querySelector(\'[aria-labelledby="diagnostics-title"]\'))'), false, 'Firefox popup has no diagnostics toggle');
       await capture('maintenance');
-      report.checks.push('real Firefox extension popup and native bridge at 380/320 px, with Firefox technical-data permission reflected in diagnostics');
-      if (browser === 'firefox' && popupOnly) {
-        // Change the disposable add-on's optional permission through Firefox's own visible settings.
-        const manager = (await command('browsingContext.create', { type: 'tab' })).context;
-        await command('browsingContext.navigate', { context: manager, url: 'about:addons', wait: 'complete' });
-        const click = async selector => {
-          const expression = `(() => {
-            const find = root => root.querySelector(${JSON.stringify(selector)}) || Array.from(root.querySelectorAll("*"), el => el.shadowRoot).filter(Boolean).map(find).find(Boolean);
-            const control = find(document);
-            if (!control) return false;
-            (control.shadowRoot?.querySelector("button") ?? control).click();
-            return true;
-          })()`;
-          await waitFor(expression, manager);
-        };
-        await click("#category-extension");
-        await click('addon-card[addon-id="opencode-browser-plugin@quindart.com"] .addon-name-link');
-        await click('button[name="permissions"]');
-        const toggle = 'moz-toggle[permission-key="technicalAndInteraction"]';
-        const state = 'document.querySelector(\'[aria-labelledby="diagnostics-title"] [role="switch"]\')?.getAttribute("aria-checked")';
-        await click(toggle);
-        await waitFor('browser.permissions.contains({data_collection:["technicalAndInteraction"]})');
-        await waitFor(state + ' === "true"');
-        await click(toggle);
-        await waitFor('browser.permissions.contains({data_collection:["technicalAndInteraction"]}).then(granted => !granted)');
-        await waitFor(state + ' === "false"');
-        await command('browsingContext.close', { context: manager });
-        report.checks.push('granting and revoking technical data in Firefox Add-ons updates the open popup');
-      }
+      report.checks.push('real Firefox extension popup and native bridge at 380/320 px without a diagnostics setting');
       await visual.send('browsingContext.close', { context });
     } finally { await visual.close(); }
   }

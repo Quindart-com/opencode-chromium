@@ -22,6 +22,7 @@ export function harnessConfigPath(client: HarnessId, home = os.homedir()) {
   if (client === "claude-desktop") return path.join(process.platform === "win32" ? roaming : appSupport, "Claude", "claude_desktop_config.json");
   if (client === "antigravity") return preferExistingLegacy(path.join(home, ".gemini", "config", "mcp_config.json"), path.join(home, ".gemini", "antigravity", "mcp_config.json"));
   if (client === "codex") return path.join(process.env.CODEX_HOME ?? path.join(home, ".codex"), "config.toml");
+  if (client === "t3") return path.join(process.env.T3CODE_HOME?.trim() || path.join(home, ".t3"), "userdata", "settings.json");
   if (client === "cursor") return path.join(home, ".cursor", "mcp.json");
   if (client === "windsurf") return preferExistingLegacy(path.join(process.platform === "win32" ? roaming : xdgConfig, "devin", "mcp_config.json"),
     path.join(home, ".codeium", "windsurf", "mcp_config.json"));

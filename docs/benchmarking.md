@@ -75,7 +75,6 @@ The Windows comparison used Node 24.22.2 with clean installations before and aft
 
 | Command | CPU before | CPU after | Peak memory before | Peak memory after |
 | --- | ---: | ---: | ---: | ---: |
-| `diagnostics summary` | 264 ms | 140 ms | 61.4 MiB | 53.3 MiB |
 | `updates status` | 203 ms | 46 ms | 59.2 MiB | 46.9 MiB |
 | `mcp --help` | 905 ms | 718 ms | 113.2 MiB | 104.2 MiB |
 

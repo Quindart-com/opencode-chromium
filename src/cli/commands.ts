@@ -32,16 +32,16 @@ function has(argv: string[], flag: string) {
 }
 
 async function runProviderCommand(argv: string[]) {
-  const usage = "providers status | configure --provider off|jev|openai-decisions [--route typesafe|openrouter|openai] [--model MODEL] [--image-model MODEL] [--share-text] [--share-images] [--key-env NAME]";
+  const usage = "providers status | configure --provider off|jev|openai-decisions|onejev-local [--route typesafe|openrouter|openai|local] [--model MODEL] [--image-model MODEL] [--share-text] [--share-images] [--key-env NAME]";
   if (has(argv, "--help") || has(argv, "-h")) return { usage };
   const { configureProvider,providerStatus } = await import("../../native-host/src/decisions/settings.js");
   if (argv[0] === "status" || argv.length === 0) return providerStatus();
   if (argv[0] !== "configure") throw new Error(`Usage: ${usage}`);
   const { decisionServices } = await import("../shared/decision-catalog.ts");
   const provider = valueAfter(argv, "--provider") ?? "off";
-  const route = valueAfter(argv, "--route") ?? (provider === "openai-decisions" ? "openrouter" : "typesafe");
+  const route = valueAfter(argv, "--route") ?? (provider === "openai-decisions" ? "openrouter" : provider === "onejev-local" ? "local" : "typesafe");
   const settings = configureProvider({ provider, route,
-    keyEnv: valueAfter(argv, "--key-env") ?? decisionServices[route as DecisionRoute]?.keyEnv,
+    ...(route === "local" ? {} : { keyEnv: valueAfter(argv, "--key-env") ?? decisionServices[route as DecisionRoute]?.keyEnv }),
     textModel: valueAfter(argv, "--model"), imageModelOverride: valueAfter(argv, "--image-model"),
     shareText: has(argv, "--share-text"), shareImages: has(argv, "--share-images") });
   return { ...settings, ...providerStatus() };
@@ -59,11 +59,6 @@ export async function dispatchCommand(argv = process.argv.slice(2)) {
   if (command === "diagnostics" && rest[0] === "summary") {
     const { summarizeLocalDiagnostics } = await import("../telemetry/local.ts");
     console.log(JSON.stringify(await summarizeLocalDiagnostics(), null, 2)); return;
-  }
-  if (command === "diagnostics" && rest.length === 1 && ["on", "off", "status"].includes(rest[0] ?? "")) {
-    const { setTelemetryPreference,telemetryPreference } = await import("../telemetry/settings.ts");
-    const { enabled } = rest[0] === "status" ? telemetryPreference() : setTelemetryPreference(rest[0] === "on");
-    console.log(JSON.stringify({ enabled, scope: "runtime" }, null, 2)); return;
   }
   if (command === "harness" && rest[0] === "reconnect") {
     const { reconnectHarness } = await import("../management/harness-reconnect.ts");

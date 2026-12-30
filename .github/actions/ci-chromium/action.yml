@@ -1,5 +1,5 @@
 name: Install pinned Chromium
-description: Cache and verify the two Chrome for Testing ZIPs used by Playwright
+description: Verify and extract the two Chrome for Testing archives used by Playwright
 runs:
   using: composite
   steps:
@@ -7,33 +7,37 @@ runs:
       id: playwright
       shell: bash
       run: echo "version=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ runner.temp }}/playwright-chromium-archives
-        key: chromium-archives-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-${{ hashFiles('.github/actions/ci-chromium/action.yml') }}
     - name: Verify and extract Chrome for Testing archives
       shell: bash
       env:
         PLAYWRIGHT_VERSION: ${{ steps.playwright.outputs.version }}
       run: |
-        if [[ "$PLAYWRIGHT_VERSION" != 1.66.0 ]]; then
+        if [[ "$PLAYWRIGHT_VERSION" != 1.66.1 ]]; then
           echo '::error::Update the Chromium revision and SHA-256 checksums for the new Playwright version.'
           exit 1
         fi
-        base=https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64
+        base=https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64
         archives="$RUNNER_TEMP/playwright-chromium-archives"
-        mkdir -p "$archives"
+        browsers="$RUNNER_TEMP/playwright-chromium"
+        rm -rf "$archives" "$browsers"
+        mkdir -p "$archives" "$browsers"
         cd "$archives"
-        for archive in chrome-linux64.zip chrome-headless-shell-linux64.zip; do
-          if [[ ! -f "$archive" ]]; then
-            curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "$base/$archive" -o "$archive"
-          fi
-        done
+        curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "$base/chrome-linux64.zip" -o chrome-linux64.zip &
+        chromium_download=$!
+        curl --fail --location --retry 2 --retry-max-time 60 --max-time 30 "$base/chrome-headless-shell-linux64.zip" -o chrome-headless-shell-linux64.zip &
+        shell_download=$!
+        wait "$chromium_download"
+        wait "$shell_download"
         sha256sum --check --strict <<'CHECKSUMS'
-        ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88  chrome-linux64.zip
-        0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b  chrome-headless-shell-linux64.zip
+        bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859  chrome-linux64.zip
+        5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430  chrome-headless-shell-linux64.zip
         CHECKSUMS
-        browsers=$(mktemp -d "$RUNNER_TEMP/playwright-chromium.XXXXXX")
-        unzip -q chrome-linux64.zip -d "$browsers/chromium-1259"
-        unzip -q chrome-headless-shell-linux64.zip -d "$browsers/chromium_headless_shell-1259"
+        unzip -q chrome-linux64.zip -d "$browsers/chromium-1260" &
+        chromium_unzip=$!
+        unzip -q chrome-headless-shell-linux64.zip -d "$browsers/chromium_headless_shell-1260" &
+        shell_unzip=$!
+        wait "$chromium_unzip"
+        wait "$shell_unzip"
+        test -x "$browsers/chromium-1260/chrome-linux64/chrome"
+        test -x "$browsers/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell"
         echo "PLAYWRIGHT_BROWSERS_PATH=$browsers" >> "$GITHUB_ENV"

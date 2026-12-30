@@ -254,7 +254,7 @@ function git(args: readonly string[], cwd: string) {
 function processRows(value: unknown) { return (Array.isArray(value) ? value : [value]).map(record); }
 function runningHosts(root = packageRoot()) {
   const needles = [
-    path.join(root, "native-host", "src", "host.js"),
+    path.join(root, "native-host", "src", "runtime.ts"),
     path.join(runtimeDir(), "host.mjs"),
   ].map((candidate) => candidate.replaceAll("\\", "/").toLowerCase());
   try {
@@ -276,9 +276,8 @@ function runningHosts(root = packageRoot()) {
 
 export function syncRuntime({ root = packageRoot(), quiet = false, ifLinked = false } = {}) {
   const resolvedRoot = path.resolve(root);
-  // Git hooks call this with --if-linked so it stays inert on a checkout that
-  // was never linked to a runtime, which keeps the hook harmless for everyone
-  // else working in the repository.
+  // Callers may pass --if-linked so it stays inert on a checkout that was never
+  // linked to a runtime.
   if (ifLinked) {
     const manifest = readRuntimeManifest();
     if (!manifest || !samePath(manifest.root, resolvedRoot)) return { root: resolvedRoot, skipped: "not linked" };

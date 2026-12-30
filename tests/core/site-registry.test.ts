@@ -317,7 +317,6 @@ test("a fresh installation defaults to production and still requires a grant for
   expect(siteGrant("fresh-profile")?.split("\n")[0]).toBe(production);
   expect(fs.existsSync(path.join(root, "site-registry-origin"))).toBe(false);
 });
-
 test("saved grants do not follow a destination change", async () => {
   const root = registryDirectory();
   const origin = path.join(root, "site-registry-origin");
@@ -332,7 +331,7 @@ test("saved grants do not follow a destination change", async () => {
   fs.unlinkSync(origin);
   expect(siteGrant("reader")).toBeNull();
   await expect(resolve()).rejects.toThrow("SITE_REGISTRY_DISABLED");
-  fs.writeFileSync(origin, "https://example.org");
+  fs.writeFileSync(origin, "http://example.org");
   expect(configuredRegistryOrigin).toThrow("SITE_REGISTRY_UNCONFIGURED");
   expect(siteGrant("reader")).toBeNull();
   configureSite("reader", false);

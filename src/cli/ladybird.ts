@@ -18,7 +18,7 @@ export function runLadybirdCommand(argv: string[]) {
     const { config: previous, reason } = inspectLadybirdConfig();
     return { ...profile, available: Boolean(previous), ...previous, configPath: file,
       capabilities: { lexicalSearch: true, fileUploads: false, personalTabHandoff: false, extensionPopup: false },
-      runtimeSettings: { diagnostics: "diagnostics status|on|off|summary", updates: "updates status|on|off", providers: "providers status|configure", memory: "memory status|enable|disable|pause|resume|config" },
+      runtimeSettings: { diagnostics: "diagnostics summary", updates: "updates status|on|off", providers: "providers status|configure", memory: "memory status|enable|disable|pause|resume|config" },
       instruction: previous ? "Open a session by profile ID or label to use this driver." : reason };
   }
   if (command !== "configure" || extra.length) throw new Error(usage);
